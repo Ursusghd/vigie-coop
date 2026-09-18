@@ -1,0 +1,286 @@
+import { sessionActive } from "../../auth";
+import {
+  approuverPpe,
+  deciderCorrespondance,
+  detecterCorrespondances,
+  detecterPpe,
+  etatSources,
+  listerCorrespondances,
+  listerPpe,
+  rejeterPpe,
+  type PpeStatut,
+  type SanctionsMatch,
+  type Verdict,
+  type WatchlistHealth,
+} from "../../identity-api";
+
+const VERDICTS: Record<Verdict, string> = {
+  exact: "Identique",
+  proche: "Proche",
+  absent: "Non renseigné",
+  different: "Différent",
+};
+
+type Mode = "correspondances" | "ppe";
+
+function echapper(valeur: unknown): string {
+  return String(valeur ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#039;");
+}
+
+function libelleChemin(chemin: string): string {
+  const libelles: Record<string, string> = {
+    fonction_declaree: "Fonction déclarée",
+    liste_ppe: "Référentiel PPE",
+    famille_parent: "Lien familial déclaré",
+    famille_ascendant: "Ascendant ou conjoint",
+    famille_fratrie: "Parenté à vérifier",
+    associe_verifie: "Associé proche vérifié",
+    designation_interne: "Analyse de risque interne",
+  };
+  return libelles[chemin] ?? chemin;
+}
+
+function sourcesHtml(sources: WatchlistHealth[]): string {
+  if (sources.length === 0) {
+    return `<div class="source-health source-health--alerte"><strong>Aucune source enregistrée</strong><span>Le filtrage ne peut pas être considéré à jour.</span></div>`;
+  }
+  return `<div class="source-health-grid">${sources
+    .map(
+      (source) => `<div class="source-health ${source.fraiche ? "" : "source-health--alerte"}">
+        <span class="source-health__status">${source.fraiche ? "À jour" : "Mise à jour requise"}</span>
+        <strong>${echapper(source.source)}</strong>
+        <span>${echapper(source.versionListe)} · ${source.nbEntrees} entrée${source.nbEntrees > 1 ? "s" : ""}</span>
+        <small>${echapper(source.autorite)} · ${echapper(source.juridiction)}</small>
+      </div>`,
+    )
+    .join("")}</div>`;
+}
+
+function correspondanceHtml(item: SanctionsMatch | undefined, total: number): string {
+  if (!item) {
+    return `<div class="empty"><div class="empty__title">Aucune correspondance en attente</div><p>Les décisions antérieures restent conservées dans les dossiers.</p></div>`;
+  }
+  const sanction = item.typeListe === "sanction";
+  return `<section class="surface screening-case">
+    <div class="surface__header">
+      <div>
+        <div class="surface__title">${echapper(item.clientNomComplet)}</div>
+        <div class="surface__meta">${echapper(item.source)} · indice de rapprochement ${(item.similarite * 100).toFixed(0)} %</div>
+      </div>
+      <span class="severity ${sanction ? "severity--elevee" : "severity--moderee"}">${sanction ? "SANCTION" : "PPE"} · À INSTRUIRE</span>
+    </div>
+    <div class="surface__body surface__body--flush table-scroll">
+      <table class="table confrontation">
+        <thead><tr><th>Champ</th><th>Notre client</th><th>Liste</th><th>Verdict</th></tr></thead>
+        <tbody>${item.champs
+          .map(
+            (champ) => `<tr class="confrontation--${champ.verdict}">
+              <td>${echapper(champ.libelle)}</td>
+              <td>${echapper(champ.valeurA)}</td>
+              <td>${echapper(champ.valeurB)}</td>
+              <td><span class="verdict verdict--${champ.verdict}">${VERDICTS[champ.verdict]}</span></td>
+            </tr>`,
+          )
+          .join("")}</tbody>
+      </table>
+    </div>
+    <div class="surface__body screening-evidence">
+      <div class="field-grid">
+        <div class="field"><span class="field__label">Motif de la liste</span><span class="field__value">${echapper(item.motif)}</span></div>
+        <div class="field"><span class="field__label">Version examinée</span><span class="field__value">${echapper(item.versionListe)}</span></div>
+      </div>
+      <label class="decision-field">Motif de votre décision
+        <textarea id="decision-motif" rows="3" placeholder="Éléments vérifiés, pièce consultée, raison de confirmation ou d'exclusion"></textarea>
+      </label>
+      <div class="screening-note">${sanction ? "Une confirmation déclenche une escalade réglementaire. Vigie Coop ne bloque aucun compte automatiquement." : "Une confirmation ouvre le circuit PPE de vigilance renforcée; elle ne constitue pas une sanction."}</div>
+      <div class="screening-actions">
+        <span>${total} dossier${total > 1 ? "s" : ""} en attente</span>
+        <div>
+          <button class="btn btn--sm" id="ecarter">Écarter la correspondance</button>
+          <button class="btn btn--primary" id="confirmer">Confirmer la correspondance</button>
+        </div>
+      </div>
+      <div class="form-error" id="decision-error" hidden></div>
+    </div>
+  </section>`;
+}
+
+function ppeHtml(statuts: PpeStatut[]): string {
+  const enAttente = statuts.filter((statut) => statut.statutValidation === "a_valider");
+  if (enAttente.length === 0) {
+    return `<div class="empty"><div class="empty__title">Aucune qualification PPE en attente</div><p>Les profils validés restent soumis à la surveillance renforcée et à leur échéance de réévaluation.</p></div>`;
+  }
+  return enAttente
+    .map(
+      (statut) => `<section class="surface ppe-case" data-ppe-id="${echapper(statut.id)}">
+        <div class="surface__header">
+          <div>
+            <div class="surface__title">${echapper(statut.clientNomComplet)}</div>
+            <div class="surface__meta">${echapper(libelleChemin(statut.cheminDetection))} · catégorie ${echapper(statut.categorie)}</div>
+          </div>
+          <span class="severity severity--moderee">PPE · À VALIDER</span>
+        </div>
+        <div class="surface__body ppe-review-grid">
+          <div class="ppe-review-facts">
+            <div class="field"><span class="field__label">Élément déclencheur</span><span class="field__value">${echapper(statut.motif)}</span></div>
+            <div class="field"><span class="field__label">Référence</span><span class="field__value">${echapper(statut.referenceLegale ?? "À documenter")}</span></div>
+            <div class="field"><span class="field__label">Réévaluation prévue</span><span class="field__value">${echapper(statut.dateReevaluation)}</span></div>
+          </div>
+          <div class="ppe-review-form">
+            <label class="decision-field">Origine du patrimoine
+              <textarea data-field="patrimoine" rows="2" placeholder="Patrimoine constitué et justificatifs examinés"></textarea>
+            </label>
+            <label class="decision-field">Origine des fonds
+              <textarea data-field="fonds" rows="2" placeholder="Source des fonds de la relation ou de l'opération"></textarea>
+            </label>
+            <label class="decision-field">Motif si la qualification est écartée
+              <textarea data-field="rejet" rows="2" placeholder="Erreur de fonction, lien non confirmé, homonyme..."></textarea>
+            </label>
+          </div>
+        </div>
+        <div class="surface__body screening-actions">
+          <span>Autorisation nominative et surveillance renforcée</span>
+          <div>
+            <button class="btn btn--sm" data-ppe-action="rejeter">Écarter la qualification</button>
+            <button class="btn btn--primary" data-ppe-action="approuver">Autoriser la relation PPE</button>
+          </div>
+          <div class="form-error" data-ppe-error hidden></div>
+        </div>
+      </section>`,
+    )
+    .join("");
+}
+
+export function renderSanctions(container: HTMLElement) {
+  let mode: Mode = "correspondances";
+  let correspondances: SanctionsMatch[] = [];
+  let statutsPpe: PpeStatut[] = [];
+  let sources: WatchlistHealth[] = [];
+  let chargement = true;
+  let erreur = "";
+  const acteur = sessionActive()?.nom ?? "Agent de conformité";
+
+  function dessiner() {
+    const enAttente = correspondances.filter((item) => item.decision === null);
+    container.innerHTML = `<div class="content__header">
+      <div class="content__title">
+        <span class="content__eyebrow">Conformité</span>
+        <h1>Filtrage réglementaire</h1>
+        <p class="content__subtitle">Sanctions financières ciblées et personnes politiquement exposées.</p>
+      </div>
+      <span class="content__count">${enAttente.length + statutsPpe.filter((s) => s.statutValidation === "a_valider").length} à instruire</span>
+    </div>
+    ${sourcesHtml(sources)}
+    <div class="segmented screening-tabs" role="tablist">
+      <button class="segmented__item ${mode === "correspondances" ? "is-active" : ""}" data-mode="correspondances">Correspondances de listes</button>
+      <button class="segmented__item ${mode === "ppe" ? "is-active" : ""}" data-mode="ppe">Circuit PPE</button>
+    </div>
+    <div id="screening-content">
+      ${chargement ? `<div class="empty"><div class="empty__title">Analyse des référentiels...</div></div>` : erreur ? `<div class="empty"><div class="empty__title">Filtrage indisponible</div><p>${echapper(erreur)}</p><button class="btn btn--sm" id="reessayer">Réessayer</button></div>` : mode === "correspondances" ? correspondanceHtml(enAttente[0], enAttente.length) : ppeHtml(statutsPpe)}
+    </div>`;
+
+    container.querySelectorAll<HTMLButtonElement>("[data-mode]").forEach((bouton) => {
+      bouton.addEventListener("click", () => {
+        mode = bouton.dataset.mode as Mode;
+        dessiner();
+      });
+    });
+    container.querySelector("#reessayer")?.addEventListener("click", () => void charger());
+
+    const decider = async (decision: "confirmee" | "ecartee") => {
+      const item = enAttente[0];
+      const motif = (container.querySelector<HTMLTextAreaElement>("#decision-motif")?.value ?? "").trim();
+      const zoneErreur = container.querySelector<HTMLElement>("#decision-error");
+      if (motif.length < 8) {
+        if (zoneErreur) {
+          zoneErreur.hidden = false;
+          zoneErreur.textContent = "Précisez les éléments vérifiés avant de valider votre décision.";
+        }
+        return;
+      }
+      if (!item) return;
+      try {
+        await deciderCorrespondance(item.id, decision, acteur, motif);
+        await charger(false);
+      } catch (cause) {
+        if (zoneErreur) {
+          zoneErreur.hidden = false;
+          zoneErreur.textContent = String(cause);
+        }
+      }
+    };
+    container.querySelector("#ecarter")?.addEventListener("click", () => void decider("ecartee"));
+    container.querySelector("#confirmer")?.addEventListener("click", () => void decider("confirmee"));
+
+    container.querySelectorAll<HTMLElement>("[data-ppe-id]").forEach((carte) => {
+      const id = carte.dataset.ppeId!;
+      const zoneErreur = carte.querySelector<HTMLElement>("[data-ppe-error]");
+      carte.querySelector("[data-ppe-action='approuver']")?.addEventListener("click", async () => {
+        const patrimoine = carte.querySelector<HTMLTextAreaElement>("[data-field='patrimoine']")?.value.trim() ?? "";
+        const fonds = carte.querySelector<HTMLTextAreaElement>("[data-field='fonds']")?.value.trim() ?? "";
+        if (!patrimoine || !fonds) {
+          if (zoneErreur) {
+            zoneErreur.hidden = false;
+            zoneErreur.textContent = "Renseignez séparément l'origine du patrimoine et l'origine des fonds.";
+          }
+          return;
+        }
+        try {
+          await approuverPpe(id, acteur, patrimoine, fonds);
+          await charger(false);
+        } catch (cause) {
+          if (zoneErreur) {
+            zoneErreur.hidden = false;
+            zoneErreur.textContent = String(cause);
+          }
+        }
+      });
+      carte.querySelector("[data-ppe-action='rejeter']")?.addEventListener("click", async () => {
+        const motif = carte.querySelector<HTMLTextAreaElement>("[data-field='rejet']")?.value.trim() ?? "";
+        if (motif.length < 8) {
+          if (zoneErreur) {
+            zoneErreur.hidden = false;
+            zoneErreur.textContent = "Le motif d'exclusion doit être documenté.";
+          }
+          return;
+        }
+        try {
+          await rejeterPpe(id, acteur, motif);
+          await charger(false);
+        } catch (cause) {
+          if (zoneErreur) {
+            zoneErreur.hidden = false;
+            zoneErreur.textContent = String(cause);
+          }
+        }
+      });
+    });
+  }
+
+  async function charger(relancerDetection = true) {
+    chargement = true;
+    erreur = "";
+    dessiner();
+    try {
+      if (relancerDetection) await Promise.all([detecterCorrespondances(), detecterPpe()]);
+      [correspondances, statutsPpe, sources] = await Promise.all([
+        listerCorrespondances(),
+        listerPpe(),
+        etatSources(),
+      ]);
+    } catch (cause) {
+      erreur = String(cause);
+    } finally {
+      chargement = false;
+      dessiner();
+    }
+  }
+
+  dessiner();
+  void charger();
+}

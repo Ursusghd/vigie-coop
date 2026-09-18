@@ -1,0 +1,90 @@
+/* Système de design VIGIE-Coop : interface bleue et blanche, dense et lisible. */
+
+:root {
+  /* --- Couleurs métier --- */
+  --accent-h: 213;
+  --accent-s: 78%;
+
+  --accent-950: #061a3a;
+  --accent-900: #08275a;
+  --accent-800: #0a3478;
+  --accent-700: #0d469d;
+  --accent-600: #135bbf;
+  --accent-500: #2072dd;
+  --accent-200: #b9d7ff;
+  --accent-100: #dbeaff;
+  --accent-50:  #f3f8ff;
+
+  /* Bleus vifs réservés au graphe : ils matérialisent l'appartenance au
+     réseau. Le gris se lisait comme « inactif » et non comme « membre ». */
+  --reseau-vif: #0b6bff;
+  --reseau-vif-clair: #4f97ff;
+  --reseau-vif-pale: #9cc6ff;
+  --reseau-fond: #e9f2ff;
+
+  /* Réservé aux alertes et états de décision, pas à l'habillage général. */
+  --success-700: #17734c;
+  --success-100: #dff3e9;
+  --success-50: #f2fbf6;
+  --warning-800: #8a4a04;
+  --warning-100: #ffe7bd;
+  --warning-50: #fff8ec;
+  --danger-800: #8f1d21;
+  --danger-100: #ffd8d8;
+  --danger-50: #fff3f3;
+
+  /* --- Neutres bleus : l'interface générale reste bleu + blanc. --- */
+  --gray-950: var(--accent-950);
+  --gray-800: #12335f;
+  --gray-700: #244872;
+  --gray-500: #5e7fa8;
+  --gray-300: #a8c4e8;
+  --gray-200: #cfe0f6;
+  --gray-100: #e8f1ff;
+  --gray-50:  var(--accent-50);
+  --white: #ffffff;
+  --surface: #ffffff;
+  --surface-raised: #ffffff;
+
+  /* --- Typographie --- */
+  --font-text: "Inter", -apple-system, "Segoe UI", sans-serif;
+  --font-mono: "Consolas", "SFMono-Regular", monospace;
+
+  --text-xs: 0.6875rem;
+  --text-sm: 0.75rem;
+  --text-base: 0.8438rem;
+  --text-md: 0.9375rem;
+  --text-lg: 1.0625rem;
+  --text-xl: 1.3125rem;
+
+  --weight-regular: 400;
+  --weight-medium: 500;
+  --weight-semibold: 600;
+  --weight-bold: 700;
+
+  /* --- Espacement --- */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 26px;
+  --space-10: 32px;
+
+  /* --- Forme --- */
+  --radius-sm: 3px;
+  --radius-md: 6px;
+  --border: 1px solid var(--accent-100);
+
+  /* --- Élévation : discrète, jamais décorative --- */
+  --shadow-sm: 0 1px 2px rgba(6, 26, 58, 0.06);
+  --shadow-md: 0 10px 30px rgba(6, 26, 58, 0.10);
+
+  /* --- Rythme d'interface --- */
+  --transition-fast: 100ms ease;
+
+  /* --- Largeurs de structure --- */
+  --sidebar-width: 208px;
+  --statusbar-height: 30px;
+}

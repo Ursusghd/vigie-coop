@@ -1,0 +1,152 @@
+import { sessionActive } from "../../auth";
+import { importerFichierCore, type CoreImportKind, type CoreImportResult } from "../../import-api";
+
+type ImportSlot = {
+  kind: CoreImportKind;
+  title: string;
+  meta: string;
+  expected: string[];
+};
+
+const SLOTS: ImportSlot[] = [
+  {
+    kind: "accounts",
+    title: "Nouveaux comptes",
+    meta: "CSV, XLSX ou XLS exporté du core banking",
+    expected: [
+      "numero_compte",
+      "identifiant_client / npi / rccm",
+      "nom_client / titulaire",
+      "type_personne",
+      "date_ouverture",
+    ],
+  },
+  {
+    kind: "transactions",
+    title: "Transactions de la journée",
+    meta: "Batch journalier, traité dès réception",
+    expected: [
+      "reference",
+      "compte_source",
+      "compte_destination",
+      "montant",
+      "date_operation",
+      "devise",
+    ],
+  },
+];
+
+function renderResult(result: CoreImportResult): string {
+  return `
+    <div class="import-result">
+      <div><span>Lignes lues</span><strong>${result.totalRows}</strong></div>
+      <div><span>Créées</span><strong>${result.insertedRows}</strong></div>
+      <div><span>Mises à jour</span><strong>${result.updatedRows}</strong></div>
+      <div><span>Rejetées</span><strong>${result.rejectedRows}</strong></div>
+      <div><span>Liens réseau</span><strong>${result.projectionEdgeCount}</strong></div>
+    </div>
+    ${
+      result.errors.length === 0
+        ? `<div class="feedback-bar">Import terminé sans erreur bloquante.</div>`
+        : `<div class="import-errors">
+            <div class="surface__meta">Erreurs affichées : ${result.errors.length}${result.rejectedRows > result.errors.length ? ` sur ${result.rejectedRows}` : ""}</div>
+            ${result.errors
+              .map(
+                (error) => `
+                  <div class="import-error">
+                    <strong>Ligne ${error.rowNumber}</strong>
+                    <span>${error.message}</span>
+                    <code>${error.rawRow}</code>
+                  </div>`
+              )
+              .join("")}
+          </div>`
+    }
+  `;
+}
+
+function renderSlot(slot: ImportSlot, state: string): string {
+  return `
+    <section class="surface import-card" data-kind="${slot.kind}">
+      <div class="surface__header">
+        <div>
+          <div class="surface__title">${slot.title}</div>
+          <div class="surface__meta">${slot.meta}</div>
+        </div>
+        <label class="btn btn--primary import-picker">
+          Choisir fichier
+          <input class="import-input" type="file" accept=".csv,.xlsx,.xls" data-file-kind="${slot.kind}" />
+        </label>
+      </div>
+      <div class="surface__body">
+        <div class="import-schema">
+          ${slot.expected.map((column) => `<span>${column}</span>`).join("")}
+        </div>
+        <div class="import-state" id="import-state-${slot.kind}">
+          ${state}
+        </div>
+      </div>
+    </section>
+  `;
+}
+
+export function renderImports(container: HTMLElement) {
+  const states: Record<CoreImportKind, string> = {
+    accounts: `<div class="empty empty--compact"><div class="empty__title">Aucun fichier de comptes importé</div></div>`,
+    transactions: `<div class="empty empty--compact"><div class="empty__title">Aucun fichier de transactions importé</div></div>`,
+  };
+
+  function repeindre() {
+    container.innerHTML = `
+      <div class="content__header">
+        <div class="content__title">
+          <span class="content__eyebrow">Alimentation locale</span>
+          <h1>Import core banking</h1>
+          <p class="content__subtitle">Pour les structures sans API, Vigie Coop accepte des fichiers batch. Les contrôles et graphes sont recalculés après import local.</p>
+        </div>
+      </div>
+
+      <div class="import-layout">
+        ${SLOTS.map((slot) => renderSlot(slot, states[slot.kind])).join("")}
+      </div>
+
+      <section class="surface import-guide">
+        <div class="surface__header">
+          <div>
+            <div class="surface__title">Règles d'intégration</div>
+            <div class="surface__meta">Formats tolérés par l'import batch</div>
+          </div>
+        </div>
+        <div class="surface__body">
+          <div class="import-guide__grid">
+            <div><strong>CSV</strong><span>Séparateur virgule ou point-virgule détecté automatiquement.</span></div>
+            <div><strong>Excel</strong><span>Première feuille utilisée, première ligne considérée comme en-tête.</span></div>
+            <div><strong>Réseau</strong><span>Les transactions importées alimentent les liens E1, E2 et E3.</span></div>
+            <div><strong>Temps réel</strong><span>Sans API core banking, les traitements démarrent dès que le fichier est reçu.</span></div>
+          </div>
+        </div>
+      </section>
+    `;
+
+    container.querySelectorAll<HTMLInputElement>(".import-input").forEach((input) => {
+      input.addEventListener("change", async () => {
+        const file = input.files?.[0];
+        const kind = input.dataset.fileKind as CoreImportKind;
+        const session = sessionActive();
+        if (!file || !session) return;
+
+        const stateEl = container.querySelector<HTMLElement>(`#import-state-${kind}`)!;
+        stateEl.innerHTML = `<div class="import-progress">Import de ${file.name}...</div>`;
+        try {
+          const result = await importerFichierCore(session, kind, file);
+          states[kind] = renderResult(result);
+        } catch (error) {
+          states[kind] = `<div class="form-error">${error instanceof Error ? error.message : String(error)}</div>`;
+        }
+        repeindre();
+      });
+    });
+  }
+
+  repeindre();
+}

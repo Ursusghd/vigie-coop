@@ -1,0 +1,1077 @@
+use calamine::{Data, Reader, Xls, Xlsx};
+use chrono::Utc;
+use csv::StringRecord;
+use rusqlite::{params, Connection, OptionalExtension};
+use serde::Serialize;
+use std::io::Cursor;
+use std::path::Path;
+use std::sync::Mutex;
+use uuid::Uuid;
+
+const SCHEMA: &str = include_str!("../migrations/001_network_schema.sql");
+const DEMO_SEED: &str = include_str!("../migrations/002_demo_seed.sql");
+const REFRESH_PROJECTION: &str = include_str!("../migrations/003_refresh_network_edges.sql");
+
+const REACHABLE_CTE: &str = r#"
+WITH RECURSIVE
+adjacency(a, b) AS (
+    SELECT source_party_id, target_party_id
+    FROM network_edges
+    GROUP BY source_party_id, target_party_id
+),
+reachable(party_id, depth, path) AS (
+    SELECT ?1, 0, '|' || ?1 || '|'
+    UNION ALL
+    SELECT
+        CASE WHEN r.party_id = adjacency.a THEN adjacency.b ELSE adjacency.a END,
+        r.depth + 1,
+        r.path || CASE WHEN r.party_id = adjacency.a THEN adjacency.b ELSE adjacency.a END || '|'
+    FROM reachable r
+    JOIN adjacency ON r.party_id = adjacency.a OR r.party_id = adjacency.b
+    WHERE r.depth < ?2
+      AND instr(
+          r.path,
+          '|' || CASE WHEN r.party_id = adjacency.a THEN adjacency.b ELSE adjacency.a END || '|'
+      ) = 0
+),
+min_depth AS (
+    SELECT party_id, MIN(depth) AS depth
+    FROM reachable
+    GROUP BY party_id
+)
+"#;
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NetworkPartySummary {
+    pub id: String,
+    pub party_type: String,
+    pub display_name: String,
+    pub national_identifier: String,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NetworkNode {
+    pub id: String,
+    pub party_type: String,
+    pub display_name: String,
+    pub national_identifier: String,
+    pub depth: u8,
+    pub is_root: bool,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NetworkEdge {
+    pub source_party_id: String,
+    pub target_party_id: String,
+    pub family: String,
+    pub relation_code: String,
+    pub label: String,
+    pub directed: bool,
+    pub evidence_count: u32,
+    pub evidence_refs: Vec<String>,
+    pub context_party_id: Option<String>,
+    pub total_amount: i64,
+    pub first_seen_at: Option<String>,
+    pub last_seen_at: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NetworkStats {
+    pub node_count: usize,
+    pub edge_count: usize,
+    pub mandate_edge_count: usize,
+    pub corporate_edge_count: usize,
+    pub transactional_edge_count: usize,
+    pub projection_rebuilt_at: String,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NetworkGraph {
+    pub root_party_id: String,
+    pub max_depth: u8,
+    pub nodes: Vec<NetworkNode>,
+    pub edges: Vec<NetworkEdge>,
+    pub stats: NetworkStats,
+}
+
+#[derive(Debug, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CoreImportActor {
+    pub nom: String,
+    pub role: String,
+}
+
+#[derive(Debug, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CoreImportKind {
+    Accounts,
+    Transactions,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CoreImportErrorView {
+    pub row_number: usize,
+    pub message: String,
+    pub raw_row: String,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CoreImportResult {
+    pub batch_id: String,
+    pub file_name: String,
+    pub file_type: String,
+    pub total_rows: usize,
+    pub inserted_rows: usize,
+    pub updated_rows: usize,
+    pub rejected_rows: usize,
+    pub projection_edge_count: usize,
+    pub errors: Vec<CoreImportErrorView>,
+}
+
+pub struct NetworkState {
+    connection: Mutex<Connection>,
+}
+
+impl NetworkState {
+    pub fn open(path: &Path) -> Result<Self, String> {
+        let mut connection = Connection::open(path).map_err(db_error)?;
+        initialize(&mut connection, true)?;
+        Ok(Self {
+            connection: Mutex::new(connection),
+        })
+    }
+
+    #[cfg(test)]
+    fn in_memory() -> Result<Self, String> {
+        let mut connection = Connection::open_in_memory().map_err(db_error)?;
+        initialize(&mut connection, true)?;
+        Ok(Self {
+            connection: Mutex::new(connection),
+        })
+    }
+
+    pub fn graph(&self, party_id: &str, max_depth: u8) -> Result<NetworkGraph, String> {
+        let connection = self
+            .connection
+            .lock()
+            .map_err(|_| "La base réseau est indisponible".to_string())?;
+        graph_for_party(&connection, party_id, max_depth.clamp(1, 3))
+    }
+
+    pub fn parties(&self) -> Result<Vec<NetworkPartySummary>, String> {
+        let connection = self
+            .connection
+            .lock()
+            .map_err(|_| "La base réseau est indisponible".to_string())?;
+        list_parties(&connection)
+    }
+
+    pub fn refresh(&self) -> Result<usize, String> {
+        let mut connection = self
+            .connection
+            .lock()
+            .map_err(|_| "La base réseau est indisponible".to_string())?;
+        rebuild_projection(&mut connection)
+    }
+
+    pub fn import_core_file(
+        &self,
+        actor: &CoreImportActor,
+        kind: CoreImportKind,
+        file_name: &str,
+        bytes: &[u8],
+    ) -> Result<CoreImportResult, String> {
+        if actor.role != "conformite" {
+            return Err("Import réservé aux agents de conformité".to_string());
+        }
+        let mut connection = self
+            .connection
+            .lock()
+            .map_err(|_| "La base réseau est indisponible".to_string())?;
+        import_core_file(&mut connection, actor, kind, file_name, bytes)
+    }
+}
+
+fn db_error(error: rusqlite::Error) -> String {
+    format!("Erreur SQLite réseau : {error}")
+}
+
+fn initialize(connection: &mut Connection, seed_demo: bool) -> Result<(), String> {
+    connection.execute_batch(SCHEMA).map_err(db_error)?;
+    let party_count: i64 = connection
+        .query_row("SELECT COUNT(*) FROM parties", [], |row| row.get(0))
+        .map_err(db_error)?;
+
+    if seed_demo && party_count == 0 {
+        connection.execute_batch(DEMO_SEED).map_err(db_error)?;
+    }
+
+    rebuild_projection(connection)?;
+    Ok(())
+}
+
+fn rebuild_projection(connection: &mut Connection) -> Result<usize, String> {
+    let transaction = connection.transaction().map_err(db_error)?;
+    transaction
+        .execute_batch(REFRESH_PROJECTION)
+        .map_err(db_error)?;
+    let edge_count: usize = transaction
+        .query_row("SELECT COUNT(*) FROM network_edges", [], |row| row.get(0))
+        .map_err(db_error)?;
+    transaction.commit().map_err(db_error)?;
+    Ok(edge_count)
+}
+
+fn list_parties(connection: &Connection) -> Result<Vec<NetworkPartySummary>, String> {
+    let mut statement = connection
+        .prepare(
+            "SELECT id, party_type, display_name, national_identifier
+             FROM parties
+             WHERE status = 'active'
+             ORDER BY party_type, display_name",
+        )
+        .map_err(db_error)?;
+
+    let parties = statement
+        .query_map([], |row| {
+            Ok(NetworkPartySummary {
+                id: row.get(0)?,
+                party_type: row.get(1)?,
+                display_name: row.get(2)?,
+                national_identifier: row.get(3)?,
+            })
+        })
+        .map_err(db_error)?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(db_error)?;
+
+    Ok(parties)
+}
+
+fn graph_for_party(
+    connection: &Connection,
+    party_id: &str,
+    max_depth: u8,
+) -> Result<NetworkGraph, String> {
+    let exists = connection
+        .query_row(
+            "SELECT 1 FROM parties WHERE id = ?1 AND status = 'active'",
+            [party_id],
+            |_| Ok(()),
+        )
+        .optional()
+        .map_err(db_error)?
+        .is_some();
+
+    if !exists {
+        return Err(format!("Partie réseau inconnue : {party_id}"));
+    }
+
+    let node_sql = format!(
+        "{REACHABLE_CTE}
+         SELECT p.id, p.party_type, p.display_name, p.national_identifier, d.depth
+         FROM min_depth d
+         JOIN parties p ON p.id = d.party_id
+         WHERE p.status = 'active'
+         ORDER BY d.depth, p.party_type, p.display_name"
+    );
+    let mut node_statement = connection.prepare(&node_sql).map_err(db_error)?;
+    let nodes = node_statement
+        .query_map(params![party_id, max_depth], |row| {
+            let id: String = row.get(0)?;
+            Ok(NetworkNode {
+                is_root: id == party_id,
+                id,
+                party_type: row.get(1)?,
+                display_name: row.get(2)?,
+                national_identifier: row.get(3)?,
+                depth: row.get(4)?,
+            })
+        })
+        .map_err(db_error)?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(db_error)?;
+
+    let edge_sql = format!(
+        "{REACHABLE_CTE}
+         SELECT
+            e.source_party_id,
+            e.target_party_id,
+            e.family,
+            e.relation_code,
+            MAX(e.directed),
+            COUNT(*),
+            GROUP_CONCAT(DISTINCT e.evidence_type || ':' || e.evidence_id),
+            e.context_party_id,
+            COALESCE(SUM(e.amount), 0),
+            MIN(e.occurred_at),
+            MAX(e.occurred_at)
+         FROM network_edges e
+         JOIN min_depth source_depth ON source_depth.party_id = e.source_party_id
+         JOIN min_depth target_depth ON target_depth.party_id = e.target_party_id
+         GROUP BY
+            e.source_party_id,
+            e.target_party_id,
+            e.family,
+            e.relation_code,
+            e.context_party_id
+         ORDER BY e.family, e.relation_code, e.source_party_id, e.target_party_id"
+    );
+    let mut edge_statement = connection.prepare(&edge_sql).map_err(db_error)?;
+    let edges = edge_statement
+        .query_map(params![party_id, max_depth], |row| {
+            let relation_code: String = row.get(3)?;
+            let evidence: String = row.get(6)?;
+            Ok(NetworkEdge {
+                source_party_id: row.get(0)?,
+                target_party_id: row.get(1)?,
+                family: row.get(2)?,
+                label: relation_label(&relation_code).to_string(),
+                relation_code,
+                directed: row.get::<_, i64>(4)? == 1,
+                evidence_count: row.get(5)?,
+                evidence_refs: evidence.split(',').map(str::to_string).collect(),
+                context_party_id: row.get(7)?,
+                total_amount: row.get(8)?,
+                first_seen_at: row.get(9)?,
+                last_seen_at: row.get(10)?,
+            })
+        })
+        .map_err(db_error)?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(db_error)?;
+
+    let projection_rebuilt_at = connection
+        .query_row(
+            "SELECT rebuilt_at FROM network_projection_meta WHERE singleton_id = 1",
+            [],
+            |row| row.get(0),
+        )
+        .map_err(db_error)?;
+
+    let stats = NetworkStats {
+        node_count: nodes.len(),
+        edge_count: edges.len(),
+        mandate_edge_count: edges.iter().filter(|edge| edge.family == "A").count(),
+        corporate_edge_count: edges.iter().filter(|edge| edge.family == "B").count(),
+        transactional_edge_count: edges.iter().filter(|edge| edge.family == "E").count(),
+        projection_rebuilt_at,
+    };
+
+    Ok(NetworkGraph {
+        root_party_id: party_id.to_string(),
+        max_depth,
+        nodes,
+        edges,
+        stats,
+    })
+}
+
+fn relation_label(code: &str) -> &'static str {
+    match code {
+        "A1" => "Mandataire du compte",
+        "A2" => "Mandataire commun",
+        "A3" => "Mandataires du même compte",
+        "A4" => "Mandats réciproques",
+        "A5" => "Chaîne de mandats",
+        "B1" => "Bénéficiaire effectif",
+        "B2" => "Bénéficiaires effectifs communs",
+        "B3" => "Dirigeant ou représentant légal",
+        "B4" => "Signataire autorisé",
+        "E1" => "Transfert de fonds",
+        "E2" => "Bénéficiaire commun",
+        "E3" => "Source commune",
+        _ => "Relation réseau",
+    }
+}
+
+#[derive(Debug)]
+struct ParsedSheet {
+    headers: Vec<String>,
+    rows: Vec<Vec<String>>,
+}
+
+#[derive(Debug)]
+struct ImportCounters {
+    total_rows: usize,
+    inserted_rows: usize,
+    updated_rows: usize,
+    errors: Vec<CoreImportErrorView>,
+}
+
+fn import_core_file(
+    connection: &mut Connection,
+    actor: &CoreImportActor,
+    kind: CoreImportKind,
+    file_name: &str,
+    bytes: &[u8],
+) -> Result<CoreImportResult, String> {
+    let sheet = parse_import_file(file_name, bytes)?;
+    let batch_id = format!("batch_{}", Uuid::new_v4().simple());
+    let file_type = match kind {
+        CoreImportKind::Accounts => "accounts",
+        CoreImportKind::Transactions => "transactions",
+    };
+
+    let transaction = connection.transaction().map_err(db_error)?;
+    let mut counters = match kind {
+        CoreImportKind::Accounts => import_accounts(&transaction, &sheet)?,
+        CoreImportKind::Transactions => import_transactions(&transaction, &sheet)?,
+    };
+    let status = if counters.errors.is_empty() {
+        "completed"
+    } else if counters.inserted_rows + counters.updated_rows > 0 {
+        "completed_with_errors"
+    } else {
+        "failed"
+    };
+
+    transaction
+        .execute(
+            "INSERT INTO core_import_batches (
+                id, file_name, file_type, imported_by, imported_at,
+                total_rows, inserted_rows, updated_rows, rejected_rows, status
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+            params![
+                &batch_id,
+                file_name,
+                file_type,
+                &actor.nom,
+                Utc::now().to_rfc3339(),
+                counters.total_rows as i64,
+                counters.inserted_rows as i64,
+                counters.updated_rows as i64,
+                counters.errors.len() as i64,
+                status
+            ],
+        )
+        .map_err(db_error)?;
+
+    for error in &counters.errors {
+        transaction
+            .execute(
+                "INSERT INTO core_import_errors (batch_id, row_number, message, raw_row)
+                 VALUES (?1, ?2, ?3, ?4)",
+                params![
+                    &batch_id,
+                    error.row_number as i64,
+                    error.message,
+                    error.raw_row
+                ],
+            )
+            .map_err(db_error)?;
+    }
+    transaction.commit().map_err(db_error)?;
+
+    let projection_edge_count = rebuild_projection(connection)?;
+    let rejected_rows = counters.errors.len();
+    let errors = if counters.errors.len() > 30 {
+        counters.errors.truncate(30);
+        counters.errors
+    } else {
+        counters.errors
+    };
+
+    Ok(CoreImportResult {
+        batch_id,
+        file_name: file_name.to_string(),
+        file_type: file_type.to_string(),
+        total_rows: sheet.rows.len(),
+        inserted_rows: counters.inserted_rows,
+        updated_rows: counters.updated_rows,
+        rejected_rows,
+        projection_edge_count,
+        errors,
+    })
+}
+
+fn parse_import_file(file_name: &str, bytes: &[u8]) -> Result<ParsedSheet, String> {
+    let lower_name = file_name.to_lowercase();
+    if lower_name.ends_with(".csv") {
+        parse_csv(bytes)
+    } else if lower_name.ends_with(".xlsx") {
+        parse_xlsx(bytes)
+    } else if lower_name.ends_with(".xls") {
+        parse_xls(bytes)
+    } else {
+        Err("Format non supporté. Utilisez CSV, XLSX ou XLS.".to_string())
+    }
+}
+
+fn parse_csv(bytes: &[u8]) -> Result<ParsedSheet, String> {
+    let sample = String::from_utf8_lossy(bytes);
+    let first_line = sample.lines().next().unwrap_or_default();
+    let delimiter = if first_line.matches(';').count() > first_line.matches(',').count() {
+        b';'
+    } else {
+        b','
+    };
+    let mut reader = csv::ReaderBuilder::new()
+        .delimiter(delimiter)
+        .flexible(true)
+        .from_reader(bytes);
+    let headers = reader
+        .headers()
+        .map_err(|error| format!("En-tête CSV illisible : {error}"))?
+        .iter()
+        .map(normalize_header)
+        .collect::<Vec<_>>();
+    let mut rows = Vec::new();
+    for record in reader.records() {
+        let record = record.map_err(|error| format!("Ligne CSV illisible : {error}"))?;
+        rows.push(record_to_vec(&record));
+    }
+    Ok(ParsedSheet { headers, rows })
+}
+
+fn parse_xlsx(bytes: &[u8]) -> Result<ParsedSheet, String> {
+    let cursor = Cursor::new(bytes.to_vec());
+    let mut workbook =
+        Xlsx::new(cursor).map_err(|error| format!("Fichier XLSX illisible : {error}"))?;
+    workbook_to_sheet(&mut workbook)
+}
+
+fn parse_xls(bytes: &[u8]) -> Result<ParsedSheet, String> {
+    let cursor = Cursor::new(bytes.to_vec());
+    let mut workbook =
+        Xls::new(cursor).map_err(|error| format!("Fichier XLS illisible : {error}"))?;
+    workbook_to_sheet(&mut workbook)
+}
+
+fn workbook_to_sheet<R, RS>(workbook: &mut R) -> Result<ParsedSheet, String>
+where
+    R: Reader<RS>,
+    RS: std::io::Read + std::io::Seek,
+{
+    let range = workbook
+        .worksheet_range_at(0)
+        .ok_or_else(|| "Le fichier Excel ne contient aucune feuille".to_string())?
+        .map_err(|error| format!("Feuille Excel illisible : {error:?}"))?;
+    let mut rows = range.rows();
+    let headers = rows
+        .next()
+        .ok_or_else(|| "Le fichier ne contient aucune ligne d'en-tête".to_string())?
+        .iter()
+        .map(cell_to_string)
+        .map(|value| normalize_header(&value))
+        .collect::<Vec<_>>();
+    let rows = rows
+        .map(|row| row.iter().map(cell_to_string).collect::<Vec<_>>())
+        .filter(|row| row.iter().any(|value| !value.trim().is_empty()))
+        .collect::<Vec<_>>();
+    Ok(ParsedSheet { headers, rows })
+}
+
+fn record_to_vec(record: &StringRecord) -> Vec<String> {
+    record
+        .iter()
+        .map(|value| value.trim().to_string())
+        .collect()
+}
+
+fn cell_to_string(cell: &Data) -> String {
+    match cell {
+        Data::Empty => String::new(),
+        Data::String(value) => value.trim().to_string(),
+        Data::Float(value) => {
+            if value.fract() == 0.0 {
+                format!("{value:.0}")
+            } else {
+                value.to_string()
+            }
+        }
+        Data::Int(value) => value.to_string(),
+        Data::Bool(value) => value.to_string(),
+        Data::DateTime(value) => value.to_string(),
+        Data::DateTimeIso(value) => value.to_string(),
+        Data::DurationIso(value) => value.to_string(),
+        Data::Error(value) => format!("{value:?}"),
+    }
+}
+
+fn normalize_header(value: &str) -> String {
+    value
+        .trim()
+        .to_lowercase()
+        .replace([' ', '-', '.', '/', '\\'], "_")
+        .chars()
+        .map(|c| match c {
+            'à' | 'á' | 'â' | 'ä' => 'a',
+            'ç' => 'c',
+            'è' | 'é' | 'ê' | 'ë' => 'e',
+            'ì' | 'í' | 'î' | 'ï' => 'i',
+            'ò' | 'ó' | 'ô' | 'ö' => 'o',
+            'ù' | 'ú' | 'û' | 'ü' => 'u',
+            other => other,
+        })
+        .collect()
+}
+
+fn header_index(headers: &[String], aliases: &[&str]) -> Option<usize> {
+    aliases
+        .iter()
+        .map(|alias| normalize_header(alias))
+        .find_map(|alias| headers.iter().position(|header| header == &alias))
+}
+
+fn row_value(row: &[String], index: Option<usize>) -> &str {
+    index
+        .and_then(|i| row.get(i))
+        .map(|value| value.trim())
+        .unwrap_or_default()
+}
+
+fn required_value(row: &[String], index: Option<usize>, label: &str) -> Result<String, String> {
+    let value = row_value(row, index);
+    if value.is_empty() {
+        Err(format!("Champ obligatoire absent : {label}"))
+    } else {
+        Ok(value.to_string())
+    }
+}
+
+fn raw_row(row: &[String]) -> String {
+    row.join(" | ")
+}
+
+fn import_accounts(connection: &Connection, sheet: &ParsedSheet) -> Result<ImportCounters, String> {
+    let account_idx = header_index(
+        &sheet.headers,
+        &[
+            "account_number",
+            "numero_compte",
+            "num_compte",
+            "compte",
+            "n_compte",
+        ],
+    );
+    let owner_id_idx = header_index(
+        &sheet.headers,
+        &[
+            "owner_identifier",
+            "identifiant_client",
+            "numero_client",
+            "npi",
+            "piece",
+            "rccm",
+        ],
+    );
+    let owner_name_idx = header_index(
+        &sheet.headers,
+        &[
+            "owner_name",
+            "nom_client",
+            "client",
+            "titulaire",
+            "raison_sociale",
+        ],
+    );
+    let party_type_idx = header_index(
+        &sheet.headers,
+        &[
+            "party_type",
+            "type_client",
+            "type_personne",
+            "personne_type",
+        ],
+    );
+    let opened_at_idx = header_index(
+        &sheet.headers,
+        &["opened_at", "date_ouverture", "ouverture"],
+    );
+    let status_idx = header_index(&sheet.headers, &["status", "statut"]);
+
+    let mut counters = ImportCounters {
+        total_rows: sheet.rows.len(),
+        inserted_rows: 0,
+        updated_rows: 0,
+        errors: Vec::new(),
+    };
+
+    for (offset, row) in sheet.rows.iter().enumerate() {
+        let row_number = offset + 2;
+        let result = (|| {
+            let account_number = required_value(row, account_idx, "numero_compte")?;
+            let owner_identifier =
+                required_value(row, owner_id_idx, "identifiant_client / NPI / RCCM")?;
+            let owner_name = required_value(row, owner_name_idx, "nom_client / titulaire")?;
+            let party_type = normalize_party_type(row_value(row, party_type_idx));
+            let opened_at = normalized_date_or_today(row_value(row, opened_at_idx));
+            let status = normalize_account_status(row_value(row, status_idx));
+            let party_id = stable_id("imp_party", &owner_identifier);
+            let account_id = stable_id("imp_acc", &account_number);
+            let existed = account_exists(connection, &account_number)?;
+
+            connection
+                .execute(
+                    "INSERT INTO parties (id, party_type, display_name, national_identifier, status)
+                     VALUES (?1, ?2, ?3, ?4, 'active')
+                     ON CONFLICT(national_identifier) DO UPDATE SET
+                        party_type = excluded.party_type,
+                        display_name = excluded.display_name,
+                        status = 'active'",
+                    params![party_id, party_type, owner_name, owner_identifier],
+                )
+                .map_err(db_error)?;
+            connection
+                .execute(
+                    "INSERT INTO accounts (id, account_number, owner_party_id, status, opened_at)
+                     VALUES (?1, ?2, ?3, ?4, ?5)
+                     ON CONFLICT(account_number) DO UPDATE SET
+                        owner_party_id = excluded.owner_party_id,
+                        status = excluded.status,
+                        opened_at = excluded.opened_at",
+                    params![account_id, account_number, party_id, status, opened_at],
+                )
+                .map_err(db_error)?;
+            Ok::<bool, String>(existed)
+        })();
+
+        match result {
+            Ok(true) => counters.updated_rows += 1,
+            Ok(false) => counters.inserted_rows += 1,
+            Err(message) => counters.errors.push(CoreImportErrorView {
+                row_number,
+                message,
+                raw_row: raw_row(row),
+            }),
+        }
+    }
+
+    Ok(counters)
+}
+
+fn import_transactions(
+    connection: &Connection,
+    sheet: &ParsedSheet,
+) -> Result<ImportCounters, String> {
+    let reference_idx = header_index(
+        &sheet.headers,
+        &["reference", "ref", "id_transaction", "transaction_id"],
+    );
+    let source_idx = header_index(
+        &sheet.headers,
+        &[
+            "source_account_number",
+            "compte_source",
+            "compte_debit",
+            "debit",
+            "emetteur",
+        ],
+    );
+    let destination_idx = header_index(
+        &sheet.headers,
+        &[
+            "destination_account_number",
+            "compte_destination",
+            "compte_credit",
+            "credit",
+            "beneficiaire_compte",
+        ],
+    );
+    let amount_idx = header_index(&sheet.headers, &["amount", "montant", "somme"]);
+    let currency_idx = header_index(&sheet.headers, &["currency", "devise"]);
+    let occurred_at_idx = header_index(
+        &sheet.headers,
+        &["occurred_at", "date_operation", "date_transaction", "date"],
+    );
+    let status_idx = header_index(&sheet.headers, &["status", "statut"]);
+
+    let mut counters = ImportCounters {
+        total_rows: sheet.rows.len(),
+        inserted_rows: 0,
+        updated_rows: 0,
+        errors: Vec::new(),
+    };
+
+    for (offset, row) in sheet.rows.iter().enumerate() {
+        let row_number = offset + 2;
+        let result = (|| {
+            let reference = required_value(row, reference_idx, "reference")?;
+            let source_account = required_value(row, source_idx, "compte_source")?;
+            let destination_account = required_value(row, destination_idx, "compte_destination")?;
+            let amount = parse_amount(required_value(row, amount_idx, "montant")?.as_str())?;
+            let occurred_at = required_value(row, occurred_at_idx, "date_operation")?;
+            let currency = {
+                let value = row_value(row, currency_idx);
+                if value.is_empty() {
+                    "XOF"
+                } else {
+                    value
+                }
+            };
+            let status = normalize_transaction_status(row_value(row, status_idx));
+            let source_account_id = ensure_account(connection, &source_account)?;
+            let destination_account_id = ensure_account(connection, &destination_account)?;
+            let transaction_id = stable_id("imp_tx", &reference);
+            let existed = transaction_exists(connection, &reference)?;
+
+            connection
+                .execute(
+                    "INSERT INTO transactions (
+                        id, source_account_id, destination_account_id,
+                        amount, currency, occurred_at, status, reference
+                     ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+                     ON CONFLICT(reference) DO UPDATE SET
+                        source_account_id = excluded.source_account_id,
+                        destination_account_id = excluded.destination_account_id,
+                        amount = excluded.amount,
+                        currency = excluded.currency,
+                        occurred_at = excluded.occurred_at,
+                        status = excluded.status",
+                    params![
+                        transaction_id,
+                        source_account_id,
+                        destination_account_id,
+                        amount,
+                        currency,
+                        occurred_at,
+                        status,
+                        reference
+                    ],
+                )
+                .map_err(db_error)?;
+            Ok::<bool, String>(existed)
+        })();
+
+        match result {
+            Ok(true) => counters.updated_rows += 1,
+            Ok(false) => counters.inserted_rows += 1,
+            Err(message) => counters.errors.push(CoreImportErrorView {
+                row_number,
+                message,
+                raw_row: raw_row(row),
+            }),
+        }
+    }
+
+    Ok(counters)
+}
+
+fn normalize_party_type(value: &str) -> &'static str {
+    let normalized = normalize_header(value);
+    if normalized.contains("morale")
+        || normalized.contains("societe")
+        || normalized.contains("entreprise")
+        || normalized.contains("legal")
+    {
+        "legal_entity"
+    } else {
+        "natural_person"
+    }
+}
+
+fn normalize_account_status(value: &str) -> &'static str {
+    let normalized = normalize_header(value);
+    if normalized.contains("clos") || normalized.contains("ferme") || normalized == "closed" {
+        "closed"
+    } else {
+        "active"
+    }
+}
+
+fn normalize_transaction_status(value: &str) -> &'static str {
+    let normalized = normalize_header(value);
+    if normalized.contains("annul") || normalized.contains("revers") {
+        "reversed"
+    } else {
+        "posted"
+    }
+}
+
+fn normalized_date_or_today(value: &str) -> String {
+    if value.trim().is_empty() {
+        Utc::now().date_naive().to_string()
+    } else {
+        value.trim().to_string()
+    }
+}
+
+fn parse_amount(value: &str) -> Result<i64, String> {
+    let cleaned = value
+        .trim()
+        .chars()
+        .filter(|c| !c.is_whitespace())
+        .collect::<String>()
+        .replace('.', "")
+        .replace(',', ".");
+    let amount = cleaned
+        .parse::<f64>()
+        .map_err(|_| format!("Montant invalide : {value}"))?;
+    if amount <= 0.0 {
+        Err("Le montant doit être strictement positif".to_string())
+    } else {
+        Ok(amount.round() as i64)
+    }
+}
+
+fn stable_id(prefix: &str, value: &str) -> String {
+    let slug = normalize_header(value)
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+        .collect::<String>()
+        .trim_matches('_')
+        .chars()
+        .take(48)
+        .collect::<String>();
+    format!("{prefix}_{slug}")
+}
+
+fn account_exists(connection: &Connection, account_number: &str) -> Result<bool, String> {
+    connection
+        .query_row(
+            "SELECT 1 FROM accounts WHERE account_number = ?1",
+            [account_number],
+            |_| Ok(()),
+        )
+        .optional()
+        .map(|value| value.is_some())
+        .map_err(db_error)
+}
+
+fn transaction_exists(connection: &Connection, reference: &str) -> Result<bool, String> {
+    connection
+        .query_row(
+            "SELECT 1 FROM transactions WHERE reference = ?1",
+            [reference],
+            |_| Ok(()),
+        )
+        .optional()
+        .map(|value| value.is_some())
+        .map_err(db_error)
+}
+
+fn ensure_account(connection: &Connection, account_number: &str) -> Result<String, String> {
+    if let Some(account_id) = connection
+        .query_row(
+            "SELECT id FROM accounts WHERE account_number = ?1",
+            [account_number],
+            |row| row.get::<_, String>(0),
+        )
+        .optional()
+        .map_err(db_error)?
+    {
+        return Ok(account_id);
+    }
+
+    let party_id = stable_id("imp_unknown_party", account_number);
+    let account_id = stable_id("imp_unknown_acc", account_number);
+    let national_identifier = format!("UNKNOWN-{account_number}");
+    let display_name = format!("Titulaire inconnu {account_number}");
+    connection
+        .execute(
+            "INSERT OR IGNORE INTO parties (id, party_type, display_name, national_identifier, status)
+             VALUES (?1, 'natural_person', ?2, ?3, 'active')",
+            params![party_id, display_name, national_identifier],
+        )
+        .map_err(db_error)?;
+    connection
+        .execute(
+            "INSERT OR IGNORE INTO accounts (id, account_number, owner_party_id, status, opened_at)
+             VALUES (?1, ?2, ?3, 'active', ?4)",
+            params![
+                account_id,
+                account_number,
+                party_id,
+                Utc::now().date_naive().to_string()
+            ],
+        )
+        .map_err(db_error)?;
+    Ok(account_id)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn codes(graph: &NetworkGraph) -> Vec<&str> {
+        graph
+            .edges
+            .iter()
+            .map(|edge| edge.relation_code.as_str())
+            .collect()
+    }
+
+    #[test]
+    fn physical_person_network_contains_all_relation_families() {
+        let state = NetworkState::in_memory().expect("demo database");
+        let graph = state.graph("p_jean", 2).expect("Jean network");
+        let relation_codes = codes(&graph);
+
+        assert!(graph.nodes.iter().any(|node| node.id == "org_karite"));
+        assert!(relation_codes.contains(&"A1"));
+        assert!(relation_codes.contains(&"A4"));
+        assert!(relation_codes.contains(&"A5"));
+        assert!(relation_codes.contains(&"B1"));
+        assert!(relation_codes.contains(&"E1"));
+    }
+
+    #[test]
+    fn legal_entity_network_includes_natural_person_representatives() {
+        let state = NetworkState::in_memory().expect("demo database");
+        let graph = state.graph("org_karite", 1).expect("company network");
+
+        for expected_person in ["p_jean", "p_fatou", "p_paul", "p_eric"] {
+            assert!(
+                graph.nodes.iter().any(|node| node.id == expected_person),
+                "missing representative {expected_person}"
+            );
+        }
+        assert!(codes(&graph).contains(&"B1"));
+        assert!(codes(&graph).contains(&"B3"));
+        assert!(codes(&graph).contains(&"B4"));
+    }
+
+    #[test]
+    fn transactional_patterns_are_materialized_with_evidence() {
+        let state = NetworkState::in_memory().expect("demo database");
+        let graph = state.graph("p_paul", 2).expect("Paul network");
+
+        let e2 = graph
+            .edges
+            .iter()
+            .find(|edge| edge.relation_code == "E2")
+            .expect("common beneficiary relation");
+        assert!(e2.evidence_count >= 1);
+        assert!(e2.total_amount > 0);
+        assert!(e2
+            .evidence_refs
+            .iter()
+            .any(|reference| reference.starts_with("common_beneficiary:")));
+    }
+
+    #[test]
+    fn traversal_respects_requested_depth() {
+        let state = NetworkState::in_memory().expect("demo database");
+        let graph = state.graph("org_atlantique", 1).expect("company network");
+
+        assert!(graph.nodes.iter().all(|node| node.depth <= 1));
+        assert!(graph.nodes.iter().any(|node| node.is_root));
+    }
+
+    #[test]
+    fn projection_covers_every_defined_relation_code() {
+        let state = NetworkState::in_memory().expect("demo database");
+        let connection = state.connection.lock().expect("database lock");
+        let mut statement = connection
+            .prepare("SELECT DISTINCT relation_code FROM network_edges ORDER BY relation_code")
+            .expect("relation query");
+        let actual = statement
+            .query_map([], |row| row.get::<_, String>(0))
+            .expect("relation rows")
+            .collect::<Result<Vec<_>, _>>()
+            .expect("relation codes");
+
+        assert_eq!(
+            actual,
+            vec!["A1", "A2", "A3", "A4", "A5", "B1", "B2", "B3", "B4", "E1", "E2", "E3"]
+        );
+    }
+}

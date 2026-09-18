@@ -1,0 +1,73 @@
+/* Réinitialisation minimale et typographie de base. */
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  font-family: var(--font-text);
+  font-size: var(--text-base);
+  font-weight: var(--weight-regular);
+  line-height: 1.5;
+  color: var(--gray-950);
+  background: var(--surface);
+  -webkit-font-smoothing: antialiased;
+  overflow: hidden; /* le défilement se fait dans la zone de contenu, pas la fenêtre */
+}
+
+#app {
+  height: 100%;
+}
+
+h1, h2, h3, h4, p {
+  margin: 0;
+}
+
+h1 { font-size: var(--text-xl); font-weight: var(--weight-semibold); }
+h2 { font-size: var(--text-lg); font-weight: var(--weight-semibold); }
+h3 { font-size: var(--text-md); font-weight: var(--weight-semibold); }
+
+button {
+  font-family: inherit;
+  font-size: inherit;
+  cursor: pointer;
+}
+
+input, select, textarea {
+  font-family: inherit;
+  font-size: inherit;
+}
+
+input::placeholder,
+textarea::placeholder {
+  color: var(--gray-300);
+}
+
+a {
+  color: var(--accent-600);
+}
+
+/* Le clavier doit toujours être une option visible, jamais devinée. */
+:focus-visible {
+  outline: 2px solid var(--accent-500);
+  outline-offset: 1px;
+}
+
+::-webkit-scrollbar {
+  width: 10px;
+}
+::-webkit-scrollbar-thumb {
+  background: var(--gray-300);
+  border-radius: var(--radius-md);
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}

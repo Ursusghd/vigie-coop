@@ -1,0 +1,15 @@
+# Configuration locale de l'assistant VIGIE-Coop.
+# Ce fichier est copié dans le répertoire de données de l'application au premier démarrage.
+# Seules les adresses de boucle locale sont acceptées par le backend.
+enabled: true
+ollama_url: "http://localhost:11434"
+model: "gemma3:4b"
+# Modèle secondaire : utilisé uniquement si le modèle principal ne répond pas
+# (non installé, en panne, ou délai dépassé). Laisser vide pour désactiver le repli.
+fallback_model: "llama3.2:3b"
+timeout_seconds: 180
+history_messages: 6
+max_transactions_per_tool: 50
+temperature: 0.1
+num_predict: 700
+keep_alive: "5m"

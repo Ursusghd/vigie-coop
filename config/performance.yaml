@@ -1,0 +1,306 @@
+# =============================================================================
+# VIGIE-Coop : contraintes de performance et budgets de calcul
+# =============================================================================
+#
+# RAISON D'ETRE DE CE FICHIER
+#
+# Le poste de travail d'une Coopec n'est pas une station de developpement.
+# Chaque choix technique doit etre valide contre les budgets ci-dessous.
+# Une fonctionnalite qui ne tient pas dans son budget n'est pas une
+# fonctionnalite lente : c'est une fonctionnalite qui ne sera pas utilisee.
+#
+# Regle generale : si un traitement depasse son budget, on ne l'optimise pas
+# d'abord, on se demande d'abord s'il doit s'executer a ce moment la.
+# Le plus souvent la reponse est non, et il part en traitement differe.
+#
+# =============================================================================
+
+
+# -----------------------------------------------------------------------------
+# 1. MATERIEL CIBLE
+# -----------------------------------------------------------------------------
+# Hypothese de travail : PC bureautique d'entree de gamme, achete il y a
+# quelques annees, partage avec d'autres logiciels metier. Pas de carte
+# graphique dediee. Disque mecanique possible.
+#
+# Tout doit fonctionner sur cette configuration, pas seulement demarrer.
+
+materiel_cible:
+  processeur_coeurs: 2
+  processeur_frequence_ghz: 2.0
+  ram_machine_mo: 4096
+  ram_allouee_application_mo: 1024   # ce que l'on s'autorise a consommer
+  ram_maximale_toleree_mo: 1536      # au dela, on considere que c'est un defaut
+  disque: "mecanique"                # ne jamais supposer un SSD
+  gpu: false
+  reseau: "intermittent"
+
+
+# -----------------------------------------------------------------------------
+# 2. VOLUMETRIE ATTENDUE
+# -----------------------------------------------------------------------------
+# Dimensionnement d'une Coopec de taille moyenne a grande.
+# Les algorithmes doivent rester viables au plafond haut, pas seulement
+# sur le jeu de demonstration.
+
+volumetrie:
+  clients_nominal: 15000
+  clients_plafond: 50000
+  comptes_par_client_moyen: 1.4
+  transactions_par_jour_nominal: 800
+  transactions_par_jour_pointe: 3000
+  transactions_historique_total: 3000000
+  mandataires_par_client_moyen: 1.2
+  entrees_listes_reglementaires: 3000
+
+
+# -----------------------------------------------------------------------------
+# 3. BUDGETS D'INTERFACE
+# -----------------------------------------------------------------------------
+# Fondes sur les seuils de perception classiques :
+#   moins de 100 ms  : percu comme instantane
+#   moins de 1 s     : le fil de la pensee n'est pas rompu
+#   au dela de 10 s  : l'utilisateur part faire autre chose
+#
+# "cible" est l'objectif, "plafond" est la valeur au dela de laquelle
+# le comportement est considere comme un defaut a corriger.
+
+budgets_interface_ms:
+
+  demarrage_application:
+    cible: 2000
+    plafond: 5000
+
+  ouverture_ecran:
+    cible: 200
+    plafond: 500
+
+  recherche_client:
+    cible: 300
+    plafond: 1000
+
+  ouverture_dossier_alerte:
+    cible: 400
+    plafond: 1000
+
+  affichage_graphe_reseau:
+    cible: 800
+    plafond: 2000
+    # Le graphe est le seul ecran qui s'autorise un budget eleve.
+    # Au dela de 2 s, afficher un etat intermediaire plutot que rien.
+
+  saisie_champ_formulaire:
+    cible: 16
+    plafond: 50
+    # Aucune validation en cours de frappe ne doit produire de latence
+    # perceptible. Les verifications couteuses attendent la sortie du champ.
+
+
+# -----------------------------------------------------------------------------
+# 4. BUDGETS DE CALCUL
+# -----------------------------------------------------------------------------
+# Distinction structurante : ce qui s'execute pendant qu'un utilisateur
+# attend, et ce qui s'execute quand personne n'attend.
+
+budgets_calcul_ms:
+
+  # --- En flux, un utilisateur attend ---
+
+  scoring_transaction_unitaire:
+    cible: 20
+    plafond: 100
+    # Evaluation seule. Aucun apprentissage a cet instant.
+
+  filtrage_listes_un_nom:
+    cible: 100
+    plafond: 300
+
+  resolution_identite_nouveau_dossier:
+    cible: 500
+    plafond: 2000
+    # Comparaison d'un dossier contre la base existante, via blocage.
+
+  cumul_journalier_entite:
+    cible: 5
+    plafond: 20
+    # Doit etre maintenu de facon incrementale, jamais recalcule
+    # sur l'ensemble de la fenetre a chaque operation.
+
+  indicateurs_graphe_un_sommet:
+    cible: 10
+    plafond: 50
+
+
+# -----------------------------------------------------------------------------
+# 5. TRAITEMENTS DIFFERES
+# -----------------------------------------------------------------------------
+# Tout ce qui est couteux s'execute hors des heures d'ouverture.
+# L'agence ouvre a 8 h, ferme a 17 h. La fenetre de calcul est la nuit.
+#
+# Regle : aucun de ces traitements ne doit pouvoir demarrer pendant
+# les heures ouvrees, meme manuellement, sans confirmation explicite.
+
+traitements_differes:
+
+  fenetre_execution:
+    debut: "22:00"
+    fin: "05:00"
+
+  taches:
+
+    entrainement_modeles_comportementaux:
+      frequence: "hebdomadaire"
+      duree_maximale_min: 90
+      # Les parametres d'un profil client evoluent lentement. Un
+      # reentrainement quotidien serait du gaspillage pur.
+
+    recalcul_complet_graphe:
+      frequence: "quotidienne"
+      duree_maximale_min: 30
+
+    rapprochement_identite_global:
+      frequence: "quotidienne"
+      duree_maximale_min: 45
+      # Le rapprochement en flux ne compare que le nouveau dossier.
+      # La passe complete rattrape les cas croises.
+
+    reindexation_recherche:
+      frequence: "quotidienne"
+      duree_maximale_min: 10
+
+    synchronisation_listes:
+      frequence: "des que le reseau est disponible"
+      hors_fenetre_autorise: true
+      # Seule exception a la fenetre nocturne : la loi impose une
+      # fraicheur de 24 h maximum, la synchronisation ne peut pas attendre.
+
+
+# -----------------------------------------------------------------------------
+# 6. LIMITES DURES
+# -----------------------------------------------------------------------------
+# Plafonds au dela desquels on degrade volontairement plutot que de ralentir.
+# Une interface qui dit "trop de resultats, affinez" est meilleure qu'une
+# interface qui rame pendant quinze secondes.
+
+limites:
+
+  lignes_par_page: 50
+  resultats_recherche_maximum: 200
+
+  graphe_sommets_affiches_maximum: 40
+  graphe_profondeur_maximum: 2
+  # Au dela de 40 sommets, agreger les feuilles en un noeud unique
+  # portant leur nombre. Au dela de 2 sauts, le raisonnement devient
+  # de toute facon indefendable devant un auditeur.
+
+  taille_bloc_identite_maximum: 200
+  # Si une cle de blocage produit un bloc de plus de 200 enregistrements,
+  # elle est trop grossiere. Ajouter un critere plutot que de comparer.
+
+  documents_par_dossier_maximum: 20
+  taille_document_mo_maximum: 5
+  resolution_scan_dpi_maximum: 200
+  # Un scan a 600 dpi ne rend pas une piece d'identite plus lisible,
+  # il multiplie par neuf le volume de stockage.
+
+  alertes_affichees_simultanement: 50
+
+
+# -----------------------------------------------------------------------------
+# 7. DECISIONS D'OPTIMISATION STRUCTURANTES
+# -----------------------------------------------------------------------------
+# Ces choix ne sont pas des reglages : ce sont des contraintes d'architecture.
+# Les modifier revient a changer de solution.
+
+optimisations:
+
+  blocage_identite_obligatoire: true
+  # Sans blocage, comparer 50 000 clients deux a deux represente
+  # 1,25 milliard de comparaisons. Avec blocage, le cout redevient
+  # lineaire. Ce n'est pas une optimisation, c'est une condition
+  # d'existence du module.
+
+  cumuls_incrementaux: true
+  # Les cumuls sur fenetre glissante sont maintenus a chaque operation,
+  # jamais recalcules depuis l'historique.
+
+  apprentissage_en_flux: false
+  # Le scoring en temps reel evalue, il n'apprend pas.
+
+  metriques_graphe_autorisees:
+    - "degre_entrant"
+    - "degre_sortant"
+    - "flux_cumules"
+    - "indice_herfindahl"
+    - "temps_sejour_loi_de_little"
+    - "indice_jaccard_fenetres"
+    - "chemins_temporels_profondeur_3"
+
+  metriques_graphe_interdites:
+    - nom: "centralite_intermediarite"
+      raison: "cout produit du nombre de sommets par le nombre d'arcs"
+    - nom: "detection_communautes"
+      raison: "cout eleve et resultat instable d'une execution a l'autre"
+    - nom: "enumeration_cycles"
+      raison: "cout exponentiel, et une tontine rotative est un cycle licite"
+
+  assistant_redaction:
+    mode: "assistant_local_optionnel"
+    modele_de_langage: true
+    moteur: "ollama"
+    modele_par_defaut: "gemma3:4b"
+    processus_externe: true
+    # Ollama est un processus local indépendant. Son indisponibilité ou son
+    # dépassement de budget ne doit jamais affecter les modules réglementaires.
+    # L'application ne charge pas le modèle elle-même et borne le contexte envoyé.
+
+  chargement_donnees: "a_la_demande"
+  # Aucun ecran ne charge l'ensemble d'une table. Les listes longues
+  # sont paginees et rendues par fenetre visible.
+
+  animations_interface: "minimales"
+  # Les transitions animees consomment du temps de calcul sans apporter
+  # d'information. Conserver uniquement les retours immediats a l'action.
+
+
+# -----------------------------------------------------------------------------
+# 8. DEGRADATION MAITRISEE
+# -----------------------------------------------------------------------------
+# Quand la machine ne suit pas, le systeme doit reduire son ambition
+# de facon previsible, jamais s'arreter ni faire attendre indefiniment.
+#
+# Ordre d'abandon : on sacrifie d'abord le confort, jamais la conformite.
+
+degradation:
+
+  ordre_abandon:
+    - "animations"
+    - "previsualisation_des_documents"
+    - "graphe_au_dela_du_premier_niveau"
+    - "scores_comportementaux_detailles"
+
+  jamais_abandonne:
+    - "filtrage_listes_de_sanctions"
+    - "cumul_journalier_par_entite"
+    - "controle_de_completude_des_dossiers"
+    - "journal_des_alertes_et_des_lectures"
+    # Ces quatre traitements repondent a des obligations legales.
+    # Ils s'executent meme en mode degrade, quitte a ce que tout
+    # le reste soit suspendu.
+
+  seuil_memoire_mode_degrade_mo: 1200
+  seuil_latence_mode_degrade_ms: 3000
+
+
+# -----------------------------------------------------------------------------
+# 9. MESURE
+# -----------------------------------------------------------------------------
+# Un budget qui n'est pas mesure n'est pas un budget.
+
+mesure:
+  journal_performance_actif: true
+  echantillonnage_pourcent: 10
+  alerte_si_depassement_plafond: true
+  conservation_mesures_jours: 30
+  # Les mesures de performance sont techniques et n'ont pas a etre
+  # conservees dix ans comme les donnees metier.

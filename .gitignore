@@ -1,0 +1,4 @@
+# Archives de sauvegarde faites pendant le ménage du dépôt, pas du code du
+# projet : à garder en local si besoin de retrouver quelque chose, jamais à
+# publier.
+archives-*.tar.gz

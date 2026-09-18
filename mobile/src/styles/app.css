@@ -1,0 +1,513 @@
+/*
+  VIGIE-Coop mobile.
+
+  Aucune police n'est embarquée : Roboto est déjà présent sur Android, ce qui
+  économise environ 200 Ko sur un appareil d'entrée de gamme dont l'agent paie
+  la connexion.
+*/
+
+:root {
+  --accent-950: #061a3a;
+  --accent-900: #08275a;
+  --accent-800: #0a3478;
+  --accent-700: #0d469d;
+  --accent-600: #135bbf;
+  --accent-100: #dbeaff;
+  --accent-50: #f3f8ff;
+
+  --danger-800: #8f1d21;
+  --danger-100: #ffd8d8;
+  --danger-50: #fff3f3;
+  --warning-800: #8a4a04;
+  --warning-100: #ffe7bd;
+  --success-700: #17734c;
+  --success-100: #dff3e9;
+
+  --gray-950: #061a3a;
+  --gray-800: #12335f;
+  --gray-700: #244872;
+  --gray-500: #5e7fa8;
+  --gray-300: #a8c4e8;
+  --gray-200: #cfe0f6;
+  --gray-100: #e8f1ff;
+  --white: #ffffff;
+
+  --font: system-ui, "Roboto", "Segoe UI", sans-serif;
+  --rayon: 10px;
+  --touche: 48px; /* hauteur minimale d'une cible tactile */
+}
+
+* { box-sizing: border-box; }
+
+html, body {
+  margin: 0;
+  height: 100%;
+  background: var(--accent-50);
+}
+
+body {
+  font-family: var(--font);
+  font-size: 15px;
+  line-height: 1.5;
+  color: var(--gray-950);
+  -webkit-font-smoothing: antialiased;
+  -webkit-tap-highlight-color: transparent;
+}
+
+#app { height: 100%; }
+
+h1, h2, p { margin: 0; }
+
+button, input {
+  font-family: inherit;
+  font-size: inherit;
+}
+
+button { cursor: pointer; }
+
+:focus-visible { outline: 2px solid var(--accent-600); outline-offset: 2px; }
+
+/* --- Ossature --- */
+
+.ecran {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+
+.barre {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 14px 16px;
+  padding-top: max(14px, env(safe-area-inset-top));
+  background: var(--accent-900);
+  color: var(--white);
+}
+
+.barre__titre {
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.barre__sous {
+  font-size: 12px;
+  color: var(--accent-100);
+}
+
+.barre__retour {
+  min-height: var(--touche);
+  min-width: var(--touche);
+  display: flex;
+  align-items: center;
+  background: none;
+  border: none;
+  color: var(--white);
+  font-size: 15px;
+  padding: 0;
+}
+
+.corps {
+  flex: 1;
+  overflow-y: auto;
+  padding: 14px;
+  padding-bottom: max(14px, env(safe-area-inset-bottom));
+}
+
+/* --- File d'attente --- */
+
+.compteur {
+  font-size: 13px;
+  color: var(--gray-500);
+  margin-bottom: 10px;
+}
+
+.carte {
+  display: block;
+  width: 100%;
+  text-align: left;
+  background: var(--white);
+  border: 1px solid var(--gray-200);
+  border-left: 4px solid var(--gray-300);
+  border-radius: var(--rayon);
+  padding: 12px 14px;
+  margin-bottom: 10px;
+}
+
+.carte:active { background: var(--accent-50); }
+
+.carte--critique { border-left-color: var(--danger-800); }
+.carte--elevee { border-left-color: var(--warning-800); }
+.carte--moderee { border-left-color: var(--accent-600); }
+
+.carte__haut {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.carte__categorie {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--gray-950);
+  text-transform: capitalize;
+}
+
+.carte__bas {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 8px;
+  font-size: 12px;
+  color: var(--gray-500);
+}
+
+/* --- Gravité : forme, mot et couleur, jamais la couleur seule --- */
+
+.gravite {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 8px;
+  border-radius: 4px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  white-space: nowrap;
+}
+
+.gravite__marque { font-size: 8px; line-height: 1; }
+
+.gravite--critique { background: var(--danger-800); color: var(--white); }
+.gravite--elevee { background: var(--warning-100); color: var(--warning-800); }
+.gravite--moderee { background: var(--accent-100); color: var(--accent-800); }
+
+/* --- Compte à rebours --- */
+
+.echeance {
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.echeance--urgent { color: var(--danger-800); }
+.echeance--normal { color: var(--gray-700); }
+
+/* --- Détail d'une alerte --- */
+
+.bloc {
+  background: var(--white);
+  border: 1px solid var(--gray-200);
+  border-radius: var(--rayon);
+  padding: 14px;
+  margin-bottom: 12px;
+}
+
+.bloc__titre {
+  font-size: 12px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--gray-500);
+  margin-bottom: 10px;
+}
+
+.client {
+  font-size: 19px;
+  font-weight: 700;
+  color: var(--gray-950);
+}
+
+.client__meta {
+  font-size: 13px;
+  color: var(--gray-500);
+  margin-top: 2px;
+}
+
+.motif {
+  display: flex;
+  gap: 10px;
+  padding: 9px 0;
+  border-bottom: 1px solid var(--gray-100);
+  font-size: 14px;
+  color: var(--gray-800);
+}
+
+.motif:last-child { border-bottom: none; }
+
+.motif__rang {
+  flex-shrink: 0;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: var(--accent-100);
+  color: var(--accent-800);
+  font-size: 11px;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.montant {
+  font-size: 22px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--gray-950);
+}
+
+.fondement {
+  font-size: 13px;
+  color: var(--gray-700);
+  background: var(--accent-50);
+  border-left: 3px solid var(--accent-600);
+  border-radius: 0 6px 6px 0;
+  padding: 10px 12px;
+}
+
+/* --- Actions --- */
+
+.actions { display: grid; gap: 8px; }
+
+.action {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  min-height: var(--touche);
+  padding: 12px 14px;
+  background: var(--white);
+  border: 1px solid var(--gray-200);
+  border-radius: var(--rayon);
+  color: var(--gray-950);
+  font-size: 15px;
+  font-weight: 500;
+  text-align: left;
+}
+
+.action:active { background: var(--accent-50); }
+
+.action--effet {
+  border-color: var(--danger-100);
+  background: var(--danger-50);
+  color: var(--danger-800);
+  font-weight: 600;
+}
+
+.action__note {
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--gray-500);
+  display: block;
+  margin-top: 2px;
+}
+
+.action--effet .action__note { color: var(--danger-800); opacity: 0.8; }
+
+.action:disabled { opacity: 0.45; }
+
+/* --- Boutons --- */
+
+.btn {
+  min-height: var(--touche);
+  width: 100%;
+  padding: 12px 16px;
+  border-radius: var(--rayon);
+  border: 1px solid var(--gray-200);
+  background: var(--white);
+  color: var(--gray-800);
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.btn--primaire {
+  background: var(--accent-700);
+  border-color: var(--accent-700);
+  color: var(--white);
+}
+
+.btn--danger {
+  background: var(--danger-800);
+  border-color: var(--danger-800);
+  color: var(--white);
+}
+
+.btn:active { transform: translateY(1px); }
+
+/* --- Connexion et ré-authentification --- */
+
+.centre {
+  min-height: 100%;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  padding: 24px 18px;
+  background: var(--accent-50);
+}
+
+.logo {
+  width: 64px;
+  height: 64px;
+  margin: 0 auto 18px;
+  display: block;
+}
+
+.champ {
+  display: block;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--gray-700);
+  margin-bottom: 6px;
+}
+
+.saisie {
+  width: 100%;
+  min-height: var(--touche);
+  padding: 12px 14px;
+  margin-bottom: 14px;
+  border: 1px solid var(--gray-200);
+  border-radius: var(--rayon);
+  background: var(--white);
+  color: var(--gray-950);
+}
+
+.saisie:focus { border-color: var(--accent-600); }
+
+.erreur {
+  background: var(--danger-50);
+  color: var(--danger-800);
+  font-size: 13px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  margin-bottom: 12px;
+}
+
+/* --- Voile de confirmation et de verrouillage --- */
+
+.voile {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: flex;
+  align-items: flex-end;
+  background: rgba(6, 26, 58, 0.55);
+}
+
+.feuille {
+  width: 100%;
+  background: var(--white);
+  border-radius: 16px 16px 0 0;
+  padding: 20px 18px;
+  padding-bottom: max(20px, env(safe-area-inset-bottom));
+  animation: monter 180ms ease both;
+}
+
+.feuille__titre {
+  font-size: 17px;
+  font-weight: 700;
+  margin-bottom: 6px;
+}
+
+.feuille__texte {
+  font-size: 14px;
+  color: var(--gray-700);
+  margin-bottom: 16px;
+}
+
+.feuille__boutons { display: grid; gap: 8px; }
+
+@keyframes monter {
+  from { transform: translateY(14px); opacity: 0; }
+  to { transform: translateY(0); opacity: 1; }
+}
+
+/* --- Confirmation --- */
+
+.recu {
+  text-align: center;
+  padding: 26px 16px;
+}
+
+.recu__marque {
+  width: 52px;
+  height: 52px;
+  margin: 0 auto 14px;
+  border-radius: 50%;
+  background: var(--success-100);
+  color: var(--success-700);
+  font-size: 24px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.recu__titre { font-size: 18px; font-weight: 700; margin-bottom: 6px; }
+.recu__texte { font-size: 14px; color: var(--gray-700); margin-bottom: 4px; }
+.recu__trace { font-size: 12px; color: var(--gray-500); margin-top: 14px; }
+
+/* --- Vide --- */
+
+.vide {
+  text-align: center;
+  padding: 40px 18px;
+  color: var(--gray-500);
+}
+
+.vide__titre {
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--gray-700);
+  margin-bottom: 6px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .feuille { animation: none; }
+  .btn:active { transform: none; }
+}
+
+/* --- Cases à cocher et boutons radio (fiche d'analyse, déclaration) --- */
+
+.case {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  min-height: var(--touche);
+  padding: 8px 2px;
+  font-size: 14px;
+  color: var(--gray-800);
+  border-bottom: 1px solid var(--gray-100);
+}
+
+.case:last-child { border-bottom: none; }
+
+.case input {
+  width: 20px;
+  height: 20px;
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+
+/* --- Export PDF via l'impression du navigateur ---
+   Aucune dépendance : sur mobile comme sur ordinateur, la boîte de dialogue
+   d'impression propose « Enregistrer au format PDF ». Le formulaire modifiable
+   reste masqué à l'impression, seule la version mise en forme apparaît. */
+
+.imprimable { display: none; }
+
+@media print {
+  .no-print { display: none !important; }
+  .imprimable {
+    display: block !important;
+    color: #000;
+    font-family: Georgia, "Times New Roman", serif;
+    padding: 12mm;
+  }
+  .imprimable h1 { font-size: 16px; margin: 0 0 2px; }
+  .imprimable h2 { font-size: 15px; margin: 6px 0 2px; }
+  .imprimable h3 { font-size: 13px; margin: 10px 0 2px; }
+  .imprimable p { font-size: 12px; margin: 0 0 8px; line-height: 1.4; }
+}

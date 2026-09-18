@@ -1,0 +1,26 @@
+<svg width="480" height="600" viewBox="0 0 480 600" xmlns="http://www.w3.org/2000/svg">
+  <!-- Bouclier : un seul bleu, deux intensités pour donner du volume sans ajouter de teinte -->
+  <path d="M240 40 L400 100 L400 260 C400 380 330 460 240 510 C150 460 80 380 80 260 L80 100 Z"
+        fill="#1A3E73"/>
+  <path d="M240 40 L400 100 L400 260 C400 380 330 460 240 510 Z"
+        fill="#2A5FAD"/>
+
+  <!-- Fenêtre intérieure blanche -->
+  <path d="M240 90 L360 132 L360 258 C360 356 306 422 240 462 C174 422 120 356 120 258 L120 132 Z"
+        fill="#FFFFFF"/>
+
+  <!-- Loupe : anneau + manche + reflet, bleu le plus foncé pour contraster sur le blanc -->
+  <circle cx="222" cy="266" r="72" fill="none" stroke="#102542" stroke-width="26"/>
+  <rect x="288" y="330" width="34" height="118" rx="17"
+        transform="rotate(45 305 330)" fill="#102542"/>
+  <circle cx="222" cy="266" r="42" fill="#102542"/>
+  <circle cx="238" cy="248" r="12" fill="#FFFFFF"/>
+
+  <!-- Texte : même bleu, seule l'intensité varie -->
+  <text x="240" y="558" text-anchor="middle"
+        font-family="Inter, Arial, sans-serif" font-weight="700" font-size="64"
+        letter-spacing="2" fill="#1A3E73">VIGIE</text>
+  <text x="240" y="592" text-anchor="middle"
+        font-family="Inter, Arial, sans-serif" font-weight="600" font-size="30"
+        letter-spacing="8" fill="#2A5FAD">COOP</text>
+</svg>
