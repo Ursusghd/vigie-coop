@@ -10,6 +10,7 @@ mod profilage;
 mod regles;
 mod reports;
 mod schema_version;
+mod watchlist_onu;
 
 use assistant::{
     AiHealth, AssistantActor, AssistantConfig, AssistantReply, AssistantState, CaseScope,
@@ -26,6 +27,7 @@ use identity::{
     GroupeIdentite, IdentiteSaisie, IdentityState, ReconciliationView, SanctionsMatchView,
     SignalModuleAval, WatchlistHealthView,
 };
+use watchlist_onu::ResultatImportOnu;
 use network::{
     CoreImportActor, CoreImportKind, CoreImportResult, NetworkGraph, NetworkPartySummary,
     NetworkState,
@@ -150,6 +152,21 @@ fn decide_sanctions_match(
         )?;
     }
     Ok(())
+}
+
+/// Import de la liste récapitulative de l'ONU, à partir du fichier XML
+/// officiel fourni par l'agent. Réservé à la conformité, comme tout ce qui
+/// touche au référentiel de criblage.
+#[tauri::command(rename_all = "camelCase")]
+fn importer_liste_onu(
+    state: State<'_, Arc<IdentityState>>,
+    actor: ReportActor,
+    xml: String,
+) -> Result<ResultatImportOnu, String> {
+    if actor.role != "conformite" {
+        return Err("Import réservé aux agents de conformité".to_string());
+    }
+    state.importer_liste_onu(&xml)
 }
 
 #[tauri::command]
@@ -546,6 +563,7 @@ pub fn run() {
             cribler_identite,
             rechercher_identite_doublons,
             get_watchlist_health,
+            importer_liste_onu,
             decide_sanctions_match,
             detect_identity_reconciliations,
             list_identity_reconciliations,

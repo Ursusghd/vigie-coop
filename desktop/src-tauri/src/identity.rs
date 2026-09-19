@@ -1,3 +1,4 @@
+use crate::watchlist_onu::ResultatImportOnu;
 use chrono::{NaiveDateTime, Utc};
 use rusqlite::{params, params_from_iter, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
@@ -770,8 +771,11 @@ pub struct IdentityState {
 
 impl IdentityState {
     pub fn open(path: &Path) -> Result<Self, String> {
-        let connection = Connection::open(path).map_err(db_error)?;
+        let mut connection = Connection::open(path).map_err(db_error)?;
         initialize(&connection, true)?;
+        if let Err(erreur) = amorcer_liste_onu(&mut connection) {
+            eprintln!("Liste ONU embarquée non chargée : {erreur}");
+        }
         Ok(Self {
             connection: Mutex::new(connection),
         })
@@ -810,6 +814,17 @@ impl IdentityState {
     ) -> Result<Vec<ReconciliationView>, String> {
         let connection = self.connection.lock().map_err(lock_error)?;
         rechercher_identite_doublons_inner(&connection, saisie)
+    }
+
+    /// Remplace le contenu de la liste ONU par celui du fichier officiel
+    /// fourni. Les entrées absentes du nouveau fichier ne sont pas effacées
+    /// mais désactivées : une radiation doit rester lisible dans l'historique
+    /// des décisions déjà prises, et les correspondances déjà instruites
+    /// pointent vers ces entrées.
+    pub fn importer_liste_onu(&self, xml: &str) -> Result<ResultatImportOnu, String> {
+        let liste = crate::watchlist_onu::analyser(xml)?;
+        let mut connection = self.connection.lock().map_err(lock_error)?;
+        importer_liste_onu_inner(&mut connection, &liste)
     }
 
     pub fn watchlist_health(&self) -> Result<Vec<WatchlistHealthView>, String> {
@@ -1126,6 +1141,19 @@ fn initialize(connection: &Connection, seed_demo: bool) -> Result<(), String> {
     if seed_demo && client_count == 0 {
         connection.execute_batch(DEMO_SEED).map_err(db_error)?;
     }
+    // Les bases créées avant l'import de la vraie liste de l'ONU portent une
+    // entrée de démonstration dont la source imitait celle de l'ONU. Elle est
+    // renommée ici pour qu'aucun écran ne puisse la présenter comme une
+    // inscription réelle, maintenant que le vrai référentiel est chargé.
+    connection
+        .execute(
+            "UPDATE watchlist_entries
+                SET source = 'Jeu de démonstration Vigie Coop (fictif)',
+                    version_liste = 'DEMO-2026-09-12'
+              WHERE id = 'wl-onu-2253-01' AND source LIKE '%ONU%'",
+            [],
+        )
+        .map_err(db_error)?;
     // Les versions antérieures ne distinguaient pas le type de liste. Cette
     // correction ciblée préserve les décisions déjà prises.
     connection
@@ -1137,6 +1165,33 @@ fn initialize(connection: &Connection, seed_demo: bool) -> Result<(), String> {
         .map_err(db_error)?;
     seed_watchlist_sources(connection)?;
     rebuild_watchlist_name_index(connection)?;
+    Ok(())
+}
+
+/// Instantané de la liste récapitulative de l'ONU embarqué dans le binaire,
+/// pour que le criblage porte sur le vrai référentiel dès la première
+/// ouverture, sans attendre un import manuel. Cet instantané se périme : la
+/// fraîcheur affichée à l'agent le signale, et l'écran de filtrage permet de
+/// recharger le fichier du jour.
+const LISTE_ONU_EMBARQUEE: &str = include_str!("../assets/liste-onu-consolidee.xml");
+
+/// Charge l'instantané embarqué si aucune entrée de l'ONU n'est encore en
+/// base. Un échec n'empêche jamais l'application de démarrer : il vaut mieux
+/// une liste vide, visible comme telle dans l'état des sources, qu'un
+/// démarrage refusé.
+fn amorcer_liste_onu(connection: &mut Connection) -> Result<(), String> {
+    let deja_charge: i64 = connection
+        .query_row(
+            "SELECT COUNT(*) FROM watchlist_entries WHERE source = ?1",
+            params![crate::watchlist_onu::SOURCE_ONU],
+            |row| row.get(0),
+        )
+        .map_err(db_error)?;
+    if deja_charge > 0 {
+        return Ok(());
+    }
+    let liste = crate::watchlist_onu::analyser(LISTE_ONU_EMBARQUEE)?;
+    importer_liste_onu_inner(connection, &liste)?;
     Ok(())
 }
 
@@ -1214,6 +1269,134 @@ fn seed_watchlist_sources(connection: &Connection) -> Result<(), String> {
               GROUP BY source, type_liste;",
         )
         .map_err(db_error)
+}
+
+/// Écrit la liste ONU en base, en une seule transaction : un import
+/// interrompu à mi-parcours laisserait un référentiel partiel, que rien à
+/// l'écran ne distinguerait d'un référentiel complet.
+fn importer_liste_onu_inner(
+    connection: &mut Connection,
+    liste: &crate::watchlist_onu::ListeOnu,
+) -> Result<ResultatImportOnu, String> {
+    let transaction = connection.transaction().map_err(db_error)?;
+
+    // Tout ce qui vient de l'ONU est d'abord désactivé : ne seront réactivées
+    // que les entrées présentes dans le fichier du jour. Ce qui reste inactif
+    // est une radiation, et cesse d'être criblé sans disparaître.
+    transaction
+        .execute(
+            "UPDATE watchlist_entries SET actif = 0 WHERE source = ?1",
+            params![crate::watchlist_onu::SOURCE_ONU],
+        )
+        .map_err(db_error)?;
+
+    let mut personnes = 0_usize;
+    let mut entites = 0_usize;
+    for entree in &liste.entrees {
+        transaction
+            .execute(
+                "INSERT INTO watchlist_entries (
+                     id, type_liste, type_entite, source, version_liste, reference_externe,
+                     regime, nom_complet, alias, qualite_alias, type_date_naissance,
+                     date_naissance, annee_naissance, annee_naissance_debut, annee_naissance_fin,
+                     lieu_naissance, nationalite, identifiants_json, adresses_json, motif,
+                     liste_le, actif, synced_at
+                 ) VALUES (
+                     ?1, 'sanction', ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14,
+                     ?15, ?16, ?17, ?18, ?19, ?20, 1, ?21
+                 )
+                 ON CONFLICT(id) DO UPDATE SET
+                     type_entite = excluded.type_entite,
+                     version_liste = excluded.version_liste,
+                     reference_externe = excluded.reference_externe,
+                     regime = excluded.regime,
+                     nom_complet = excluded.nom_complet,
+                     alias = excluded.alias,
+                     qualite_alias = excluded.qualite_alias,
+                     type_date_naissance = excluded.type_date_naissance,
+                     date_naissance = excluded.date_naissance,
+                     annee_naissance = excluded.annee_naissance,
+                     annee_naissance_debut = excluded.annee_naissance_debut,
+                     annee_naissance_fin = excluded.annee_naissance_fin,
+                     lieu_naissance = excluded.lieu_naissance,
+                     nationalite = excluded.nationalite,
+                     identifiants_json = excluded.identifiants_json,
+                     adresses_json = excluded.adresses_json,
+                     motif = excluded.motif,
+                     liste_le = excluded.liste_le,
+                     actif = 1,
+                     synced_at = excluded.synced_at",
+                params![
+                    entree.id,
+                    entree.type_entite,
+                    crate::watchlist_onu::SOURCE_ONU,
+                    liste.version,
+                    entree.reference_externe,
+                    entree.regime,
+                    entree.nom_complet,
+                    entree.alias,
+                    entree.qualite_alias,
+                    entree.type_date_naissance,
+                    entree.date_naissance,
+                    entree.annee_naissance,
+                    entree.annee_naissance_debut,
+                    entree.annee_naissance_fin,
+                    entree.lieu_naissance,
+                    entree.nationalite,
+                    entree.identifiants_json,
+                    entree.adresses_json,
+                    entree.motif,
+                    entree.liste_le,
+                    liste.genere_le,
+                ],
+            )
+            .map_err(db_error)?;
+        if entree.type_entite == "personne_morale" {
+            entites += 1;
+        } else {
+            personnes += 1;
+        }
+    }
+
+    transaction
+        .execute(
+            "INSERT INTO watchlist_sources (
+                 id, libelle, autorite, juridiction, type_liste, url_source,
+                 version_liste, genere_le, synchronise_le, nb_entrees, statut
+             ) VALUES (?1, ?1, 'Conseil de sécurité des Nations Unies', 'International',
+                       'sanction', ?2, ?3, ?4, ?5, ?6, 'succes')
+             ON CONFLICT(id) DO UPDATE SET
+                 url_source = excluded.url_source,
+                 version_liste = excluded.version_liste,
+                 genere_le = excluded.genere_le,
+                 synchronise_le = excluded.synchronise_le,
+                 nb_entrees = excluded.nb_entrees,
+                 statut = 'succes'",
+            params![
+                crate::watchlist_onu::SOURCE_ONU,
+                crate::watchlist_onu::URL_SOURCE_ONU,
+                liste.version,
+                liste.genere_le,
+                Utc::now().format("%Y-%m-%d %H:%M:%S").to_string(),
+                liste.entrees.len() as i64,
+            ],
+        )
+        .map_err(db_error)?;
+
+    rebuild_watchlist_name_index(&transaction)?;
+    let noms_indexes: i64 = transaction
+        .query_row("SELECT COUNT(*) FROM watchlist_names", [], |row| row.get(0))
+        .map_err(db_error)?;
+
+    transaction.commit().map_err(db_error)?;
+
+    Ok(ResultatImportOnu {
+        version: liste.version.clone(),
+        genere_le: liste.genere_le.clone(),
+        personnes,
+        entites,
+        noms_indexes: noms_indexes as usize,
+    })
 }
 
 fn rebuild_watchlist_name_index(connection: &Connection) -> Result<(), String> {
@@ -2518,5 +2701,58 @@ mod tests {
         ));
         // ci_houngbedji_1 (dossier a, id le plus petit alphabétiquement) porte un NPI dans les données de démo.
         assert_eq!(signal_rapprochement.identifiant_dossier, "198703140184730");
+    }
+}
+
+#[cfg(test)]
+mod tests_import_onu {
+    use super::*;
+
+    /// Import de l'instantané officiel embarqué. Ce test porte sur les vraies
+    /// données de l'ONU, pas sur un extrait : c'est la seule façon de vérifier
+    /// que le fichier tel qu'il est publié reste lisible par le module.
+    #[test]
+    fn importe_la_liste_onu_embarquee() {
+        let state = IdentityState::in_memory().expect("base identité");
+        let resultat = state
+            .importer_liste_onu(LISTE_ONU_EMBARQUEE)
+            .expect("import de la liste embarquée");
+
+        assert!(
+            resultat.personnes > 500 && resultat.entites > 200,
+            "liste anormalement courte : {} personnes, {} entités",
+            resultat.personnes,
+            resultat.entites
+        );
+        // Chaque inscrit apporte ses alias : l'index doit être nettement plus
+        // fourni que le nombre d'inscrits, sinon les alias ont été perdus.
+        assert!(resultat.noms_indexes > resultat.personnes + resultat.entites);
+        assert!(resultat.version.starts_with("ONU-"));
+    }
+
+    /// Un référentiel de cette taille ne doit ni ralentir le criblage ni
+    /// noyer l'agent : le filtre phonétique ne compare finement que les
+    /// candidats déjà resserrés.
+    #[test]
+    fn le_criblage_reste_exploitable_avec_la_liste_reelle() {
+        let state = IdentityState::in_memory().expect("base identité");
+        state
+            .importer_liste_onu(LISTE_ONU_EMBARQUEE)
+            .expect("import de la liste embarquée");
+        state.detect_sanctions_matches().expect("détection");
+
+        let vues = state.list_sanctions_matches(None).expect("liste");
+        assert!(
+            vues.len() < 15,
+            "{} correspondances sur douze clients de démonstration : le seuil laisse passer trop d'homonymies",
+            vues.len()
+        );
+        // Le cas de démonstration reste identifiable comme fictif à côté des
+        // inscriptions réelles.
+        let demo = vues
+            .iter()
+            .find(|v| v.client_identity_id == "ci_koffi")
+            .expect("le cas de démonstration doit rester détecté");
+        assert!(demo.source.contains("fictif"));
     }
 }

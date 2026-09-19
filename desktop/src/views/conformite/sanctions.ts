@@ -6,11 +6,13 @@ import {
   detecterCorrespondances,
   detecterPpe,
   etatSources,
+  importerListeOnu,
   listerCorrespondances,
   listerPpe,
   rejeterPpe,
   type IdentiteSaisie,
   type PpeStatut,
+  type ResultatImportOnu,
   type SanctionsMatch,
   type Verdict,
   type WatchlistHealth,
@@ -47,11 +49,18 @@ function libelleChemin(chemin: string): string {
   return libelles[chemin] ?? chemin;
 }
 
-function sourcesHtml(sources: WatchlistHealth[]): string {
+function sourcesHtml(sources: WatchlistHealth[], messageImport: string): string {
+  const barre = `<div class="screening-actions" style="margin-bottom: var(--space-3);">
+      <span>${messageImport ? echapper(messageImport) : "Référentiels de criblage"}</span>
+      <div>
+        <input type="file" accept=".xml" id="fichier-onu" hidden />
+        <button class="btn btn--sm" id="charger-onu">Mettre à jour la liste ONU (XML)</button>
+      </div>
+    </div>`;
   if (sources.length === 0) {
-    return `<div class="source-health source-health--alerte"><strong>Aucune source enregistrée</strong><span>Le filtrage ne peut pas être considéré à jour.</span></div>`;
+    return `${barre}<div class="source-health source-health--alerte"><strong>Aucune source enregistrée</strong><span>Le filtrage ne peut pas être considéré à jour.</span></div>`;
   }
-  return `<div class="source-health-grid">${sources
+  return `${barre}<div class="source-health-grid">${sources
     .map(
       (source) => `<div class="source-health ${source.fraiche ? "" : "source-health--alerte"}">
         <span class="source-health__status">${source.fraiche ? "À jour" : "Mise à jour requise"}</span>
@@ -240,6 +249,7 @@ export function renderSanctions(container: HTMLElement) {
   let resultatsCriblage: SanctionsMatch[] | null = null;
   let rechercheCriblageEnCours = false;
   let erreurCriblage = "";
+  let messageImport = "";
   const saisieCriblage: Record<string, string> = {};
   const acteur = sessionActive()?.nom ?? "Agent de conformité";
 
@@ -253,7 +263,7 @@ export function renderSanctions(container: HTMLElement) {
       </div>
       <span class="content__count">${enAttente.length + statutsPpe.filter((s) => s.statutValidation === "a_valider").length} à instruire</span>
     </div>
-    ${sourcesHtml(sources)}
+    ${sourcesHtml(sources, messageImport)}
     <div class="segmented screening-tabs" role="tablist">
       <button class="segmented__item ${mode === "correspondances" ? "is-active" : ""}" data-mode="correspondances">Correspondances de listes</button>
       <button class="segmented__item ${mode === "ppe" ? "is-active" : ""}" data-mode="ppe">Circuit PPE</button>
@@ -284,6 +294,26 @@ export function renderSanctions(container: HTMLElement) {
       });
     });
     container.querySelector("#reessayer")?.addEventListener("click", () => void charger());
+
+    const champFichier = container.querySelector<HTMLInputElement>("#fichier-onu");
+    container.querySelector("#charger-onu")?.addEventListener("click", () => champFichier?.click());
+    champFichier?.addEventListener("change", async () => {
+      const fichier = champFichier.files?.[0];
+      if (!fichier) return;
+      messageImport = `Lecture de ${fichier.name}...`;
+      dessiner();
+      try {
+        const resultat: ResultatImportOnu = await importerListeOnu(
+          { nom: acteur, role: sessionActive()?.role ?? "conformite" },
+          fichier,
+        );
+        messageImport = `Liste ${resultat.version} chargée : ${resultat.personnes} personnes, ${resultat.entites} entités, ${resultat.nomsIndexes} noms et alias indexés.`;
+        await charger();
+      } catch (cause) {
+        messageImport = `Import refusé : ${String(cause)}`;
+        dessiner();
+      }
+    });
     container.querySelector("#basculer-recherche")?.addEventListener("click", () => {
       panneauRechercheOuvert = !panneauRechercheOuvert;
       dessiner();

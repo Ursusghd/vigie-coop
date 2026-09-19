@@ -45,7 +45,11 @@ INSERT OR IGNORE INTO client_identities (
 INSERT OR IGNORE INTO watchlist_entries (
     id, type_liste, source, version_liste, nom_complet, alias, date_naissance, lieu_naissance, nationalite, motif, synced_at
 ) VALUES
-    ('wl-onu-2253-01', 'sanction', 'Liste ONU, résolution 2253', 'ONU-2026-09-12', 'KOFI Jean', NULL, '1979-03-14', NULL, 'Béninoise',
-     'Financement du terrorisme, résolution 2253 (2015)', '2026-09-18 09:00:00'),
-    ('wl-ppe-bj-01', 'ppe', 'Liste PPE nationale', 'PPE-BJ-2026-09-12', 'ADJOVI Marie', NULL, '1979-07-22', NULL, 'Béninoise',
+    -- Entrée FICTIVE, construite pour la démonstration : aucun nom béninois
+    -- ne figure sur la vraie liste de l'ONU, qui est chargée séparément
+    -- (watchlist_onu.rs). Sa source la désigne explicitement comme fictive
+    -- pour qu'elle ne puisse jamais être prise pour une inscription réelle.
+    ('wl-onu-2253-01', 'sanction', 'Jeu de démonstration Vigie Coop (fictif)', 'DEMO-2026-09-12', 'KOFI Jean', NULL, '1979-03-14', NULL, 'Béninoise',
+     'Cas fictif de démonstration : profil calqué sur une inscription pour financement du terrorisme', '2026-09-18 09:00:00'),
+    ('wl-ppe-bj-01', 'ppe', 'Jeu de démonstration PPE (fictif)', 'DEMO-PPE-2026-09-12', 'ADJOVI Marie', NULL, '1979-07-22', NULL, 'Béninoise',
      'Parente d''un directeur général d''entreprise publique', '2026-09-18 09:00:00');

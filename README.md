@@ -989,14 +989,30 @@ autonome ; se référer à `network.rs` (fonction `import_core_file`) et au
 rapport d'erreurs ligne par ligne produit par l'écran d'import, qui nomme
 chaque colonne manquante ou mal formée au moment de l'essai.
 
-**Listes de sanctions et PPE** (`identity.rs`) : chargées en base via les
-migrations de démonstration (`005_identity_matching_seed.sql`,
-`007_ppe_seed.sql`). Aucun mécanisme de mise à jour automatisée depuis une
-source officielle (ONU, UMOA) n'est implémenté à ce stade : les listes
-utilisées sont un instantané figé au moment du développement, non daté à
-l'écran pour l'agent (contrairement aux listes GAFI de `profilage.rs`, qui
-portent leur date du 19 juin 2026 mais ne se rafraîchissent pas non plus
-automatiquement).
+**Liste de sanctions de l'ONU** (`watchlist_onu.rs`) : le criblage porte sur
+la liste récapitulative du Conseil de sécurité des Nations unies, dans sa
+version officielle publiée en XML à l'adresse
+`https://scsanctions.un.org/resources/xml/en/consolidated.xml`. Un instantané
+de ce fichier est embarqué dans l'application
+(`desktop/src-tauri/assets/liste-onu-consolidee.xml`) et chargé à la première
+ouverture, pour que le criblage ne démarre jamais sur un référentiel vide :
+736 personnes, 275 entités, 3 820 noms et alias indexés. L'écran de filtrage
+permet de recharger à tout moment le fichier du jour, bouton « Mettre à jour
+la liste ONU (XML) ». Chaque import remplace le contenu de la liste, sauf les
+inscriptions absentes du nouveau fichier, qui sont désactivées et non
+effacées : une radiation doit rester lisible dans les décisions déjà prises.
+Aucun téléchargement automatique n'est fait par l'application, qui reste
+utilisable sans réseau ; la fraîcheur affichée à l'agent signale un
+instantané périmé.
+
+**Listes PPE et jeu de démonstration** : les statuts PPE
+(`007_ppe_seed.sql`) et deux entrées de `005_identity_matching_seed.sql` sont
+**fictifs**, et leur source le dit explicitement (« Jeu de démonstration Vigie
+Coop (fictif) »). Ils servent à rejouer un cas de correspondance sur des noms
+béninois, qui ne figurent évidemment pas sur la liste de l'ONU. Aucune liste
+PPE nationale réelle n'est intégrée à ce stade. Les listes GAFI de
+`profilage.rs` portent leur date du 19 juin 2026 et ne se rafraîchissent pas
+automatiquement non plus.
 
 **Désactiver les données de démonstration** : chaque base se réamorce
 automatiquement (`seed_demo`) si elle est vide au démarrage. Pour repartir

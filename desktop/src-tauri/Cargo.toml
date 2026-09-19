@@ -35,6 +35,7 @@ printpdf = { version = "0.7", features = ["embedded_images"] }
 axum = "0.7"
 tokio = { version = "1", features = ["rt", "net", "macros"] }
 tower-http = { version = "0.5", features = ["cors"] }
+roxmltree = "0.20"
 
 
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration

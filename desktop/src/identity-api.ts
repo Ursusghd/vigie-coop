@@ -114,6 +114,29 @@ export async function etatSources(): Promise<WatchlistHealth[]> {
   return invoke("get_watchlist_health");
 }
 
+export interface ResultatImportOnu {
+  version: string;
+  genereLe: string;
+  personnes: number;
+  entites: number;
+  nomsIndexes: number;
+}
+
+/** Recharge la liste récapitulative du Conseil de sécurité de l'ONU depuis
+ * le fichier XML officiel (scsanctions.un.org). Les entrées absentes du
+ * nouveau fichier sont désactivées, jamais effacées : les décisions déjà
+ * prises continuent de renvoyer à l'inscription qui les a motivées. */
+export async function importerListeOnu(
+  session: { nom: string; role: string },
+  fichier: File,
+): Promise<ResultatImportOnu> {
+  const xml = await fichier.text();
+  return invoke<ResultatImportOnu>("importer_liste_onu", {
+    actor: { nom: session.nom, role: session.role },
+    xml,
+  });
+}
+
 export async function detecterPpe(): Promise<number> {
   return invoke("detect_ppe_statuts");
 }
