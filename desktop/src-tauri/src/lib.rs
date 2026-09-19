@@ -100,13 +100,13 @@ fn export_declaration_soupcon_pdf(
 }
 
 #[tauri::command]
-fn detect_sanctions_matches(state: State<'_, IdentityState>) -> Result<usize, String> {
+fn detect_sanctions_matches(state: State<'_, Arc<IdentityState>>) -> Result<usize, String> {
     state.detect_sanctions_matches()
 }
 
 #[tauri::command(rename_all = "camelCase")]
 fn list_sanctions_matches(
-    state: State<'_, IdentityState>,
+    state: State<'_, Arc<IdentityState>>,
     coopec_id: Option<String>,
 ) -> Result<Vec<SanctionsMatchView>, String> {
     state.list_sanctions_matches(coopec_id.as_deref())
@@ -114,7 +114,7 @@ fn list_sanctions_matches(
 
 #[tauri::command(rename_all = "camelCase")]
 fn decide_sanctions_match(
-    identity: State<'_, IdentityState>,
+    identity: State<'_, Arc<IdentityState>>,
     ppe: State<'_, PpeState>,
     id: String,
     decision: String,
@@ -138,19 +138,19 @@ fn decide_sanctions_match(
 
 #[tauri::command]
 fn get_watchlist_health(
-    state: State<'_, IdentityState>,
+    state: State<'_, Arc<IdentityState>>,
 ) -> Result<Vec<WatchlistHealthView>, String> {
     state.watchlist_health()
 }
 
 #[tauri::command]
-fn detect_identity_reconciliations(state: State<'_, IdentityState>) -> Result<usize, String> {
+fn detect_identity_reconciliations(state: State<'_, Arc<IdentityState>>) -> Result<usize, String> {
     state.detect_identity_reconciliations()
 }
 
 #[tauri::command(rename_all = "camelCase")]
 fn list_identity_reconciliations(
-    state: State<'_, IdentityState>,
+    state: State<'_, Arc<IdentityState>>,
     coopec_id: Option<String>,
 ) -> Result<Vec<ReconciliationView>, String> {
     state.list_identity_reconciliations(coopec_id.as_deref())
@@ -158,7 +158,7 @@ fn list_identity_reconciliations(
 
 #[tauri::command(rename_all = "camelCase")]
 fn decide_identity_reconciliation(
-    state: State<'_, IdentityState>,
+    state: State<'_, Arc<IdentityState>>,
     profilage: State<'_, Arc<ProfilageState>>,
     id: String,
     decision: String,
@@ -188,7 +188,7 @@ fn decide_identity_reconciliation(
 /// prête pour un futur transport (export, appel HTTP...).
 #[tauri::command(rename_all = "camelCase")]
 fn list_signaux_module_aval(
-    identity: State<'_, IdentityState>,
+    identity: State<'_, Arc<IdentityState>>,
     ppe: State<'_, PpeState>,
 ) -> Result<Vec<SignalModuleAval>, String> {
     let mut signaux = identity.signaux_module_aval()?;
@@ -269,7 +269,7 @@ fn get_profil_detail(
 /// deux ne lit la base de l'autre.
 #[tauri::command]
 fn consolider_identites(
-    identity: State<'_, IdentityState>,
+    identity: State<'_, Arc<IdentityState>>,
     profilage: State<'_, Arc<ProfilageState>>,
 ) -> Result<usize, String> {
     let groupes: Vec<(String, Vec<String>)> = identity
@@ -281,7 +281,7 @@ fn consolider_identites(
 }
 
 #[tauri::command]
-fn list_groupes_identite(state: State<'_, IdentityState>) -> Result<Vec<GroupeIdentite>, String> {
+fn list_groupes_identite(state: State<'_, Arc<IdentityState>>) -> Result<Vec<GroupeIdentite>, String> {
     state.groupes_identite()
 }
 
@@ -448,7 +448,6 @@ fn clear_ai_conversation(
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
-        .plugin(tauri_plugin_sql::Builder::new().build())
         .plugin(tauri_plugin_opener::init())
         .setup(|app| {
             let app_data_dir = app
@@ -462,10 +461,10 @@ pub fn run() {
             app.manage(network_state);
 
             let identity_database_path = app_data_dir.join("vigie-coop-identity.sqlite");
-            let identity_state = IdentityState::open(&identity_database_path).map_err(|error| {
+            let identity_state = Arc::new(IdentityState::open(&identity_database_path).map_err(|error| {
                 format!("Initialisation du module identité impossible : {error}")
-            })?;
-            app.manage(identity_state);
+            })?);
+            app.manage(Arc::clone(&identity_state));
 
             let ppe_state = PpeState::open(&identity_database_path)
                 .map_err(|error| format!("Initialisation du module PPE impossible : {error}"))?;
@@ -485,15 +484,21 @@ pub fn run() {
             })?);
             app.manage(Arc::clone(&regles_state));
 
-            // Serveur HTTP local : donne à un client mobile sur le même
-            // réseau (Wi-Fi de l'agence) un accès en lecture aux mêmes
-            // alertes que le poste de conformité, sans dupliquer la logique
-            // métier. N'écoute que si un client s'y connecte ; son échec ne
-            // doit jamais empêcher l'application desktop de démarrer.
+            // Serveur HTTP : donne au mobile de l'agent de conformité, où
+            // qu'il se trouve du moment qu'il peut joindre ce poste (Wi-Fi
+            // de l'agence, ou exposition Internet mise en place par
+            // l'institution, voir api.rs), un accès en lecture aux
+            // correspondances de sanctions, sans dupliquer la logique
+            // métier. Un échec au démarrage ne doit jamais empêcher
+            // l'application desktop de fonctionner.
+            let api_identity = Arc::clone(&identity_state);
             let api_profilage = Arc::clone(&profilage_state);
             let api_regles = Arc::clone(&regles_state);
+            let api_repertoire_donnees = app_data_dir.clone();
             tauri::async_runtime::spawn(async move {
-                if let Err(error) = api::demarrer(api_profilage, api_regles).await {
+                if let Err(error) =
+                    api::demarrer(api_identity, api_profilage, api_regles, api_repertoire_donnees).await
+                {
                     eprintln!("API réseau locale indisponible : {error}");
                 }
             });

@@ -1,19 +1,28 @@
 # VIGIE-Coop : documentation technique et fonctionnelle
 
 Outil de lutte contre le blanchiment de capitaux et le financement du
-terrorisme (LBC/FT) pour les coopératives d'épargne et de crédit (Coopec) de
-l'espace UEMOA, réalisé pour le hackathon CIF DigiCoop-WA+ 2026.
+terrorisme (LBC/FT) pour les coopératives d'épargne et de crédit (Coopec),
+réalisé pour le hackathon CIF DigiCoop-WA+ 2026.
 
 Ce document décrit l'ensemble de la solution : ce qu'elle fait, comment elle
 est construite, comment la faire tourner, et comment chaque brique
 fonctionne, du plus petit module jusqu'à l'architecture globale. Il
 s'adresse à quiconque reprend le projet sans avoir participé à sa
-construction.
+construction, y compris pour l'évaluer.
+
+**Note de lecture.** Ce document a été relu de façon critique le 19
+septembre 2026 : plusieurs sections ont été corrigées pour ne plus promettre
+ce que l'architecture actuelle ne permet pas encore. Là où un point dépend
+du code plutôt que d'un choix déjà tranché, il est formulé comme tel
+plutôt que comme un fait acquis. Voir le [§19, points ouverts et travaux
+futurs](#19-limites-connues-et-travaux-futurs), qui recense tout ce qui
+reste à construire ou à vérifier.
 
 ---
 
 ## Table des matières
 
+0. [Démarrage rapide](#0-démarrage-rapide)
 1. [Vue d'ensemble](#1-vue-densemble)
 2. [Principes de conception](#2-principes-de-conception)
 3. [Architecture générale](#3-architecture-générale)
@@ -23,14 +32,56 @@ construction.
 7. [Backend desktop (Rust), module par module](#7-backend-desktop-rust-module-par-module)
 8. [Bases de données](#8-bases-de-données)
 9. [Frontend desktop (TypeScript)](#9-frontend-desktop-typescript)
-10. [Application mobile](#10-application-mobile)
+10. [Application mobile : ce qu'elle permet réellement](#10-application-mobile--ce-quelle-permet-réellement)
 11. [Assistant IA local](#11-assistant-ia-local)
 12. [Fonctionnement de bout en bout](#12-fonctionnement-de-bout-en-bout)
-13. [Sécurité et conformité](#13-sécurité-et-conformité)
-14. [Tests](#14-tests)
-15. [Limites connues et travaux futurs](#15-limites-connues-et-travaux-futurs)
+13. [Sécurité](#13-sécurité)
+14. [Références légales citées dans le code](#14-références-légales-citées-dans-le-code)
+15. [Tests](#15-tests)
+16. [Données d'entrée et jeu de démonstration](#16-données-dentrée-et-jeu-de-démonstration)
+17. [Périmètre géographique](#17-périmètre-géographique)
+18. [Glossaire, équipe et licences](#18-glossaire-équipe-et-licences)
+19. [Limites connues et travaux futurs](#19-limites-connues-et-travaux-futurs)
 
 ---
+
+## 0. Démarrage rapide
+
+Ce projet n'a pas encore d'installateur prêt à l'emploi (voir §19) : tester
+la solution suppose de compiler depuis les sources, ce qui demande Rust, les
+Build Tools Visual Studio et environ 8 Go de disque (détails au §5). Le
+chemin le plus court pour voir l'application tourner :
+
+```bash
+cd desktop
+npm install
+npm run tauri dev
+```
+
+Comptes de démonstration (`desktop/IDENTIFIANTS_DEMO.md`) :
+
+| Rôle | Identifiant | Mot de passe |
+|---|---|---|
+| Front officer | `front.dantokpa` | `demo` |
+| Agent de conformité | `conformite.dantokpa` | `demo` |
+
+**Scénario de démonstration en cinq minutes** (dossier MEDJI Constant,
+schéma de comptes mules, détaillé au §12) :
+
+1. Se connecter en `conformite.dantokpa`, ouvrir l'onglet **Alertes**.
+2. Ouvrir l'alerte MEDJI Constant (`al-011`) : sept dépôts de mandataires
+   distincts sur quatre heures, chacun sous le seuil pris isolément.
+3. Depuis le dossier, ouvrir **Fiche d'Analyse de Soupçon**, déjà
+   pré-remplie ; cocher les indicateurs pertinents, retenir l'avis
+   « Déclaration à la CENTIF ».
+4. Un bouton propose alors d'établir la **Déclaration de Soupçon CENTIF**,
+   pré-remplie à son tour ; exporter en PDF.
+5. Sur l'onglet **Profilage**, ouvrir le même client pour voir sa baseline
+   comportementale (montants, horaires, villes habituelles) et l'alerte de
+   cumul consolidé sur ses deux comptes.
+
+Note de présentation du projet : `Note_presentation_projet.pdf`, à la
+racine du dépôt.
 
 ## 1. Vue d'ensemble
 
@@ -38,24 +89,23 @@ VIGIE-Coop détecte, explique et documente les opérations suspectes dans une
 Coopec, pour deux utilisateurs :
 
 - **L'agent de conformité**, sur son ordinateur Windows (application
-desktop) et sur son téléphone Android (application mobile), les deux
-couvrant le même travail : consulter les alertes, rapprocher les
-identités, instruire les dossiers, établir les fiches d'analyse et les
-déclarations à la CENTIF, discuter avec un assistant IA local pour mieux
-comprendre un signal. Le mobile prend le relais quand il n'est pas à son
-poste (en tournée d'agence, en déplacement) : il y reçoit les mêmes
-alertes en notification, peut prendre des dispositions immédiates (geler
-des avoirs, suspendre une opération) et peut instruire une alerte de bout
-en bout, fiche d'analyse et déclaration CENTIF comprises, directement
-depuis son écran.
+  desktop) et, dans une mesure plus restreinte que ce que les versions
+  précédentes de ce document laissaient entendre (voir §10), sur son
+  téléphone Android (application mobile). Il consulte les alertes,
+  rapproche les identités, instruit les dossiers, établit les fiches
+  d'analyse et les déclarations à la CENTIF, discute avec un assistant IA
+  local pour mieux comprendre un signal.
 - **Le front officer**, sur le même poste desktop (écrans `/front/...`) :
-il n'instruit aucune alerte. Son rôle est en amont, compléter le dossier
-d'un client avant que celui-ci ne soit transmis à la conformité, pièces
-d'identité manquantes, mandataires non renseignés, informations
-incomplètes, jusqu'à ce que le dossier soit assez complet pour être
-validé.
+  il n'instruit aucune alerte. Son rôle est en amont, compléter le dossier
+  d'un client avant que celui-ci ne soit transmis à la conformité (pièces
+  d'identité manquantes, mandataires non renseignés, informations
+  incomplètes), jusqu'à ce que le dossier soit assez complet pour être
+  validé. Ce rôle n'existe que sur desktop, jamais sur mobile.
 
-Les deux applications (desktop et mobile) fonctionnent chacune de manière autonome et hors ligne. Le mobile reçoit aussi en direct les alertes déjà détectées par le poste, via une petite API locale décrite au §3.
+Les deux applications (desktop et mobile) fonctionnent chacune de manière
+autonome et hors ligne, avec des portées différentes : voir précisément
+§3 pour l'architecture et §10 pour ce que le mobile peut et ne peut pas
+faire selon qu'il est ou non sur le Wi-Fi du poste.
 
 ## 2. Principes de conception
 
@@ -63,145 +113,154 @@ Ces choix reviennent dans tout le code et expliquent pourquoi certaines
 décisions ont été prises :
 
 - **Jamais de blocage automatique.** Le système alerte, il ne bloque rien
-seul. Toute mesure à effet réel (geler des avoirs, suspendre une
-opération) exige une confirmation humaine et une ré-authentification.
+  seul. Toute mesure à effet réel (geler des avoirs, suspendre une
+  opération) exige une confirmation humaine et une ré-authentification.
 - **Explicabilité totale.** Chaque alerte cite les faits qui l'ont produite.
-Aucun score opaque, aucun modèle boîte noire dans la détection : les
-seuils sont des règles IQR/Tukey lisibles, pas un réseau de neurones.
+  Aucun score opaque, aucun modèle boîte noire dans la détection : les
+  seuils reposent sur une règle statistique lisible (clôture de Tukey, voir
+  §7.4), pas un réseau de neurones.
 - **Séparation stricte obligation légale et indicateur de risque.** Le
-catalogue de détection (§7.6) marque explicitement quelles règles
-transcrivent un article de loi et lesquelles sont des heuristiques
-internes. La confusion entre les deux est une faute de conformité.
+  catalogue de détection (§7.6) marque explicitement quelles règles
+  transcrivent un article de loi et lesquelles sont des heuristiques
+  internes. La confusion entre les deux est une faute de conformité.
+  Aujourd'hui, sur 54 règles cataloguées : 9 implémentées, 17 partielles,
+  27 planifiées, 1 hors périmètre (détail au §7.6).
 - **Un module, une base, aucune lecture croisée directe.** Chaque moteur
-métier (identité, PPE, profilage, règles, réseau) possède son propre
-fichier SQLite. Les échanges entre modules passent par des fonctions
-explicites dans `lib.rs`, jamais par une jointure SQL inter-fichiers.
+  métier (identité, profilage, règles, réseau) possède son propre fichier
+  SQLite ; `ppe.rs` fait exception et partage la base d'`identity.rs`, les
+  deux moteurs y étant historiquement liés (voir §8). Les échanges entre
+  modules passent par des fonctions explicites dans `lib.rs`, jamais par
+  une jointure SQL inter-fichiers.
 - **Aucune donnée réelle.** Tous les clients, comptes et numéros de pièce
-utilisés dans les jeux de démonstration sont fictifs.
+  utilisés dans les jeux de démonstration sont fictifs (détail au §16).
 - **Local d'abord.** Aucun appel réseau ne sort de l'agence : l'assistant IA
-reste en boucle locale sur le poste, et l'API décrite au §3 ne quitte pas
-le réseau Wi-Fi de l'institution.
+  reste en boucle locale sur le poste, et l'API décrite au §3 ne quitte pas
+  le réseau Wi-Fi de l'institution. Ce dernier point dépend cependant de la
+  configuration réseau de l'agence, pas seulement du code : voir §13.
 
 ## 3. Architecture générale
 
-```
-                     +-------------------------------+
-                     |   Poste de l'agent de          |
-                     |   conformite (Windows)         |
-                     |                                |
-                     |  +------------+   +---------+  |
-                     |  |  Frontend  |   | Backend |  |
-                     |  | TypeScript |<->|  Rust   |  |
-                     |  | (WebView   |   | (Tauri  |  |
-                     |  |  Tauri)    |   | commands|  |
-                     |  +------------+   +----+----+  |
-                     |                        |       |
-                     |     +------------------+----+  |
-                     |     |            |           |  |
-                     |     v            v           v  |
-                     | 4 bases SQLite  Ollama   API HTTP|
-                     | (reseau,        local    locale  |
-                     |  identite,     (gemma3   (lecture |
-                     |  profilage,     :4b,      seule,  |
-                     |  regles)        llama3.2  port    |
-                     |                 :3b)      4737)   |
-                     +-------------------------------+
-                                        |
-                                        | 
-                                        v
-                     +-------------------------------+
-                     |  Telephone de l'agent de       |
-                     |  credit (Android, navigateur)  |
-                     |                                |
-                     |   Application web (PWA)        |
-                     |   TypeScript,   |
-                     |   Service Worker pour l'offline |
-                     +-------------------------------+
+```mermaid
+flowchart TB
+    subgraph Poste["Poste de l'agent de conformité (Windows)"]
+        FE["Frontend TypeScript<br/>(WebView Tauri)"]
+        BE["Backend Rust<br/>(commandes Tauri)"]
+        FE <--> BE
+        BE --> DB[("4 bases SQLite<br/>réseau, identité,<br/>profilage, règles")]
+        BE --> OLLAMA["Ollama local<br/>gemma3:4b / llama3.2:3b"]
+        BE --> API["API réseau<br/>port 4737, jeton requis<br/>sanctions uniquement"]
+    end
+    API -- "Wi-Fi de l'agence, ou exposition<br/>Internet choisie par l'institution" --> PWA
+    subgraph Mobile["Téléphone de l'agent de conformité<br/>(où qu'il se trouve)"]
+        PWA["Application web (PWA)<br/>TypeScript, Service Worker"]
+    end
 ```
 
-**L'API HTTP locale** (`desktop/src-tauri/src/api.rs`) est un serveur Axum
+**L'API réseau** (`desktop/src-tauri/src/api.rs`) est un serveur Axum
 lancé automatiquement au démarrage du desktop, sur le port `4737`. Elle
 n'ajoute aucune logique propre : chaque route appelle directement les mêmes
-fonctions déjà utilisées par les commandes Tauri (`ProfilageState`,
-`ReglesState`), pour ne jamais faire vivre deux versions de la même règle
-métier. Elle écoute sur toutes les interfaces réseau de la machine
-(`0.0.0.0:4737`), donc joignable depuis un téléphone sur le même Wi-Fi, mais
-jamais au delà : ni redirection Internet, ni exposition publique.
+fonctions déjà utilisées par les commandes Tauri (`IdentityState`), pour ne
+jamais faire vivre deux versions de la même règle métier.
 
-Le mobile s'y connecte s'il connaît l'adresse du poste (renseignée une fois
-sur l'écran de connexion), et retombe silencieusement sur ses données
-locales si le poste n'est pas joignable. C'est la même philosophie que le
-reste du projet : le réseau est un confort, jamais une dépendance.
+**Portée volontairement restreinte aux sanctions.** Sur les trois familles
+d'alertes du projet (sanctions/PPE, profilage comportemental, règles
+locales), seules les correspondances de **sanctions** encore en attente de
+décision sont exposées. C'est un choix, pas un oubli : c'est la seule
+catégorie dont le délai de traitement (gel « sans délai », Instruction
+001-03-2025 art. 6 al. 3, défini à 24 h) justifie de suivre l'agent hors de
+l'agence. Chaque catégorie supplémentaire exposée fait sortir davantage de
+données de conformité de l'agence ; le profilage comportemental et les
+règles locales, moins urgents, restent délibérément absents de l'API.
+
+**Portée réseau.** Le serveur écoute sur toutes les interfaces de la
+machine (`0.0.0.0:4737`). Sur le Wi-Fi de l'agence, cela suffit à ce que le
+mobile le joigne. Pour que l'agent reçoive ces alertes **où qu'il se
+trouve**, tant que les deux appareils ont accès l'un à l'autre, il faut en
+plus que l'institution expose ce port au delà de son réseau local : ce
+n'est pas quelque chose que le code fait pour vous, c'est un choix
+d'infrastructure (tunnel chiffré, VPN vers le poste, ou redirection de port
+derrière un reverse proxy TLS), pris et sécurisé par l'institution. Le
+mobile, lui, se contente d'appeler l'adresse qu'on lui donne, locale ou
+distante (`network-api.ts`) ; voir §10 et §13 pour ce que cela implique en
+sécurité.
+
+Que le réseau soit local ou étendu, **toute machine qui atteint le port
+peut techniquement essayer d'appeler l'API** : c'est pourquoi chaque
+requête doit porter un jeton d'appairage (en-tête `x-vigie-token`), généré
+au premier démarrage, affiché dans les journaux du desktop et conservé dans
+`<répertoire de données>/api-token.txt`. Sans ce jeton, l'API renvoie
+`401 Unauthorized` sur toutes les routes sauf `/api/sante`. Voir §13 pour ce
+que ce mécanisme couvre et ne couvre pas, en particulier si l'API est
+exposée sur Internet.
 
 Routes actuellement exposées, toutes en lecture seule :
 
+| Route | Authentification | Contenu |
+|---|---|---|
+| `GET /api/sante` | aucune | Vérification de disponibilité |
+| `GET /api/sanctions` | jeton requis | Correspondances de sanctions en attente de décision (PPE exclu, voir plus haut) |
 
-| Route                  | Contenu                                                                 |
-| ---------------------- | ----------------------------------------------------------------------- |
-| `GET /api/sante`       | Vérification de disponibilité                                           |
-| `GET /api/alertes`     | Alertes de profilage et de règles locales, telles que vues sur le poste |
-| `GET /api/clients`     | Liste des clients profilés                                              |
-| `GET /api/profils/:id` | Profil détaillé d'un client                                             |
-
-
-Étendre cette API (à l'écriture, ou à d'autres modules comme l'identité ou
-le réseau) suit le même patron pour chaque nouvelle route : une fonction qui
-appelle l'état déjà managé par Tauri, rien de plus.
+**Ce que cette API n'expose pas** : le profilage comportemental, les règles
+locales, la fiche client complète et le graphe réseau. Étendre l'API à ces
+modules, ou à l'écriture, suit le même patron pour chaque nouvelle route :
+une fonction qui appelle l'état déjà managé par Tauri, rien de plus, mais
+chaque extension doit être pesée au regard de ce qu'elle fait sortir de
+l'agence.
 
 ## 4. Stack technique
 
 ### Desktop
 
-
-| Couche             | Techno                                                                     | Rôle                                                                                               |
-| ------------------ | -------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
-| Shell natif        | **Tauri 2**                                                                | Fenêtre native Windows, pont IPC frontend/backend                                                  |
-| Backend            | **Rust** (édition 2021)                                                    | Toute la logique métier, l'accès aux données, la génération de PDF                                 |
-| API réseau locale  | **Axum** + **Tokio** + **Tower-HTTP**                                      | Sert les mêmes données aux clients du réseau local (mobile inclus)                                 |
-| Frontend           | **TypeScript**, sans framework                                             | Interface, un fichier par écran, routeur maison basé sur `location.hash`                           |
-| Build frontend     | **Vite 8**                                                                 | Serveur de dev et bundler                                                                          |
-| Base de données    | **SQLite** via `rusqlite` (mode `bundled`, aucune install système requise) | 4 fichiers indépendants, un par module                                                             |
-| PDF                | `printpdf` (Rust)                                                          | Fiche d'analyse, déclaration CENTIF, rapport d'alerte, générés en interne, sans dépendance externe |
-| IA locale          | **Ollama** (processus externe) via `reqwest`                               | Explication et discussion sur une alerte, jamais la détection elle-même                            |
-| Import de fichiers | `calamine` (Excel), `csv`                                                  | Import des comptes et transactions du core banking                                                 |
-
+| Couche | Techno | Rôle |
+|---|---|---|
+| Shell natif | **Tauri 2** | Fenêtre native Windows, pont IPC frontend/backend |
+| Backend | **Rust** (édition 2021) | Toute la logique métier, l'accès aux données, la génération de PDF |
+| API réseau | **Axum** + **Tokio** + **Tower-HTTP** | Sert les correspondances de sanctions au mobile de l'agent, en local ou à distance selon l'exposition choisie, voir §3 |
+| Frontend | **TypeScript**, sans framework | Interface, un fichier par écran, routeur maison basé sur `location.hash` |
+| Build frontend | **Vite 8** | Serveur de dev et bundler |
+| Base de données | **SQLite** via `rusqlite` (mode `bundled`, aucune install système requise) | 4 fichiers indépendants (détail au §8) |
+| PDF | `printpdf` (Rust) | Fiche d'analyse, déclaration CENTIF, rapport d'alerte, générés en interne, sans dépendance externe |
+| IA locale | **Ollama** (processus externe) via `reqwest` | Explication et discussion sur une alerte, jamais la détection elle-même |
+| Import de fichiers | `calamine` (Excel), `csv` | Import des comptes et transactions du core banking |
 
 Dépendances Rust principales (`desktop/src-tauri/Cargo.toml`) : `tauri`,
-`tauri-plugin-sql`, `rusqlite`, `strsim` (Jaro-Winkler et Levenshtein),
-`reqwest` (rustls, sans OpenSSL), `axum`, `tokio`, `tower-http`,
-`serde`/`serde_json`/`serde_yaml`, `uuid`, `chrono`, `calamine`, `csv`,
-`printpdf`.
+`rusqlite`, `strsim` (Jaro-Winkler et Levenshtein), `reqwest` (rustls, sans
+OpenSSL), `axum`, `tokio`, `tower-http`, `serde`/`serde_json`/`serde_yaml`,
+`uuid`, `chrono`, `calamine`, `csv`, `printpdf`.
+
+`tauri-plugin-sql` a été retiré (il figurait dans les dépendances sans
+qu'aucun code n'y fasse appel, alors que sa permission par défaut aurait
+laissé le frontend exécuter du SQL directement, en contournant les
+contrôles de rôle côté Rust). Toute donnée transite désormais uniquement
+par les commandes Tauri ou par l'API décrite au §3.
 
 ### Mobile
 
-
-| Couche              | Techno                                              | Rôle                                                                                                      |
-| ------------------- | --------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
-| Frontend            | **TypeScript**, sans framework                      | Même philosophie que le desktop : un fichier par écran                                                    |
-| Build               | **Vite 5**                                          | Serveur de dev et bundler                                                                                 |
-| Distribution        | **PWA** (Progressive Web App)                       | Installable sur l'écran d'accueil Android, Service Worker pour le mode hors ligne                         |
-| Export de documents | `window.print()` du navigateur                      | Aucune librairie PDF : la boîte de dialogue d'impression propose « Enregistrer au format PDF » nativement |
-| Connexion au poste  | `fetch` natif, avec délai court et repli silencieux | Voir §3 et §10                                                                                            |
-
+| Couche | Techno | Rôle |
+|---|---|---|
+| Frontend | **TypeScript**, sans framework | Même philosophie que le desktop : un fichier par écran |
+| Build | **Vite 5** | Serveur de dev et bundler |
+| Distribution | **PWA** (Progressive Web App) | Voir §10 pour les conditions réelles d'installation et de fonctionnement hors ligne |
+| Export de documents | `window.print()` du navigateur | Aucune librairie PDF : la boîte de dialogue d'impression propose « Enregistrer au format PDF » nativement |
+| Connexion au poste | `fetch` natif, jeton d'appairage, délai court et repli explicite | Voir §3 et §10 |
 
 Aucune dépendance de production côté mobile : uniquement `typescript` et
 `vite` en dépendances de développement. C'est volontaire : l'agent de
-conformité en tournée paie sa connexion, l'application doit rester légère.
+conformité en déplacement paie sa connexion, l'application doit rester
+légère.
 
 ## 5. Environnement et installation
 
 ### Prérequis
 
-
-| Outil                         | Version conseillée                                 | Pourquoi                                                          |
-| ----------------------------- | -------------------------------------------------- | ----------------------------------------------------------------- |
-| **Node.js**                   | 18 ou plus                                         | `npm`, Vite, TypeScript                                           |
-| **Rust** (rustup)             | édition 2021, toolchain stable                     | Compilation du backend Tauri                                      |
-| **Tauri CLI**                 | via `@tauri-apps/cli` (installé par `npm install`) | Lance et empaquette l'application desktop                         |
-| **Ollama**                    | dernière version                                   | Assistant IA local (optionnel, le reste de l'app fonctionne sans) |
-| **Windows 10 ou 11**          | à jour                                             | Cible principale du desktop (WebView2 déjà présent)               |
-| **Navigateur Android récent** | Chrome de préférence                               | Cible de l'application mobile, aucune install native requise      |
-
+| Outil | Version requise | Pourquoi |
+|---|---|---|
+| **Node.js** | 20.19+ ou 22.12+ pour le desktop (Vite 8 refuse une version antérieure) ; 18+ suffit pour le mobile seul (Vite 5) | `npm`, Vite, TypeScript |
+| **Rust** (rustup) | édition 2021, toolchain stable | Compilation du backend Tauri |
+| **Tauri CLI** | via `@tauri-apps/cli` (installé par `npm install`) | Lance et empaquette l'application desktop |
+| **Ollama** | dernière version | Assistant IA local (optionnel, le reste de l'app fonctionne sans) |
+| **Windows 10 ou 11** | à jour | Cible principale du desktop (WebView2 déjà présent) |
+| **Navigateur Android récent** | Chrome de préférence | Cible de l'application mobile, aucune install native requise |
 
 Sur Windows, la compilation Rust nécessite les **Build Tools Visual
 Studio** (composant « Outils de génération C++ »), norme pour tout projet
@@ -210,7 +269,7 @@ Tauri/Rust sur Windows.
 ### Capacités minimales du poste
 
 | Usage | CPU | RAM | Disque libre |
-| --- | --- | --- | --- |
+|---|---|---|---|
 | Faire tourner l'exécutable déjà compilé, sans l'assistant IA | Double cœur, architecture x64 | 4 Go | 500 Mo |
 | Compiler le projet depuis les sources (développement) | Quadruple cœur conseillé | 8 Go | 8 Go (mesuré : 7,5 Go pour `target/debug`, 120 Mo pour les `node_modules` des deux applications) |
 | Avec l'assistant IA local activé (Ollama) | Identique, la génération reste sur CPU | 8 Go supplémentaires recommandés (16 Go au total conseillés) | 6 Go de plus pour les deux modèles |
@@ -238,7 +297,7 @@ Build de production :
 
 ```bash
 npm run tauri build      # produit un exécutable installable dans
-                          # src-tauri/target/release/
+                          # src-tauri/target/release/bundle/
 ```
 
 ### Installer et lancer le mobile
@@ -251,14 +310,20 @@ npm run dev               # serveur Vite sur http://localhost:1421
 
 Ouvrir cette URL dans un navigateur, ou depuis un téléphone Android sur le
 même réseau, via l'adresse IP locale affichée par Vite. Pour recevoir les
-alertes du poste de conformité, renseigner son adresse
-(`http://<ip-du-poste>:4737`) sur l'écran de connexion mobile.
+correspondances de sanctions du poste de conformité, renseigner son adresse
+et le jeton d'appairage (affiché au démarrage du desktop) via le bouton
+« Poste de conformité » de la file d'attente. L'adresse peut être locale
+(Wi-Fi de l'agence) ou distante si l'institution a choisi d'exposer le port
+au delà de son réseau, voir §3 et §10.
 
 Build statique déployable sur n'importe quel hébergeur simple :
 
 ```bash
 npm run build              # produit mobile/dist/, à servir tel quel
 ```
+
+Servir ce build sur `localhost` ou en HTTPS est nécessaire pour que le
+Service Worker et l'installation en PWA fonctionnent réellement, voir §10.
 
 ### Installer l'assistant IA (optionnel)
 
@@ -267,9 +332,13 @@ npm run build              # produit mobile/dist/, à servir tel quel
 # 2. Télécharger les deux modèles utilisés par l'application
 ollama pull gemma3:4b        # modèle principal
 ollama pull llama3.2:3b      # modèle de repli, utilisé si le principal échoue
-# 3. Vérifier que l'API répond
-curl http://localhost:11434/api/tags
+# 3. Vérifier que l'API répond (PowerShell Windows : curl.exe, pas l'alias curl)
+curl.exe http://localhost:11434/api/tags
 ```
+
+Sous PowerShell (celui livré avec Windows), `curl` est un alias
+d'`Invoke-WebRequest` et n'accepte pas la même syntaxe que le vrai `curl` :
+utiliser `curl.exe` explicitement, ou `Invoke-WebRequest`.
 
 Sans Ollama installé, l'application desktop démarre normalement et
 désactive uniquement l'écran Assistant (message explicite affiché). Tout le
@@ -288,71 +357,72 @@ masquer cette latence.
 
 ```
 CIF/
-|-- README.md                     (ce document)
-|-- DECLARATION_D_OPERATION_SUSPECTE.pdf   (gabarit officiel CENTIF, reference)
-|-- Note_presentation_projet.pdf
-|-- logo.png
-|-- config/
-|   `-- assistant.yaml            (config par defaut de l'assistant IA)
-|-- demo-exports/                 (PDF generes pendant le developpement, pour la demo)
-|
-|-- desktop/                      Application Windows (Tauri)
-|   |-- index.html
-|   |-- package.json
-|   |-- vite.config.ts
-|   |-- src/                      (frontend TypeScript)
-|   |   |-- main.ts               (routeur, navigation, connexion)
-|   |   |-- auth.ts, selection.ts, router.ts
-|   |   |-- *-api.ts              (un fichier par pont vers le backend Rust)
-|   |   |-- data/                 (donnees de demonstration front)
-|   |   |-- components/           (graphe reseau, severite, markdown...)
-|   |   |-- styles/
-|   |   `-- views/
-|   |       |-- front/            (ecrans agent de credit)
-|   |       `-- conformite/       (ecrans agent de conformite)
-|   |
-|   `-- src-tauri/                (backend Rust)
-|       |-- Cargo.toml
-|       |-- tauri.conf.json
-|       |-- capabilities/         (permissions IPC Tauri)
-|       |-- migrations/           (schemas SQL, un fichier par etape)
-|       `-- src/
-|           |-- lib.rs            (point d'entree, declare les commandes Tauri)
-|           |-- main.rs
-|           |-- api.rs            (API HTTP locale, voir §3)
-|           |-- schema_version.rs (guard de migration, voir §8)
-|           |-- network.rs
-|           |-- identity.rs
-|           |-- ppe.rs
-|           |-- profilage.rs / profilage/demo.rs
-|           |-- regles.rs
-|           |-- catalogue.rs
-|           |-- reports.rs
-|           |-- fiche_analyse.rs
-|           |-- declaration_soupcon.rs
-|           `-- assistant/
-|               `-- mod.rs, ollama.rs, prompt.rs, tools.rs
-|
-`-- mobile/                       Application Android (PWA)
-    |-- index.html
-    |-- package.json
-    |-- vite.config.ts
-    |-- public/                   (manifest.webmanifest, sw.js, icones)
-    `-- src/
-        |-- main.ts               (ecrans, navigation par fonctions)
-        |-- auth.ts
-        |-- data.ts               (donnees de demonstration et catalogue d'actions)
-        |-- network-api.ts        (connexion optionnelle au poste, voir §3 et §10)
-        |-- fiche-analyse.ts
-        |-- declaration.ts
-        `-- styles/app.css
+├── README.md                              (ce document)
+├── DECLARATION_D_OPERATION_SUSPECTE.pdf   (gabarit officiel CENTIF, référence)
+├── Note_presentation_projet.pdf
+├── logo.png
+├── config/
+│   └── assistant.yaml                     (config par défaut de l'assistant IA)
+├── demo-exports/                          (PDF générés pendant le développement, pour la démo)
+│
+├── desktop/                               Application Windows (Tauri)
+│   ├── IDENTIFIANTS_DEMO.md
+│   ├── index.html
+│   ├── package.json
+│   ├── vite.config.ts
+│   ├── src/                               (frontend TypeScript)
+│   │   ├── main.ts                        (routeur, navigation, connexion)
+│   │   ├── auth.ts, selection.ts, router.ts
+│   │   ├── *-api.ts                       (un fichier par pont vers le backend Rust)
+│   │   ├── data/                          (données de démonstration front)
+│   │   ├── components/                    (graphe réseau, sévérité, markdown...)
+│   │   ├── styles/
+│   │   └── views/
+│   │       ├── front/                     (écrans front officer)
+│   │       └── conformite/                (écrans agent de conformité)
+│   │
+│   └── src-tauri/                         (backend Rust)
+│       ├── Cargo.toml
+│       ├── tauri.conf.json
+│       ├── capabilities/                  (permissions IPC Tauri)
+│       ├── migrations/                    (schémas SQL, un fichier par étape)
+│       └── src/
+│           ├── lib.rs                     (point d'entrée, déclare les commandes Tauri)
+│           ├── main.rs
+│           ├── api.rs                     (API HTTP locale, voir §3)
+│           ├── schema_version.rs          (garde-fou de migration, voir §8)
+│           ├── network.rs
+│           ├── identity.rs
+│           ├── ppe.rs
+│           ├── profilage.rs / profilage/demo.rs
+│           ├── regles.rs
+│           ├── catalogue.rs
+│           ├── reports.rs
+│           ├── fiche_analyse.rs
+│           ├── declaration_soupcon.rs
+│           └── assistant/
+│               └── mod.rs, ollama.rs, prompt.rs, tools.rs
+│
+└── mobile/                                Application Android (PWA)
+    ├── index.html
+    ├── package.json
+    ├── vite.config.ts
+    ├── public/                            (manifest.webmanifest, sw.js, icônes)
+    └── src/
+        ├── main.ts                        (écrans, navigation par fonctions)
+        ├── auth.ts
+        ├── data.ts                        (données de démonstration et catalogue d'actions)
+        ├── network-api.ts                 (connexion au poste, voir §3 et §10)
+        ├── fiche-analyse.ts
+        ├── declaration.ts
+        └── styles/app.css
 ```
 
 Chaque module métier du backend Rust est **autonome** : il possède son
-propre fichier SQLite, ses propres tests, et ne dépend d'aucun autre module
-pour fonctionner seul. `lib.rs` est le seul endroit qui orchestre des flux
-entre modules (par exemple un groupe d'identité confirmé qui doit
-consolider les seuils de profilage).
+propre fichier SQLite (sauf `ppe.rs`, voir §8), ses propres tests, et ne
+dépend d'aucun autre module pour fonctionner seul. `lib.rs` est le seul
+endroit qui orchestre des flux entre modules (par exemple un groupe
+d'identité confirmé qui doit consolider les seuils de profilage).
 
 ## 7. Backend desktop (Rust), module par module
 
@@ -363,75 +433,112 @@ graphe, avec une recherche de voisinage par requête SQL récursive
 (`WITH RECURSIVE`, profondeur bornée). Fournit :
 
 - `get_network` : sous-graphe autour d'une personne, jusqu'à une profondeur
-donnée (comptes mules, mandataires pivots, cycles de reversement).
+  donnée (comptes mules, mandataires pivots, cycles de reversement).
 - `import_core_file` : importe des comptes ou des transactions depuis un
-fichier Excel/CSV exporté du core banking (`CoreImportKind::Accounts` ou
-`Transactions`), avec un rapport ligne par ligne des erreurs rencontrées.
+  fichier Excel/CSV exporté du core banking (`CoreImportKind::Accounts` ou
+  `Transactions`), avec un rapport ligne par ligne des erreurs rencontrées.
+  Colonnes attendues et format exact : voir §16.
 
 ### 7.2 `identity.rs` : rapprochement d'identité et sanctions/PPE
 
-Deux moteurs qui partagent la même mécanique de comparaison pondérée :
+Ce module correspond, dans le vocabulaire du prototype Python audité en
+amont, au « chemin A » (filtrage contre les listes de sanctions) ; le
+« chemin B » (détection PPE par la fonction déclarée) vit séparément dans
+`ppe.rs` (§7.3). Deux moteurs qui partagent la même mécanique de
+comparaison pondérée :
 
-- **Screening sanctions/PPE** : compare un client à une liste (Jaro-Winkler
-et Levenshtein, tolérance aux initiales, normalisation phonétique
-fon/yoruba, par exemple `ou` devient `u`, `dj` devient `j`, `ph` devient
-`f`), avec passage humain obligatoire avant toute décision.
+- **Screening sanctions/PPE** : compare un client à une liste
+  (Jaro-Winkler et Levenshtein, tolérance aux initiales, normalisation
+  phonétique fon/yoruba, par exemple `ou` devient `u`, `dj` devient `j`,
+  `ph` devient `f`), avec passage humain obligatoire avant toute décision.
 - **Rapprochement de dossiers** : détecte quand deux dossiers d'une même
-Coopec pourraient être la même personne inscrite deux fois, à partir des
-identifiants forts (NPI, numéro de pièce, téléphone) puis confirmation par
-la distance des noms. Les fusions confirmées par un agent forment des
-**groupes d'identité** (union-find), utilisés ensuite par `profilage.rs`
-pour empêcher le fractionnement entre les comptes d'une même personne.
+  Coopec pourraient être la même personne inscrite deux fois. Les
+  identifiants réellement forts sont le NPI et le numéro de pièce ; le
+  téléphone n'est qu'un signal secondaire, pondéré modestement dans le
+  score (un numéro partagé en famille ou réattribué par l'opérateur ne
+  suffit jamais, seul, à rapprocher deux dossiers), confirmé ensuite par la
+  distance des noms. Les fusions confirmées par un agent forment des
+  **groupes d'identité** (union-find recalculé à chaque appel à partir des
+  seules décisions encore marquées « fusion » en base) : annuler une fusion
+  par erreur se fait donc en changeant cette décision, le groupe se
+  reconstruit alors automatiquement à partir des liens restants, sans
+  opération de « défusion » dédiée.
 
-Régime légal explicite dans le code : sanctions, article 25, blocage
-possible après confirmation humaine uniquement ; PPE, article 29, vigilance
-renforcée, ne bloque jamais.
+Régime légal explicite dans le code : sanctions, article 25 (Loi 2024-01),
+blocage possible après confirmation humaine uniquement ; PPE, article 29,
+vigilance renforcée, ne bloque jamais.
 
 ### 7.3 `ppe.rs` : détection PPE et propagation familiale
 
-Porté d'un prototype Python audité en début de projet. Deux mécanismes :
+Porté d'un prototype Python audité en début de projet (« chemin B » dans ce
+prototype, voir §7.2). Deux mécanismes :
 
-- **Chemin B** : détection par la fonction déclarée du client contre les 9
-catégories UMOA de personnes politiquement exposées.
-- **Propagation familiale** (art. 2 pt 41 j) : un parent déclaré (rang 3),
-un ascendant (rang 4, avec garde-fou d'écart d'âge de 15 ans ou plus) ou
-une fratrie (rang 5) d'une PPE hérite d'un statut de vigilance renforcée,
-jamais bloquant, et seulement validé après que l'origine du patrimoine a
-été renseignée.
+- **Détection primaire** : par la fonction déclarée du client, contre les 9
+  catégories UMOA de personnes politiquement exposées.
+- **Propagation familiale** (art. 2 pt 41 j, Loi 2024-01) : un parent
+  déclaré (rang 3), un ascendant (rang 4, avec garde-fou d'écart d'âge de
+  15 ans ou plus) ou une fratrie (rang 5) d'une PPE hérite d'un statut de
+  vigilance renforcée. Les rangs 1 et 2 (le PPE lui-même, son conjoint
+  déclaré) ne sont pas peuplés par cette propagation : seule la
+  propagation aux tiers au sens large est couverte, pas le conjoint.
+
+La vigilance renforcée s'applique **dès la détection**, jamais après coup :
+ce qui est différé, c'est la validation du dossier (sa clôture par un
+agent), qui exige que l'origine du patrimoine ait été renseignée au
+préalable. Le dossier reste donc sous vigilance tant qu'il n'est pas
+validé, jamais l'inverse.
 
 ### 7.4 `profilage.rs` (et `profilage/demo.rs`) : profilage comportemental
 
 Le module le plus dense. Pour chaque client :
 
 1. **Baseline** apprise sur ses transactions passées (médiane, Q1, Q3,
-  IQR des montants et du cumul journalier, fréquence, horaires habituels,
-   villes, canaux, bénéficiaires habituels), fenêtre de baseline du mois 4
-   au mois 18, fenêtre de test à partir du mois 19.
-2. **Détection d'écarts** par règle de Tukey étendue (seuil égal à Q3 plus
-  3 fois l'IQR), jamais par un modèle opaque.
-3. **Seuils réglementaires absolus**, indépendants de la baseline (espèces
-  à partir de 20 M FCFA interdites, cumul à partir de 15 M déclaratif, à
-   partir de 9 M identification renforcée).
+   IQR des montants et du cumul journalier, fréquence, horaires habituels,
+   villes, canaux, bénéficiaires habituels). La fenêtre de baseline (mois 4
+   à 18 après l'ouverture du compte) est relative à la date d'ouverture de
+   chaque compte, fixée une fois calculée : elle ne se recalcule pas au fil
+   du temps en production, une réévaluation explicite (point 5 ci-dessous)
+   est nécessaire pour la faire évoluer.
+2. **Détection d'écarts** par la clôture externe de Tukey (seuil égal à Q3
+   plus 3 fois l'IQR), jamais par un modèle opaque. Deux limites
+   documentées plutôt que corrigées à ce stade : si l'IQR est nul (des
+   dépôts strictement identiques), tout montant au-dessus de Q3 déclenche
+   une alerte ; et sur une distribution de montants à forte asymétrie, la
+   règle appliquée aux montants bruts peut sur-alerter (une distribution
+   log-normale de paramètre σ=1 produirait autour de 3 % de faux positifs
+   avec cette règle sur l'échelle brute). Une clôture calculée sur
+   l'échelle logarithmique des montants réduirait ce risque mais n'est pas
+   implémentée.
+3. **Seuils réglementaires absolus**, indépendants de la baseline, avec
+   leur base légale exacte (détail au §14) : espèces à partir de 20 M FCFA
+   interdites, cumul à partir de 15 M déclaratif, à partir de 9 M
+   identification renforcée.
 4. **Catégorisation** des nouveaux clients sans historique, à partir des
-  informations d'inscription (revenu déclaré), avec bascule automatique
+   informations d'inscription (revenu déclaré), avec bascule automatique
    vers la baseline propre dès qu'elle existe.
 5. **Réévaluation de seuil** proposée, jamais appliquée seule, quand le
-  comportement récent diverge durablement de la baseline d'origine, avec
+   comportement récent diverge durablement de la baseline d'origine, avec
    garde-fou : une fenêtre récente contenant déjà une alerte ouverte ne
    « justifie » rien.
 6. **Consolidation par personne** : les groupes d'identité confirmés
-  (venus de `identity.rs`) font que le cumul et le seuil s'apprécient sur
+   (venus de `identity.rs`) font que le cumul et le seuil s'apprécient sur
    l'ensemble des comptes d'une personne, pas dossier par dossier. Ferme le
    contournement le plus simple, fractionner ses dépôts entre deux comptes.
 7. **Virements internes et externes** : un virement entre deux comptes du
-  même titulaire est exclu du cumul légal (ce n'est pas de l'activité
+   même titulaire est exclu du cumul légal (ce n'est pas de l'activité
    économique) mais reste visible comme signal comportemental. Un
    bénéficiaire externe jamais vu dans la baseline est un facteur
    contextuel.
 8. **Juridictions à risque (GAFI)** : toute opération avec une contrepartie
-  dans un pays des listes grise ou noire du GAFI (19 juin 2026, recopiées
-   telles quelles dans le code) déclenche une vigilance renforcée, jamais un
-   blocage.
+   dans un pays des listes grise ou noire du GAFI (recopiées telles quelles
+   dans le code, datées du 19 juin 2026, non automatiquement mises à jour à
+   la prochaine plénière du GAFI en octobre). Traitées avec la même
+   vigilance renforcée pour les deux listes, alors que le GAFI ne demande
+   formellement cette vigilance que pour la liste noire et une approche
+   fondée sur les risques pour la liste grise : ce traitement uniforme est
+   donc à considérer comme un indicateur de risque interne à l'institution
+   plutôt que comme une obligation identique sur les deux listes, et devrait
+   être étiqueté comme tel dans le catalogue.
 
 `profilage/demo.rs` fournit 5 profils de démonstration, chacun choisi pour
 illustrer un mécanisme différent (baseline mûre avec pic isolé, alerte
@@ -442,12 +549,16 @@ une des personnes pour démontrer la consolidation.
 ### 7.5 `regles.rs` : règles locales définies par la Coopec
 
 Donne à l'institution la possibilité de définir elle-même des seuils
-d'alerte supplémentaires en langage naturel (« si le montant dépasse X »),
-sans toucher au code : montant et période uniquement, décision prise pour
-anticiper un changement réglementaire, pas pour improviser une politique de
-blocage. Une règle locale **ne bloque jamais**, elle ne fait qu'ajouter une
-alerte à ce que la loi impose déjà. Chaque modification crée une nouvelle
-version, l'historique complet reste consultable.
+d'alerte supplémentaires, sans toucher au code : **montant et période
+uniquement**, saisis via un formulaire structuré (listes déroulantes, pas
+de texte libre), décision prise pour anticiper un changement réglementaire,
+pas pour improviser une politique de blocage. Aucun modèle de langage
+n'intervient dans cette saisie ni dans son évaluation : le module produit
+seulement une phrase en français à partir du formulaire rempli
+(`generer_phrase()`), pour que l'agent relise ce qu'il vient de définir
+avant de l'enregistrer. Une règle locale **ne bloque jamais**, elle ne fait
+qu'ajouter une alerte à ce que la loi impose déjà. Chaque modification crée
+une nouvelle version, l'historique complet reste consultable.
 
 ### 7.6 `catalogue.rs` : catalogue de détection
 
@@ -455,37 +566,54 @@ Référence statique de 54 règles et 8 scénarios combinés, lisible par
 l'agent comme par un auditeur. Chaque règle documente sa détection, les
 données qu'elle nécessite, sa fenêtre d'observation, son niveau de risque,
 son **fondement** (obligation légale avec référence d'article, ou simple
-indicateur de risque interne), ses faux positifs connus, et son statut réel
-(implémentée ou planifiée). Un test
-(`un_fondement_legal_nest_cite_que_pour_une_obligation`) empêche
+indicateur de risque interne), ses faux positifs connus, et son statut
+réel :
+
+| Statut | Nombre |
+|---|---|
+| Implémentée | 9 |
+| Partielle | 17 |
+| Planifiée | 27 |
+| Hors périmètre | 1 |
+
+Un test (`un_fondement_legal_nest_cite_que_pour_une_obligation`) empêche
 structurellement de citer un article de loi sur une règle qui n'en
 transcrit pas un.
 
 ### 7.7 `reports.rs` : rapport d'alerte (PDF)
 
 Export PDF du dossier d'une alerte (synthèse, explication, signaux
-retenus, transactions, base légale, note interne), le premier des trois
-générateurs PDF du projet, via `printpdf`.
+retenus, transactions, base légale, note interne), via `printpdf`. Comme
+`fiche_analyse.rs` et `declaration_soupcon.rs`, il crée désormais une page
+supplémentaire quand le contenu dépasse la première (corrigé : la version
+précédente réécrivait par-dessus le haut de la page 1 au-delà d'une
+certaine longueur).
 
 ### 7.8 `fiche_analyse.rs` : Fiche d'Analyse de Soupçon LBC/FT
 
 Reproduit le formulaire papier FECECAM-BENIN (DGRC, Service Conformité et
 LBC/FT). Pré-remplie depuis le dossier d'alerte, entièrement modifiable
-avant export. Export PDF fidèle au gabarit, avec pagination automatique
-(contrairement à `reports.rs`, ce générateur crée une vraie page
-supplémentaire quand le contenu dépasse la première).
+avant export. Export PDF fidèle au gabarit, avec pagination automatique.
 
 ### 7.9 `declaration_soupcon.rs` : Déclaration de Soupçon (CENTIF)
 
-Reproduit le formulaire officiel CENTIF-BENIN (article 79, loi n°2018-17).
-Proposée en projet dès qu'une fiche d'analyse retient « Déclaration à la
-CENTIF ». Couvre l'intégralité du formulaire papier : organisme déclarant,
-personne physique déclarante, informations générales, détails de
-l'opération, les **20 indices de soupçon GAFI**, identification complète
-(personne physique et morale, dirigeant), relations d'affaires, personnes
-et comptes impliqués, description et analyse, signature. Jamais transmise
-automatiquement : seul l'export PDF matérialise le document, à charge pour
-l'agent de le déposer lui-même.
+Reproduit le formulaire officiel CENTIF-Bénin (article 79, loi n°2018-17 du
+25 juillet 2018). Proposée en projet dès qu'une fiche d'analyse retient
+« Déclaration à la CENTIF ». Couvre l'intégralité du formulaire papier :
+organisme déclarant, personne physique déclarante, informations générales,
+détails de l'opération, les **20 indices de soupçon GAFI**, identification
+complète (personne physique et morale, dirigeant), relations d'affaires,
+personnes et comptes impliqués, description et analyse, signature. Jamais
+transmise automatiquement : seul l'export PDF matérialise le document, à
+charge pour l'agent de le déposer lui-même.
+
+À noter : cette déclaration cite la loi n°2018-17 du 25 juillet 2018,
+tandis que le reste du backend (profilage, PPE, catalogue) cite « Loi
+2024-01 ». Le projet n'a pas confirmé si ces deux textes coexistent (par
+exemple une loi plus récente ayant modifié certains articles sans abroger
+le formulaire de déclaration) ou s'il s'agit d'une même loi référencée sous
+deux formes différentes selon les sources utilisées pendant le
+développement. Voir §14.
 
 ### 7.10 `assistant/` : assistant IA local
 
@@ -495,7 +623,7 @@ Voir §11, section dédiée.
 
 Voir §3, section dédiée.
 
-### 7.12 `schema_version.rs` : portabilité du guard de migration
+### 7.12 `schema_version.rs` : portabilité du garde-fou de migration
 
 Voir §8, section dédiée.
 
@@ -510,18 +638,22 @@ groupes confirmés d'`identity.rs` pour les appliquer dans `profilage.rs`.
 
 ## 8. Bases de données
 
-Quatre fichiers **SQLite** indépendants (`rusqlite`, mode bundled, aucune
-installation système requise), stockés dans le répertoire de données de
-l'application (`%APPDATA%\com.cif.vigiecoop\` sur Windows) :
+Quatre fichiers **SQLite** (`rusqlite`, mode bundled, aucune installation
+système requise), stockés dans le répertoire de données de l'application
+(`%APPDATA%\com.cif.vigiecoop\` sur Windows) :
 
+| Fichier | Module(s) | Contenu principal |
+|---|---|---|
+| `vigie-coop-network.sqlite` | `network.rs` | Personnes, comptes, mandats, flux, imports core banking |
+| `vigie-coop-identity.sqlite` | `identity.rs` et `ppe.rs` (partagé) | Listes de sanctions/PPE, rapprochements de dossiers, groupes d'identité confirmés, détections PPE et propagation familiale |
+| `vigie-coop-profilage.sqlite` | `profilage.rs` | Clients, transactions, baselines, catégories, alertes, réévaluations |
+| `vigie-coop-regles.sqlite` | `regles.rs` | Règles locales définies par la Coopec, historique des versions, alertes produites |
 
-| Fichier                       | Module(s)                           | Contenu principal                                                                                                          |
-| ----------------------------- | ----------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
-| `vigie-coop-network.sqlite`   | `network.rs`                        | Personnes, comptes, mandats, flux, imports core banking                                                                    |
-| `vigie-coop-identity.sqlite`  | `identity.rs` et `ppe.rs` (partagé) | Listes de sanctions/PPE, rapprochements de dossiers, groupes d'identité confirmés, détections PPE et propagation familiale |
-| `vigie-coop-profilage.sqlite` | `profilage.rs`                      | Clients, transactions, baselines, catégories, alertes, réévaluations                                                       |
-| `vigie-coop-regles.sqlite`    | `regles.rs`                         | Règles locales définies par la Coopec, historique des versions, alertes produites                                          |
-
+`ppe.rs` partage la base d'`identity.rs` plutôt que d'avoir la sienne : les
+deux moteurs ont été développés ensemble à partir du même prototype et
+restent fortement couplés (le statut PPE dépend directement d'une
+correspondance d'identité). C'est une exception assumée au principe « un
+module, une base » du §2, pas un oubli.
 
 Chaque base est versionnée par migrations SQL numérotées
 (`desktop/src-tauri/migrations/001_...sql` à `013_...sql`), appliquées une
@@ -532,28 +664,32 @@ des données déjà enregistrées.
 ### Portabilité vers un autre moteur (Postgres, MySQL)
 
 La question se pose naturellement le jour où plusieurs agences doivent
-partager une même base au lieu d'un fichier par poste. Elle mérite une
-réponse précise plutôt qu'une inquiétude vague : le SQL de ce projet n'est
-**pas** massivement propriétaire à SQLite. Deux idiomes concentrent toute la
-dépendance réelle :
+partager une même base au lieu d'un fichier par poste. À formuler
+honnêtement : ce n'est pas un chantier de « huit lignes plus un fichier »,
+comme une version antérieure de ce document le laissait entendre. `rusqlite`
+ne parle qu'à SQLite ; toute la couche d'accès (ouverture de connexion,
+`params!`, mapping des lignes) devrait être remplacée par un client
+compatible Postgres/MySQL (par exemple `sqlx`, qui gère les trois moteurs
+avec une API proche), module par module. PostgreSQL est en outre plus
+strict que SQLite sur certains points qui devront être vérifiés dans les
+requêtes existantes (typage, colonnes hors `GROUP BY`).
 
-1. **Le garde-fou de version de schéma**, `PRAGMA user_version`. Centralisé
-  dans `schema_version.rs` depuis cette version du projet : c'est le seul
-   fichier à réécrire pour changer de moteur (sous Postgres ou MySQL, la
-   même information vivrait dans une table `schema_migrations` à une seule
-   ligne au lieu d'un PRAGMA).
-2. `INSERT OR IGNORE`, utilisé à 8 endroits (`network.rs`,
-  `identity.rs`, `ppe.rs`, `profilage.rs`, `regles.rs`) pour rejouer un jeu
-   de données sans dupliquer les lignes déjà présentes. Équivalent direct
-   sous Postgres : `INSERT ... ON CONFLICT DO NOTHING`. Sous MySQL :
-   `INSERT IGNORE ...`. Un changement mécanique, statement par statement,
-   sans logique à repenser.
+Ce qui est vrai, en revanche, et qui reste utile pour chiffrer cet effort :
+la dépendance aux **idiomes propres à SQLite**, par opposition au SQL
+standard qu'ils entourent, est étroite et identifiée :
+
+1. **Le garde-fou de version de schéma**, `PRAGMA user_version`, centralisé
+   dans `schema_version.rs`. Sous Postgres ou MySQL, la même information
+   vivrait dans une table `schema_migrations` à une seule ligne.
+2. `INSERT OR IGNORE`, utilisé à 8 endroits (`network.rs`, `identity.rs`,
+   `ppe.rs`, `profilage.rs`, `regles.rs`). Équivalent sous Postgres :
+   `INSERT ... ON CONFLICT DO NOTHING` ; sous MySQL : `INSERT IGNORE ...`.
 
 Le reste des quelque 4 500 lignes de SQL du projet (`SELECT`, `JOIN`,
-`WHERE`, `GROUP BY`, `WITH RECURSIVE`) est du SQL standard, déjà compatible
-avec Postgres et très largement avec MySQL. Migrer reste un travail réel,
-module par module, mais borné et identifié : ce n'est plus une couche
-entière à deviner, mais une liste connue de huit lignes plus un fichier.
+`WHERE`, `GROUP BY`, `WITH RECURSIVE`) est écrit en SQL standard. Résumé
+honnête : **effort de migration réel et non trivial, porté par le
+changement de driver, mais avec un périmètre d'idiomes non standard
+borné et déjà répertorié.**
 
 Le fichier `assistant.yaml` (même répertoire) n'est pas une base de
 données : c'est la configuration de l'assistant IA (URL Ollama, modèles,
@@ -570,91 +706,141 @@ domaine fait le pont vers les commandes Tauri (`profilage-api.ts`,
 
 Routes principales côté agent de conformité :
 
+| Route | Écran |
+|---|---|
+| `/conformite/tableau-bord` | Tableau de bord |
+| `/alertes` | File des alertes (toutes sources : démo, profilage, règles) |
+| `/alerte` | Dossier d'une alerte, instruction, réseau, actions |
+| `/fiche-analyse` | Fiche d'Analyse de Soupçon |
+| `/declaration-centif` | Déclaration de Soupçon CENTIF |
+| `/declaration` | Rapport écrit motivé (article 21), distinct de la déclaration CENTIF |
+| `/validation`, `/validation/dossier` | Validation des nouveaux dossiers |
+| `/clients`, `/client` | Répertoire clients, fiche détaillée |
+| `/sanctions` | Écran de screening sanctions/PPE |
+| `/rapprochements` | Rapprochements d'identité |
+| `/profilage` | Liste des profils, alertes comportementales, profil détaillé |
+| `/regles` | Règles Coopec |
+| `/catalogue` | Catalogue de détection |
+| `/assistant` | Assistant IA local |
+| `/imports` | Import de fichiers core banking |
+| `/rapports` | Rapports |
 
-| Route                                | Écran                                                                |
-| ------------------------------------ | -------------------------------------------------------------------- |
-| `/conformite/tableau-bord`           | Tableau de bord                                                      |
-| `/alertes`                           | File des alertes (toutes sources : démo, profilage, règles)          |
-| `/alerte`                            | Dossier d'une alerte, instruction, réseau, actions                   |
-| `/fiche-analyse`                     | Fiche d'Analyse de Soupçon                                           |
-| `/declaration-centif`                | Déclaration de Soupçon CENTIF                                        |
-| `/declaration`                       | Rapport écrit motivé (article 21), distinct de la déclaration CENTIF |
-| `/validation`, `/validation/dossier` | Validation des nouveaux dossiers                                     |
-| `/clients`, `/client`                | Répertoire clients, fiche détaillée                                  |
-| `/sanctions`                         | Écran de screening sanctions/PPE                                     |
-| `/rapprochements`                    | Rapprochements d'identité                                            |
-| `/profilage`                         | Liste des profils, alertes comportementales, profil détaillé         |
-| `/regles`                            | Règles Coopec (langage naturel)                                      |
-| `/catalogue`                         | Catalogue de détection                                               |
-| `/assistant`                         | Assistant IA local                                                   |
-| `/imports`                           | Import de fichiers core banking                                      |
-| `/rapports`                          | Rapports                                                             |
+Routes côté front officer : `/front/tableau-bord`, `/front/membres`,
+`/front/membre`, `/front/historique`. Front officer et agent de conformité
+sont deux rôles distincts (voir §1) ; « agent de crédit » n'est pas un
+terme utilisé ailleurs dans le projet et ne devrait pas être confondu avec
+l'un ou l'autre.
 
+## 10. Application mobile : ce qu'elle permet réellement
 
-Routes côté agent de crédit (front officer) : `/front/tableau-bord`,
-`/front/membres`, `/front/membre`, `/front/historique`.
+Cette section a été réécrite pour ne plus laisser croire à des capacités
+que l'architecture actuelle ne fournit pas. Points à retenir :
 
-## 10. Application mobile
+**Le mobile reçoit les correspondances de sanctions dès qu'il peut joindre
+le poste, pas seulement sur son Wi-Fi.** Une synchronisation tourne en
+continu (toutes les 20 secondes) tant que la file d'attente reste affichée,
+et pas une seule fois au chargement : dès que l'adresse enregistrée répond,
+l'alerte apparaît. « Depuis n'importe où » dépend cependant de ce que
+l'institution a mis en place pour que cette adresse soit atteignable hors
+du Wi-Fi de l'agence (§3, §13) : le code ne fait pas apparaître un accès
+Internet qui n'existe pas. Sans connexion à l'adresse enregistrée, l'agent
+ne voit que les données déjà présentes localement sur son téléphone.
+L'écran affiche explicitement **« Données en direct »** ou **« Données
+locales »**, jamais une supposition silencieuse.
 
-Application web (PWA) installable, pensée pour un Android d'entrée de
-gamme et une connectivité intermittente :
+**Ce ne sont que les alertes de sanctions, pas « toutes les alertes » du
+poste.** C'est un choix assumé (détaillé au §3), pas un oubli : le
+profilage comportemental et les règles locales, moins urgents, restent
+délibérément hors de l'API. Un statut PPE, jamais bloquant et jamais «
+sans délai », en est également exclu.
+
+**Une action faite sur mobile reste sur le mobile.** L'API étant en lecture
+seule (§3, §19), une prise en charge, un gel ou une instruction faits
+depuis le téléphone ne remontent pas au poste : les deux gardent chacun
+leur propre trace. La traçabilité décrite au §13 couvre chaque appareil
+séparément, pas une vue consolidée des deux.
+
+### Hors ligne et alertes en direct : deux modes qui s'excluent techniquement
+
+Le Service Worker, l'installation en PWA et les notifications push
+n'existent, dans un navigateur, que sur une page servie en HTTPS ou en
+`localhost`. Servie en `http://<ip-du-poste>:1421` comme le permet
+`npm run dev` sur un téléphone du même réseau, aucun des trois ne
+fonctionne : c'est une règle des navigateurs, pas un réglage à activer côté
+projet. À l'inverse, une page chargée en HTTPS n'a pas le droit d'appeler
+une API en `http://<ip>:4737` (le navigateur bloque ce contenu mixte).
+Aujourd'hui, le projet n'a pas tranché cette tension : le mode hors ligne
+(HTTPS/localhost) et l'appairage en direct (HTTP local) ne sont pas prouvés
+fonctionner simultanément sur un déploiement réel. Deux pistes, non
+implémentées :
+
+- servir l'application et l'API depuis le poste en HTTPS, avec un
+  certificat local que le téléphone reconnaît ;
+- empaqueter le mobile en application Android native, ce que Tauri 2 sait
+  faire, ce qui supprime la contrainte du navigateur.
+
+Un vrai « push » (notification reçue même application fermée) transite en
+outre par un service externe au fabricant du navigateur (Google, pour
+Chrome), ce qui contredit le principe « local d'abord » du §2 si cette
+fonctionnalité est réellement utilisée en production.
+
+### Ce que fait chaque fichier
 
 - `main.ts` : file d'attente des alertes (aucun nom de client visible
-avant ouverture), détail d'une alerte après ré-authentification,
-dispositions à effet réel (geler des avoirs, suspendre une opération,
-avec confirmation et code) et dispositions de conduite de dossier
-(prendre en charge, escalader, demander un complément).
-- `network-api.ts` : connexion optionnelle à l'API du poste de
-conformité (§3). Une seule tentative par entrée dans la file, délai court
-(1,5 seconde), et repli silencieux sur les données locales si le poste
-n'est pas joignable. L'adresse du poste se renseigne une fois sur l'écran
-de connexion et reste mémorisée sur le téléphone.
+  avant ouverture), détail d'une alerte après ré-authentification,
+  dispositions à effet réel (geler des avoirs, suspendre une opération,
+  avec confirmation et code) et dispositions de conduite de dossier
+  (prendre en charge, escalader, demander un complément).
+- `network-api.ts` : connexion à l'API sanctions du poste de conformité
+  (§3), en continu (toutes les 20 secondes) tant que la file d'attente
+  reste affichée, arrêtée dès qu'on la quitte. Jeton d'appairage
+  obligatoire, statut affiché à l'écran plutôt qu'un repli silencieux.
+  Adresse et jeton se règlent depuis le bouton « Poste de conformité » de
+  la file d'attente, locale ou distante selon ce que l'institution a mis en
+  place (§3).
 - `fiche-analyse.ts` : même Fiche d'Analyse que sur le poste, condensée
-pour un écran de téléphone, pré-remplie, modifiable.
+  pour un écran de téléphone, pré-remplie, modifiable.
 - `declaration.ts` : même Déclaration CENTIF, apparaît comme option dès
-que la fiche retient « Déclaration à la CENTIF ».
+  que la fiche retient « Déclaration à la CENTIF ». La section personne
+  morale y est un champ libre unique plutôt que détaillée champ par champ
+  comme sur le poste, par souci de place à l'écran.
 - **Export PDF sans dépendance** : `window.print()` avec une feuille de
-style dédiée (`@media print`) qui masque le formulaire et n'affiche que
-le document mis en forme. La boîte de dialogue d'impression du téléphone
-propose nativement « Enregistrer au format PDF ».
-- **Mode hors ligne** : un Service Worker (`public/sw.js`) sert le réseau
-en priorité et bascule sur le cache local si la requête échoue :
-l'application s'ouvre même sans connexion. Un manifeste
-(`manifest.webmanifest`) la rend installable sur l'écran d'accueil.
-- **Notifications push** : le Service Worker sait afficher une notification
-d'alerte sans jamais y faire figurer de nom de client ni de motif.
+  style dédiée (`@media print`) qui masque le formulaire et n'affiche que
+  le document mis en forme.
 
-L'assistant IA n'existe pas côté mobile : Ollama tourne sur le poste de
-l'agent de conformité, pas sur un téléphone, et aucune donnée de
-conformité ne doit en sortir.
+L'assistant IA n'existe pas côté mobile : Ollama tourne sur le poste, pas
+sur un téléphone, et aucune donnée de conformité ne doit en sortir.
 
 ## 11. Assistant IA local
 
 Objectif : aider l'agent de conformité à **comprendre** une alerte déjà
 détectée par les moteurs déterministes ci-dessus, jamais à décider, jamais
-à produire lui-même le texte d'une déclaration officielle.
+à produire lui-même le texte d'une déclaration officielle. Aucune règle du
+catalogue de détection (§7.6) ni du moteur de profilage (§7.4) ne fait
+appel à un modèle de langage : la détection reste entièrement
+déterministe, l'IA n'intervient qu'en aval, sur des faits déjà établis.
 
 - `ollama.rs` : client HTTP minimal vers l'API Ollama (`api/tags`,
-`api/chat`, `api/generate` pour le préchargement). N'accepte que des URL
-en boucle locale (`localhost`, `127.0.0.1`, `::1`), refus explicite de
-toute adresse distante, même en configuration.
+  `api/chat`, `api/generate` pour le préchargement). N'accepte que des URL
+  en boucle locale (`localhost`, `127.0.0.1`, `::1`), refus explicite de
+  toute adresse distante, même en configuration.
 - `prompt.rs` : instructions système. Règle numéro un, répondre
-précisément à la question posée, sans imposer un plan d'analyse rigide à
-un simple message de politesse. N'utiliser que les faits fournis par le
-backend, jamais en inventer, jamais qualifier un client de criminel,
-jamais décider à la place de l'agent. Markdown autorisé dans les
-réponses.
+  précisément à la question posée, sans imposer un plan d'analyse rigide à
+  un simple message de politesse. N'utiliser que les faits fournis par le
+  backend, jamais en inventer, jamais qualifier un client de criminel,
+  jamais décider à la place de l'agent. Markdown autorisé dans les
+  réponses.
 - `tools.rs` : construit le contexte métier envoyé au modèle à partir
-des données réelles du dossier (profil, comptes, alerte, transactions,
-statistiques, contreparties, signaux détectés, relations réseau), huit
-« outils » au sens où le modèle ne voit que ce que le backend choisit de
-lui donner, jamais un accès libre à la base.
-- `mod.rs` : orchestration. Modèle principal `gemma3:4b`, modèle de
-repli `llama3.2:3b` utilisé automatiquement si le principal échoue (non
-installé, en panne, délai dépassé), un seul niveau de repli, jamais en
-cascade. Préchargement en tâche de fond dès l'ouverture de l'écran
-(`warm_up`), pour masquer la latence de chargement du modèle en mémoire
-(mesurée à environ 114 secondes à froid sur un poste de démonstration).
+  des données réelles du dossier (profil, comptes, alerte, transactions,
+  statistiques, contreparties, signaux détectés, relations réseau), huit
+  « outils » au sens où le modèle ne voit que ce que le backend choisit de
+  lui donner, jamais un accès libre à la base.
+- `mod.rs` : orchestration. Modèle principal `gemma3:4b`, modèle de repli
+  `llama3.2:3b` utilisé automatiquement si le principal échoue (non
+  installé, en panne, délai dépassé), un seul niveau de repli, jamais en
+  cascade. Préchargement en tâche de fond dès l'ouverture de l'écran
+  (`warm_up`), pour masquer la latence de chargement du modèle en mémoire
+  (mesurée à environ 114 secondes à froid sur un poste de démonstration).
 
 Configuration par défaut dans `config/assistant.yaml`, copiée dans le
 répertoire de données au premier lancement.
@@ -665,47 +851,115 @@ Exemple représentatif, utilisé pour la démonstration (dossier MEDJI
 Constant, alerte `al-011`, schéma de comptes mules) :
 
 1. **Détection.** Le moteur de profilage repère sept dépôts en espèces de
-  mandataires distincts sur une fenêtre de quatre heures, tous sous le
+   mandataires distincts sur une fenêtre de quatre heures, tous sous le
    seuil réglementaire pris isolément. Une alerte est enregistrée avec son
    motif et sa base légale.
 2. **Prise de connaissance.** L'agent de conformité ouvre le dossier
-  (accusé de lecture horodaté, article 19). Il peut consulter le graphe
+   (accusé de lecture horodaté, article 19). Il peut consulter le graphe
    réseau des mandataires, poser des questions à l'assistant IA local pour
    affiner sa compréhension.
 3. **Fiche d'Analyse.** L'agent établit la fiche d'analyse (pré-remplie),
-  coche les indicateurs de soupçon pertinents, retient un avis technique.
+   coche les indicateurs de soupçon pertinents, retient un avis technique.
    S'il retient « Déclaration à la CENTIF »...
 4. **Déclaration CENTIF.** ... un bouton propose d'établir la déclaration
-  officielle, pré-remplie à son tour depuis le dossier et la fiche.
+   officielle, pré-remplie à son tour depuis le dossier et la fiche.
    L'agent relit, complète, exporte en PDF.
 5. **Dépôt.** Le PDF exporté est déposé par l'agent auprès de la CENTIF par
-  les moyens habituels de l'institution : rien n'est transmis
+   les moyens habituels de l'institution : rien n'est transmis
    automatiquement par l'application.
 
-Le même parcours (étapes 3 et 4) est possible **intégralement depuis le
-mobile**, pour l'agent de conformité qui n'a accès qu'à son téléphone à ce
-moment-là (en tournée d'agence, en déplacement). Sur le même Wi-Fi que son
-propre poste, il voit aussi apparaître l'alerte détectée à l'étape 1
-directement dans sa file, via l'API décrite au §3.
+Les étapes 3 et 4 sont possibles depuis le mobile dans les mêmes termes
+(saisie et export identiques), mais l'étape 1 (la détection elle-même) n'y
+apparaît que si le téléphone est sur le Wi-Fi du poste au moment considéré
+: voir §10 pour ce que cela implique concrètement.
 
-## 13. Sécurité et conformité
+## 13. Sécurité
 
 - Authentification par rôle (`front` ou `conformite`), vérifiée côté
-backend sur chaque commande sensible : le frontend seul ne suffit jamais
-à autoriser une action.
+  backend sur chaque commande sensible : le frontend seul ne suffit jamais
+  à autoriser une action.
 - Ré-authentification obligatoire côté mobile avant d'ouvrir le détail
-d'une alerte (elle nomme un client) et avant toute disposition à effet
-réel.
+  d'une alerte (elle nomme un client) et avant toute disposition à effet
+  réel.
 - Conservation et traçabilité : chaque décision (lecture, prise en charge,
-disposition, réévaluation de seuil, fusion d'identité) est horodatée et
-attribuée à un acteur nommé.
-- Aucune information de conformité ne quitte le réseau de l'institution :
-pas d'appel externe, l'assistant IA est strictement local, l'API réseau
-ne dépasse jamais le Wi-Fi de l'agence.
+  disposition, réévaluation de seuil, fusion d'identité) est horodatée et
+  attribuée à un acteur nommé, **par appareil** (§10) : pas de vue
+  consolidée entre desktop et mobile aujourd'hui.
 - Export PDF réservé au rôle conformité, vérifié côté Rust, pas seulement
-côté interface.
+  côté interface.
+- **API réseau (§3)**, limitée aux sanctions, protégée par un jeton
+  d'appairage (en-tête `x-vigie-token`, généré au premier démarrage,
+  conservé dans `<répertoire de données>/api-token.txt`). Ce que ce
+  mécanisme couvre : empêcher un appareil quelconque qui atteint le port de
+  lire des correspondances de sanctions sans connaître le jeton. Ce qu'il
+  ne couvre pas : le trafic reste en HTTP non chiffré (un tiers qui capture
+  le trafic verrait le jeton et les données en clair), et le port écoute
+  sur toutes les interfaces réseau de la machine dès que l'application
+  démarre, sans action explicite de l'agent pour l'activer. Si
+  l'institution choisit d'exposer ce port au delà de son réseau local pour
+  que le mobile le joigne « de n'importe où » (§3), **ce chiffrement
+  devient indispensable, pas optionnel** : des correspondances de sanctions
+  en clair sur Internet, même protégées par un jeton, sont interceptables
+  par quiconque se trouve sur le chemin réseau. Une version plus aboutie
+  écouterait par défaut uniquement sur `127.0.0.1`, n'ouvrirait le réseau
+  local que sur action explicite (bascule visible à l'écran), et
+  imposerait TLS dès qu'une exposition au delà du réseau local est
+  configurée. Non fait à ce stade : la responsabilité de chiffrer le
+  transport dès qu'il sort de l'agence revient entièrement à la personne
+  qui met en place l'exposition (tunnel TLS, VPN, reverse proxy).
+- **Front officer et agent de conformité sur le même poste** : s'ils
+  partagent la même session Windows, rien n'empêche techniquement le front
+  officer d'ouvrir les fichiers `.sqlite` (non chiffrés) avec un outil
+  tiers ; les rôles ne protègent alors que l'interface de l'application,
+  pas les fichiers eux-mêmes. S'ils ont chacun leur propre poste, aucune
+  donnée n'est de toute façon transmise entre les deux, puisque chaque
+  poste a ses propres bases (§8). Ce circuit (sessions Windows séparées
+  recommandées, ou chiffrement des bases via SQLCipher) n'est pas imposé
+  par le code aujourd'hui, seulement recommandé ici.
+- **Aucune sauvegarde automatisée** n'est mise en place, alors que les
+  obligations de conservation (§14) portent sur plusieurs années et que ces
+  données vivent sur un seul poste par agence. Une panne de disque suffit à
+  tout perdre. Non traité à ce stade.
 
-## 14. Tests
+## 14. Références légales citées dans le code
+
+Ces citations sont reprises telles qu'elles apparaissent dans le code
+source, pas reconstituées après coup pour ce document. Elles doivent être
+vérifiées par un juriste avant tout déploiement réel, en particulier le
+point de coexistence des deux lois relevé ci-dessous.
+
+| Référence | Où, dans le code | Objet |
+|---|---|---|
+| Loi 2024-01 (Bénin, LBC/FT), art. 12 | `catalogue.rs` | Bénéficiaire effectif |
+| Loi 2024-01, art. 17 i) | `profilage.rs`, `catalogue.rs` | Cumul apprécié par personne, pas par compte |
+| Loi 2024-01, art. 19 | `dossier-alerte.ts`, `rapports.ts` (front) | Diligence démontrable, accusé de lecture |
+| Loi 2024-01, art. 21, 23 | `catalogue.rs`, `identity.rs`, `regles.rs` | Rapport écrit motivé, conservation dix ans |
+| Loi 2024-01, art. 25 | `identity.rs`, `catalogue.rs` | Sanctions : blocage possible après confirmation humaine |
+| Loi 2024-01, art. 29 | `identity.rs`, `ppe.rs`, `profilage.rs` | PPE et juridictions à risque : vigilance renforcée, jamais de blocage |
+| Loi 2024-01, art. 2 pt 41 j) | `ppe.rs` | Définition des liens familiaux propagés |
+| Décision n°003/28-03-2024/CM/UMOA, art. 4 | `profilage.rs` | Seuil espèces réglementé (20 M FCFA) |
+| Décision 021/2023, art. 3 | `profilage.rs` | Seuil d'identification renforcée (9 M FCFA) |
+| Décision 021/2023, art. 8 | `profilage.rs` | Seuil de cumul déclaratif (15 M FCFA) |
+| Instruction 001-03-2025, art. 6 al. 3 | `catalogue.rs` | Fraîcheur des listes de sanctions (24 h) |
+| Instruction 003-03-2025, art. 2 pt 5 | `catalogue.rs` | (voir la règle correspondante dans le catalogue) |
+| Loi n°2018-17 du 25 juillet 2018, art. 79 | `declaration_soupcon.rs` | Déclaration de soupçon à la CENTIF |
+| Loi n°2018-17 du 25 juillet 2018, art. 82 | `declaration_soupcon.rs`, gabarit CENTIF | Confidentialité de la déclaration |
+| Loi uniforme UMOA LBC/FT/FP, art. 29 | `lib.rs` | Vigilance renforcée (formulation UMOA) |
+
+**Point à trancher avant tout déploiement réel** : le module de déclaration
+CENTIF cite la loi n°2018-17 du 25 juillet 2018, tandis que le reste du
+projet cite « Loi 2024-01 ». Ni l'un ni l'autre numéro n'a été vérifié
+auprès d'un texte officiel complet (titre exact, date de promulgation,
+état de vigueur) au moment de la rédaction de ce document. Il est possible
+que ces deux références désignent la même loi sous deux formes de citation
+différentes selon les sources utilisées pendant le développement, ou qu'il
+s'agisse de deux textes distincts dont l'articulation reste à clarifier.
+Le sigle **LBC/FT/FP** (blanchiment, financement du terrorisme, financement
+de la prolifération) est celui employé par la CIF ; le vocabulaire du
+projet devrait s'y aligner partout où le filtrage sanctions couvre
+effectivement les listes de prolifération.
+
+## 15. Tests
 
 Suite de tests Rust (`cargo test`, exécutée depuis `desktop/src-tauri`) :
 **66 tests**, couvrant notamment le rapprochement de noms, la détection PPE
@@ -725,16 +979,134 @@ cargo test
 Côté frontend, `npx tsc --noEmit` (depuis `desktop/` ou `mobile/`) vérifie
 la cohérence des types TypeScript.
 
-## 15. Limites connues et travaux futurs
+## 16. Données d'entrée et jeu de démonstration
 
-- **Modèle mono-utilisateur.** Chaque base est protégée par un verrou
-(`Mutex<Connection>`) pensé pour un seul agent à la fois, pas pour des
-accès concurrents. L'API réseau (§3) lit sans écrire, ce qui limite le
-risque de conflit, mais ne remplace pas un vrai serveur multi-agents.
-- **API réseau en lecture seule.** Les actions qui engagent l'institution  
-(prise en charge, gel d'avoirs, export de documents) restent des  
-commandes Tauri sur le poste de conformité. Les étendre à l'API réseau  
-suit le patron déjà en place (§3, §7.11), mais n'est pas fait.
+**Import core banking** (`network.rs`, écran `/imports`) : fichier Excel
+(`.xlsx`/`.xls`) ou CSV, un import pour les comptes, un pour les
+transactions (`CoreImportKind::Accounts` / `Transactions`). Les colonnes
+exactes attendues par ligne ne sont pas encore documentées ici de façon
+autonome ; se référer à `network.rs` (fonction `import_core_file`) et au
+rapport d'erreurs ligne par ligne produit par l'écran d'import, qui nomme
+chaque colonne manquante ou mal formée au moment de l'essai.
+
+**Listes de sanctions et PPE** (`identity.rs`) : chargées en base via les
+migrations de démonstration (`005_identity_matching_seed.sql`,
+`007_ppe_seed.sql`). Aucun mécanisme de mise à jour automatisée depuis une
+source officielle (ONU, UMOA) n'est implémenté à ce stade : les listes
+utilisées sont un instantané figé au moment du développement, non daté à
+l'écran pour l'agent (contrairement aux listes GAFI de `profilage.rs`, qui
+portent leur date du 19 juin 2026 mais ne se rafraîchissent pas non plus
+automatiquement).
+
+**Désactiver les données de démonstration** : chaque base se réamorce
+automatiquement (`seed_demo`) si elle est vide au démarrage. Pour repartir
+sans les profils de démonstration, supprimer le fichier `.sqlite`
+correspondant dans `%APPDATA%\com.cif.vigiecoop\` avant de relancer
+l'application, puis importer des données réelles via les écrans dédiés.
+Rappel du §2 : aucune donnée personnelle réelle ne doit être chargée dans
+un contexte de démonstration ou de test partagé.
+
+## 17. Périmètre géographique
+
+Le projet est aujourd'hui construit et paramétré pour le **Bénin** :
+identifiant national (NPI), formulaires FECECAM-Bénin et CENTIF-Bénin,
+citations de la loi n°2018-17 et de « Loi 2024-01 » (voir §14). C'est un
+choix assumé plutôt qu'une limite à cacher : le fondement légal de chaque
+règle du catalogue (§7.6) est directement vérifiable par un auditeur
+béninois, ce qui est rarement le cas d'un outil « générique UMOA ».
+
+Pour une extension aux autres pays de l'UEMOA (Bénin, Burkina Faso,
+Côte d'Ivoire, Guinée-Bissau, Mali, Niger, Sénégal, Togo), les points à
+paramétrer explicitement, non encore isolés dans une configuration dédiée :
+
+- l'identifiant national équivalent au NPI dans chaque pays ;
+- les gabarits de fiche d'analyse et de déclaration de soupçon propres à
+  chaque cellule de renseignement financier nationale (la CENTIF est
+  propre au Bénin, chaque pays UMOA a la sienne) ;
+- les décisions UMOA elles-mêmes (§14) sont communes à l'espace UMOA et ne
+  nécessitent probablement pas d'adaptation, à vérifier néanmoins pays par
+  pays pour les textes nationaux qui les complètent (comme la loi
+  n°2018-17 pour le Bénin).
+
+## 18. Glossaire, équipe et licences
+
+**Glossaire**
+
+- **CENTIF** : Cellule Nationale de Traitement des Informations
+  Financières (cellule de renseignement financier du Bénin).
+- **PPE** : Personne Politiquement Exposée.
+- **GAFI** : Groupe d'Action Financière, organisme intergouvernemental
+  fixant les normes internationales de lutte contre le blanchiment de
+  capitaux.
+- **NPI** : Numéro Personnel d'Identification (identifiant national
+  béninois).
+- **DGRC** : Direction Générale des Risques et de la Conformité
+  (FECECAM-Bénin).
+- **UMOA / UEMOA** : Union Monétaire Ouest Africaine / Union Économique et
+  Monétaire Ouest Africaine.
+- **Coopec** : Coopérative d'Épargne et de Crédit.
+- **LBC/FT/FP** : Lutte contre le Blanchiment de Capitaux, le Financement
+  du Terrorisme et de la Prolifération.
+
+**Équipe** : à compléter avant la remise finale.
+
+**Licence du code** : non définie à ce stade. À choisir avant toute
+publication du dépôt hors du cadre du hackathon.
+
+**Modèles d'IA locale** : `gemma3:4b` (conditions d'utilisation Gemma) et
+`llama3.2:3b` (licence communautaire Llama 3.2) sont chacun soumis aux
+conditions d'utilisation fixées par leurs éditeurs respectifs, distinctes
+de la licence du code de ce projet. À consulter avant toute redistribution
+qui inclurait les poids des modèles eux-mêmes (ce dépôt ne les contient
+pas : ils sont téléchargés séparément via Ollama, voir §5).
+
+## 19. Limites connues et travaux futurs
+
+Priorité haute :
+
+- **Reachabilité du mobile hors du Wi-Fi de l'agence** : le code interroge
+  en continu l'adresse enregistrée d'où qu'il se trouve (§10), mais rien
+  n'expose automatiquement le poste à Internet ; sans exposition mise en
+  place par l'institution, le mobile hors du Wi-Fi de l'agence reste sur
+  ses données locales. Cette mise en place (tunnel, VPN, reverse proxy TLS)
+  n'est pas fournie par ce projet.
+- **API réseau non chiffrée et ouverte par défaut sur toutes les
+  interfaces** (§3, §13) : le jeton d'appairage ajouté à cette version
+  réduit le risque sur un réseau local, mais devient insuffisant seul dès
+  que l'API est exposée au delà de l'agence sans TLS (§13). L'écoute
+  n'est pas non plus restreinte à `127.0.0.1` par défaut. À corriger avant
+  tout déploiement hors d'un environnement de démonstration contrôlé.
+- **Aucune sauvegarde des bases** (§13), alors que les obligations de
+  conservation portent sur plusieurs années.
+
+Priorité normale :
+
+- **API réseau en lecture seule** : les actions qui engagent l'institution
+  (prise en charge, gel d'avoirs, export de documents) restent des
+  commandes Tauri sur le poste de conformité. Les étendre à l'API réseau
+  suit le patron déjà en place (§3, §7.11), mais n'est pas fait.
+- **Aucune vue consolidée** entre les actions faites sur mobile et sur
+  desktop (§10, §13).
+- **Modèle mono-utilisateur** : chaque base est protégée par un verrou
+  (`Mutex<Connection>`) pensé pour un seul agent à la fois, pas pour des
+  accès concurrents.
+- **Migration vers un autre moteur SQL** : effort réel, borné mais non
+  trivial (détail au §8).
+- **Listes de sanctions, PPE et GAFI** : pas de mécanisme de mise à jour
+  automatisée depuis une source officielle (§16).
+- **Deux références légales distinctes** (loi n°2018-17 et « Loi 2024-01 »)
+  dont l'articulation exacte n'a pas été vérifiée par un juriste (§14).
+- **Clôture statistique du profilage** : sensibilité à l'IQR nul et aux
+  distributions asymétriques, non corrigée (§7.4).
+- **Code non versionné au moment de la première rédaction de ce document**
+  (pas de dépôt Git) : corrigé depuis, le dépôt existe désormais.
+- **Personne morale simplifiée côté mobile** (§10) : un champ libre unique
+  au lieu du détail champ par champ du poste.
+- **Pas d'installateur ni de captures d'écran** pour un évaluateur pressé
+  (§0) : à préparer avant la remise finale (GitLab Releases, captures
+  d'écran, lien vers la note de présentation).
 
 ---
 
+*Document rédigé pour accompagner la remise du projet VIGIE-Coop,
+hackathon CIF DigiCoop-WA+ 2026.*

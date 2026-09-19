@@ -11,7 +11,14 @@ import {
 } from "./data";
 import { ecranFicheAnalyse, ficheRetientDeclarationCentif } from "./fiche-analyse";
 import { ecranDeclaration } from "./declaration";
-import { synchroniserAvecLePoste } from "./network-api";
+import {
+  adressePosteEnregistree,
+  arreterSynchronisationContinue,
+  demarrerSynchronisationContinue,
+  enregistrerAdressePoste,
+  enregistrerJetonPoste,
+  jetonPosteEnregistre,
+} from "./network-api";
 
 const app = document.getElementById("app")!;
 
@@ -66,8 +73,14 @@ function ecranConnexion() {
 // Aucun nom de client n'apparaît ici : c'est l'écran consulté d'un coup d'oeil,
 // au guichet ou dans la rue, donc celui qui reste exposé aux regards.
 
-function ecranFile(session: Session) {
+function ecranFile(session: Session, statutSync: "inconnu" | "direct" | "local" = "inconnu") {
   const enAttente = alertes.filter((a) => !a.priseEnChargePar);
+  const libelleStatut =
+    statutSync === "direct"
+      ? "Données en direct (poste de conformité)"
+      : statutSync === "local"
+        ? "Données locales (poste non joignable)"
+        : "Données locales";
 
   app.innerHTML = `
     <div class="ecran">
@@ -76,18 +89,32 @@ function ecranFile(session: Session) {
           <div class="barre__titre">Alertes</div>
           <div class="barre__sous">${session.nom}</div>
         </div>
-        <button class="barre__retour" id="quitter" aria-label="Se déconnecter">Quitter</button>
+        <div style="display:flex; gap:6px;">
+          <button class="barre__retour" id="poste" aria-label="Poste de conformité">⚙</button>
+          <button class="barre__retour" id="quitter" aria-label="Se déconnecter">Quitter</button>
+        </div>
       </div>
       <div class="corps">
         <div class="compteur">${enAttente.length} en attente sur ${alertes.length}</div>
+        <div class="compteur" style="margin-top:-6px;">${echapper(libelleStatut)}</div>
         <div id="liste"></div>
       </div>
     </div>
   `;
 
+  app.querySelector("#poste")!.addEventListener("click", () => ecranReglagesPoste(session));
+
   const liste = app.querySelector("#liste")!;
   if (alertes.length === 0) {
     liste.innerHTML = `<div class="vide"><div class="vide__titre">Aucune alerte</div><p>Rien ne vous attend.</p></div>`;
+    app.querySelector("#quitter")!.addEventListener("click", () => {
+      arreterSynchronisationContinue();
+      seDeconnecter();
+      ecranConnexion();
+    });
+    demarrerSynchronisationContinue((enDirect) => {
+      if (sessionActive()) ecranFile(session, enDirect ? "direct" : "local");
+    });
     return;
   }
 
@@ -119,16 +146,55 @@ function ecranFile(session: Session) {
   });
 
   app.querySelector("#quitter")!.addEventListener("click", () => {
+    arreterSynchronisationContinue();
     seDeconnecter();
     ecranConnexion();
   });
 
-  // Une seule tentative par entrée dans la file, jamais bloquante : le
-  // mode dégradé est la normale, la synchronisation est un bonus silencieux.
-  void synchroniserAvecLePoste().then((resultat) => {
-    if (resultat && resultat.ajoutees > 0 && sessionActive()) {
-      ecranFile(session);
-    }
+  // Synchronisation continue tant que cette file reste affichée (pas une
+  // seule tentative au chargement) : un agent qui garde l'écran ouvert doit
+  // voir apparaître une nouvelle alerte sans avoir à quitter et revenir. Le
+  // statut (direct/local) est affiché à l'écran, jamais deviné
+  // silencieusement : un agent qui croit voir les alertes du poste alors
+  // qu'il ne voit que les siennes prendrait de mauvaises décisions.
+  demarrerSynchronisationContinue((enDirect) => {
+    if (sessionActive()) ecranFile(session, enDirect ? "direct" : "local");
+  });
+}
+
+// --- Réglages du poste de conformité ------------------------------------------
+// Adresse et jeton d'appairage (affiché au démarrage du desktop, dans
+// <répertoire de données>/api-token.txt) : sans les deux, aucune donnée en
+// direct, et c'est volontaire, voir desktop/src-tauri/src/api.rs.
+
+function ecranReglagesPoste(session: Session) {
+  const voile = document.createElement("div");
+  voile.className = "voile";
+  voile.innerHTML = `
+    <form class="feuille" id="f">
+      <div class="feuille__titre">Poste de conformité</div>
+      <p class="feuille__texte">
+        Reçoit en direct les correspondances de sanctions détectées sur le poste, tant que l'adresse saisie reste joignable (Wi-Fi de l'agence, ou toute exposition mise en place par l'institution). Le jeton s'affiche au démarrage du desktop.
+      </p>
+      <label class="champ" for="adresse">Adresse du poste</label>
+      <input class="saisie" id="adresse" placeholder="http://192.168.1.x:4737" value="${echapper(adressePosteEnregistree())}" />
+      <label class="champ" for="jeton">Jeton d'appairage</label>
+      <input class="saisie" id="jeton" value="${echapper(jetonPosteEnregistre())}" />
+      <div class="feuille__boutons">
+        <button class="btn btn--primaire" type="submit">Enregistrer</button>
+        <button class="btn" type="button" id="annuler">Fermer</button>
+      </div>
+    </form>
+  `;
+  document.body.appendChild(voile);
+
+  voile.querySelector("#annuler")!.addEventListener("click", () => voile.remove());
+  voile.querySelector<HTMLFormElement>("#f")!.addEventListener("submit", (e) => {
+    e.preventDefault();
+    enregistrerAdressePoste((voile.querySelector("#adresse") as HTMLInputElement).value);
+    enregistrerJetonPoste((voile.querySelector("#jeton") as HTMLInputElement).value);
+    voile.remove();
+    ecranFile(session);
   });
 }
 
@@ -160,6 +226,7 @@ function demanderAcces(session: Session, alerteId: string) {
   voile.querySelector<HTMLFormElement>("#f")!.addEventListener("submit", (e) => {
     e.preventDefault();
     if (verifierCode(champ.value)) {
+      arreterSynchronisationContinue();
       voile.remove();
       ecranAlerte(session, alerteId);
     } else {

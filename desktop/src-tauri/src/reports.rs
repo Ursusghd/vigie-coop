@@ -104,17 +104,10 @@ fn render_alert_pdf(
     let bold = doc
         .add_builtin_font(BuiltinFont::HelveticaBold)
         .map_err(|error| format!("Police PDF indisponible : {error}"))?;
-    let current_layer = doc.get_page(page).get_layer(layer);
+    let mut cursor = PdfCursor::new(&doc, page, layer);
 
-    let mut cursor = PdfCursor {
-        y: 278.0,
-        page_height: 297.0,
-        margin_left: 18.0,
-    };
-
-    cursor.write(&current_layer, &bold, 17.0, "Rapport d'alerte - Vigie Coop");
+    cursor.write(&bold, 17.0, "Rapport d'alerte - Vigie Coop");
     cursor.write(
-        &current_layer,
         &font,
         9.5,
         &format!(
@@ -125,7 +118,7 @@ fn render_alert_pdf(
     );
     cursor.space(6.0);
 
-    cursor.section(&current_layer, &bold, "Synthèse du cas");
+    cursor.section(&bold, "Synthèse du cas");
     for line in [
         format!("Alerte : {}", report.alerte_id),
         format!("Client : {}", report.client),
@@ -138,38 +131,26 @@ fn render_alert_pdf(
             empty_dash(report.comptes.join(", "))
         ),
     ] {
-        cursor.write_wrapped(&current_layer, &font, 10.0, &line, 96);
+        cursor.write_wrapped(&font, 10.0, &line, 96);
     }
     cursor.space(4.0);
 
-    cursor.section(&current_layer, &bold, "Explication");
-    cursor.write_wrapped(&current_layer, &font, 10.0, &report.explication, 108);
+    cursor.section(&bold, "Explication");
+    cursor.write_wrapped(&font, 10.0, &report.explication, 108);
     cursor.space(4.0);
 
-    cursor.section(&current_layer, &bold, "Signaux retenus");
+    cursor.section(&bold, "Signaux retenus");
     if report.motifs.is_empty() {
-        cursor.write(
-            &current_layer,
-            &font,
-            10.0,
-            "Aucun signal détaillé disponible.",
-        );
+        cursor.write(&font, 10.0, "Aucun signal détaillé disponible.");
     } else {
         for (index, motif) in report.motifs.iter().enumerate() {
-            cursor.write_wrapped(
-                &current_layer,
-                &font,
-                10.0,
-                &format!("{}. {}", index + 1, motif),
-                106,
-            );
+            cursor.write_wrapped(&font, 10.0, &format!("{}. {}", index + 1, motif), 106);
         }
     }
     cursor.space(4.0);
 
-    cursor.section(&current_layer, &bold, "Transactions pertinentes");
+    cursor.section(&bold, "Transactions pertinentes");
     cursor.write(
-        &current_layer,
         &font,
         10.0,
         &format!(
@@ -178,16 +159,10 @@ fn render_alert_pdf(
         ),
     );
     if report.transactions.is_empty() {
-        cursor.write(
-            &current_layer,
-            &font,
-            10.0,
-            "Aucune transaction jointe au rapport.",
-        );
+        cursor.write(&font, 10.0, "Aucune transaction jointe au rapport.");
     } else {
         for transaction in &report.transactions {
             cursor.write_wrapped(
-                &current_layer,
                 &font,
                 9.2,
                 &format!(
@@ -206,10 +181,9 @@ fn render_alert_pdf(
     }
     cursor.space(4.0);
 
-    cursor.section(&current_layer, &bold, "Base d'analyse");
-    cursor.write_wrapped(&current_layer, &font, 9.5, &report.fondement, 112);
+    cursor.section(&bold, "Base d'analyse");
+    cursor.write_wrapped(&font, 9.5, &report.fondement, 112);
     cursor.write_wrapped(
-        &current_layer,
         &font,
         9.5,
         "Une alerte constitue un signal à analyser. Elle ne démontre pas, à elle seule, une activité illicite.",
@@ -222,17 +196,12 @@ fn render_alert_pdf(
         .filter(|note| !note.trim().is_empty())
     {
         cursor.space(4.0);
-        cursor.section(&current_layer, &bold, "Note interne");
-        cursor.write_wrapped(&current_layer, &font, 9.5, note, 112);
+        cursor.section(&bold, "Note interne");
+        cursor.write_wrapped(&font, 9.5, note, 112);
     }
 
     cursor.space(5.0);
-    cursor.write(
-        &current_layer,
-        &font,
-        8.5,
-        &format!("Identifiant export : {}", Uuid::new_v4()),
-    );
+    cursor.write(&font, 8.5, &format!("Identifiant export : {}", Uuid::new_v4()));
 
     doc.save(&mut BufWriter::new(File::create(path).map_err(
         |error| format!("Impossible d'écrire le PDF : {error}"),
@@ -242,54 +211,64 @@ fn render_alert_pdf(
     Ok(())
 }
 
-struct PdfCursor {
+/// Crée une vraie page supplémentaire quand le contenu dépasse la première,
+/// au lieu de réécrire par-dessus le haut de la page 1 : un rapport dont les
+/// transactions ou les signaux sont nombreux dépasse couramment une page.
+struct PdfCursor<'a> {
+    doc: &'a printpdf::PdfDocumentReference,
+    layer: printpdf::PdfLayerReference,
     y: f64,
     page_height: f64,
     margin_left: f64,
+    margin_bottom: f64,
 }
 
-impl PdfCursor {
-    fn write(
-        &mut self,
-        layer: &printpdf::PdfLayerReference,
-        font: &printpdf::IndirectFontRef,
-        size: f32,
-        text: &str,
-    ) {
-        if self.y < 18.0 {
+impl<'a> PdfCursor<'a> {
+    fn new(
+        doc: &'a printpdf::PdfDocumentReference,
+        page: printpdf::PdfPageIndex,
+        layer: printpdf::PdfLayerIndex,
+    ) -> Self {
+        Self {
+            doc,
+            layer: doc.get_page(page).get_layer(layer),
+            y: 278.0,
+            page_height: 297.0,
+            margin_left: 18.0,
+            margin_bottom: 18.0,
+        }
+    }
+
+    fn nouvelle_page_si_necessaire(&mut self, hauteur_ligne: f64) {
+        if self.y - hauteur_ligne < self.margin_bottom {
+            let (page, layer) = self.doc.add_page(Mm(210.0), Mm(297.0), "Rapport (suite)");
+            self.layer = self.doc.get_page(page).get_layer(layer);
             self.y = self.page_height - 18.0;
         }
-        layer.use_text(
+    }
+
+    fn write(&mut self, font: &printpdf::IndirectFontRef, size: f32, text: &str) {
+        let hauteur = f64::from(size) * 0.47;
+        self.nouvelle_page_si_necessaire(hauteur);
+        self.layer.use_text(
             clean_pdf_text(text),
             size,
             Mm(self.margin_left as f32),
             Mm(self.y as f32),
             font,
         );
-        self.y -= f64::from(size) * 0.47;
+        self.y -= hauteur;
     }
 
-    fn write_wrapped(
-        &mut self,
-        layer: &printpdf::PdfLayerReference,
-        font: &printpdf::IndirectFontRef,
-        size: f32,
-        text: &str,
-        max_chars: usize,
-    ) {
+    fn write_wrapped(&mut self, font: &printpdf::IndirectFontRef, size: f32, text: &str, max_chars: usize) {
         for line in wrap_text(text, max_chars) {
-            self.write(layer, font, size, &line);
+            self.write(font, size, &line);
         }
     }
 
-    fn section(
-        &mut self,
-        layer: &printpdf::PdfLayerReference,
-        font: &printpdf::IndirectFontRef,
-        title: &str,
-    ) {
+    fn section(&mut self, font: &printpdf::IndirectFontRef, title: &str) {
         self.space(3.5);
-        self.write(layer, font, 12.0, title);
+        self.write(font, 12.0, title);
     }
 
     fn space(&mut self, value: f64) {

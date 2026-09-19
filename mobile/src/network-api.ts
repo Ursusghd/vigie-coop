@@ -1,17 +1,37 @@
-// Connexion optionnelle à l'API locale exposée par le poste de conformité
-// (voir desktop/src-tauri/src/api.rs). Le mobile fonctionne entièrement sans
-// elle : au démarrage, une seule tentative, avec un délai court, et un repli
-// silencieux sur les données de démonstration si le poste n'est pas
-// joignable (hors ligne, sur un autre réseau, éteint). Aucune donnée ne
-// transite ailleurs qu'entre l'agence et son propre poste.
+// Connexion à l'API du poste de conformité (voir
+// desktop/src-tauri/src/api.rs). Le mobile fonctionne entièrement sans elle
+// (mode dégradé sur ses données locales), mais dès que les deux appareils
+// peuvent se joindre, cette connexion tourne en continu (pas une seule
+// tentative au démarrage) pour approcher le « tant qu'il est connecté »
+// attendu d'un agent qui peut être hors du Wi-Fi de l'agence.
+//
+// Volontairement limitée aux alertes de SANCTIONS (voir api.rs pour
+// pourquoi) : aucune alerte de profilage ni de règle locale ne transite ici.
+//
+// Joindre le poste « de n'importe où » suppose que son adresse soit
+// réellement atteignable depuis là où se trouve le téléphone : sur le
+// Wi-Fi de l'agence, l'adresse locale du poste suffit ; en dehors, il faut
+// que l'institution ait choisi un moyen d'exposer ce port (tunnel, VPN,
+// redirection de port avec TLS) et que l'agent y renseigne l'adresse
+// correspondante. Ce fichier ne fait aucune hypothèse là-dessus : il essaie
+// l'adresse enregistrée, où qu'elle mène.
 
-import { alertes, type Alerte } from "./data";
+import { alertes } from "./data";
 
-const DELAI_TENTATIVE_MS = 1500;
+const DELAI_TENTATIVE_MS = 4000;
+const INTERVALLE_SYNCHRONISATION_MS = 20_000;
+/** Délai réglementaire de traitement d'une correspondance de sanction
+ * (Instruction 001-03-2025, art. 6 al. 3 : « sans délai », défini à 24 h). */
+const DELAI_TRAITEMENT_SANCTION_MINUTES = 24 * 60;
 
-/** Adresse du poste de conformité sur le réseau de l'agence. Modifiable
- * depuis l'écran de connexion ou conservée d'une session à l'autre. */
+/** Adresse du poste de conformité, et jeton d'appairage affiché au
+ * démarrage du desktop (voir desktop/src-tauri/src/api.rs). Sans le jeton,
+ * le poste refuse la requête : ce n'est pas une option, c'est ce qui
+ * empêche quiconque atteint ce port de lire des correspondances de
+ * sanctions. Réglables depuis la file d'attente (bouton « Poste de
+ * conformité »). */
 const CLE_ADRESSE = "vigiecoop.mobile.adresse_poste";
+const CLE_JETON = "vigiecoop.mobile.jeton_poste";
 
 export function adressePosteEnregistree(): string {
   try {
@@ -29,35 +49,30 @@ export function enregistrerAdressePoste(adresse: string) {
   }
 }
 
-interface AlerteProfilApi {
+export function jetonPosteEnregistre(): string {
+  try {
+    return localStorage.getItem(CLE_JETON) ?? "";
+  } catch {
+    return "";
+  }
+}
+
+export function enregistrerJetonPoste(jeton: string) {
+  try {
+    localStorage.setItem(CLE_JETON, jeton.trim());
+  } catch {
+    /* stockage indisponible : la saisie reste valable pour la session en cours */
+  }
+}
+
+interface SanctionApi {
   id: string;
+  clientIdentityId: string;
   clientNomComplet: string;
-  typeAlerte: string;
-  etage: "comportemental" | "reglementaire";
-  motif: string;
-  referenceLegale: string | null;
-  detecteLe: string;
-  statut: string;
-}
-
-interface AlerteRegleApi {
-  id: string;
-  clientNomComplet: string;
-  regleLibelle: string;
-  montantConstate: number;
-  severite: "informative" | "a_verifier" | "grave";
+  typeListe: "sanction" | "ppe";
+  source: string;
   motif: string;
   detecteLe: string;
-}
-
-function graviteDepuisEtage(etage: AlerteProfilApi["etage"]): Alerte["gravite"] {
-  return etage === "reglementaire" ? "critique" : "moderee";
-}
-
-function graviteDepuisSeverite(severite: AlerteRegleApi["severite"]): Alerte["gravite"] {
-  if (severite === "grave") return "critique";
-  if (severite === "a_verifier") return "elevee";
-  return "moderee";
 }
 
 function minutesDepuis(horodatage: string): number {
@@ -66,56 +81,42 @@ function minutesDepuis(horodatage: string): number {
   return Math.max(0, Math.round((Date.now() - date.getTime()) / 60000));
 }
 
-/** Va chercher les alertes du poste de conformité et les ajoute à la file
- * locale (sans dupliquer celles déjà connues). N'échoue jamais bruyamment :
- * une erreur réseau laisse simplement la file telle qu'elle était. */
+/** Va chercher les alertes de sanctions du poste de conformité et les
+ * ajoute à la file locale (sans dupliquer celles déjà connues). N'échoue
+ * jamais bruyamment : une erreur réseau laisse simplement la file telle
+ * qu'elle était. */
 export async function synchroniserAvecLePoste(adresseBase?: string): Promise<{ ajoutees: number } | null> {
   const base = (adresseBase ?? adressePosteEnregistree()).trim();
-  if (!base) return null;
+  const jeton = jetonPosteEnregistre();
+  if (!base || !jeton) return null;
 
   const controleur = new AbortController();
   const delai = setTimeout(() => controleur.abort(), DELAI_TENTATIVE_MS);
   try {
-    const reponse = await fetch(`${base.replace(/\/$/, "")}/api/alertes`, { signal: controleur.signal });
+    const reponse = await fetch(`${base.replace(/\/$/, "")}/api/sanctions`, {
+      signal: controleur.signal,
+      headers: { "x-vigie-token": jeton },
+    });
     if (!reponse.ok) return null;
-    const donnees = (await reponse.json()) as { profilage: AlerteProfilApi[]; regles: AlerteRegleApi[] };
+    const sanctions = (await reponse.json()) as SanctionApi[];
 
     const connues = new Set(alertes.map((a) => a.id));
     let ajoutees = 0;
 
-    for (const a of donnees.profilage) {
-      if (connues.has(a.id)) continue;
+    for (const s of sanctions) {
+      if (connues.has(s.id)) continue;
+      const ecoule = minutesDepuis(s.detecteLe);
       alertes.push({
-        id: a.id,
-        gravite: graviteDepuisEtage(a.etage),
-        categorie: "profil",
-        echeanceMinutes: null,
-        recueIlYaMinutes: minutesDepuis(a.detecteLe),
-        client: a.clientNomComplet,
+        id: s.id,
+        gravite: "critique",
+        categorie: "sanctions",
+        echeanceMinutes: Math.max(0, DELAI_TRAITEMENT_SANCTION_MINUTES - ecoule),
+        recueIlYaMinutes: ecoule,
+        client: s.clientNomComplet,
         comptes: "",
-        motifs: [a.motif],
+        motifs: [s.motif],
         montant: 0,
-        fondement: a.referenceLegale ?? "Profilage comportemental",
-        luePar: null,
-        priseEnChargePar: null,
-        actionsPrises: [],
-      });
-      ajoutees += 1;
-    }
-
-    for (const a of donnees.regles) {
-      if (connues.has(a.id)) continue;
-      alertes.push({
-        id: a.id,
-        gravite: graviteDepuisSeverite(a.severite),
-        categorie: "profil",
-        echeanceMinutes: null,
-        recueIlYaMinutes: minutesDepuis(a.detecteLe),
-        client: a.clientNomComplet,
-        comptes: "",
-        motifs: [a.motif],
-        montant: a.montantConstate,
-        fondement: `Règle Coopec : ${a.regleLibelle}`,
+        fondement: `Correspondance ${s.typeListe === "sanction" ? "sanctions" : "PPE"} : ${s.source}`,
         luePar: null,
         priseEnChargePar: null,
         actionsPrises: [],
@@ -125,10 +126,35 @@ export async function synchroniserAvecLePoste(adresseBase?: string): Promise<{ a
 
     return { ajoutees };
   } catch {
-    // Hors ligne, poste éteint, adresse fausse : le mode dégradé reprend la
-    // main sans que l'agent ait à s'en préoccuper.
+    // Hors ligne, poste injoignable, adresse ou jeton faux : le mode
+    // dégradé reprend la main sans que l'agent ait à s'en préoccuper.
     return null;
   } finally {
     clearTimeout(delai);
+  }
+}
+
+let intervalleSynchronisation: ReturnType<typeof setInterval> | null = null;
+
+/** Lance une synchronisation immédiate puis répétée tant que l'écran
+ * appelant reste affiché. `onResultat` est rappelé après chaque tentative,
+ * réussie ou non, pour que l'écran mette à jour son statut (« en direct »
+ * ou « local ») sans jamais le deviner. */
+export function demarrerSynchronisationContinue(onResultat: (enDirect: boolean) => void) {
+  arreterSynchronisationContinue();
+  const tenter = () => {
+    void synchroniserAvecLePoste().then((resultat) => onResultat(resultat !== null));
+  };
+  tenter();
+  intervalleSynchronisation = setInterval(tenter, INTERVALLE_SYNCHRONISATION_MS);
+}
+
+/** À appeler en quittant l'écran qui a démarré la synchronisation continue
+ * (dossier ouvert, déconnexion) : un intervalle non arrêté continuerait à
+ * interroger le poste depuis un écran qui n'en a plus l'usage. */
+export function arreterSynchronisationContinue() {
+  if (intervalleSynchronisation !== null) {
+    clearInterval(intervalleSynchronisation);
+    intervalleSynchronisation = null;
   }
 }
