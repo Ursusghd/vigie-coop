@@ -75,8 +75,26 @@ export interface Reconciliation {
   detecteLe: string;
 }
 
+export interface IdentiteSaisie {
+  nom: string;
+  prenoms: string;
+  dateNaissance?: string;
+  lieuNaissance?: string;
+  nationalite?: string;
+  npi?: string;
+  numeroPiece?: string;
+  telephone?: string;
+}
+
 export async function detecterCorrespondances(): Promise<number> {
   return invoke("detect_sanctions_matches");
+}
+
+/** Crible à la demande une identité saisie à la main (visiteur, bénéficiaire
+ * d'un virement, toute personne sans dossier client) contre les listes de
+ * sanctions et PPE. Ne modifie rien en base : c'est une consultation. */
+export async function criblerIdentite(saisie: IdentiteSaisie): Promise<SanctionsMatch[]> {
+  return invoke("cribler_identite", { saisie });
 }
 
 export async function listerCorrespondances(): Promise<SanctionsMatch[]> {
@@ -136,4 +154,13 @@ export async function deciderRapprochement(
   decidePar: string,
 ): Promise<void> {
   return invoke("decide_identity_reconciliation", { id, decision, decidePar });
+}
+
+/** Recherche ponctuelle d'un doublon potentiel dans la base, pour une
+ * identité saisie à la main avant de créer un nouveau dossier. Exige au
+ * moins un identifiant (NPI, numéro de pièce, téléphone) ou une date de
+ * naissance en plus du nom : c'est ce qui permet de retrouver un candidat
+ * dans toute la base sans la parcourir en entier. */
+export async function rechercherIdentiteDoublons(saisie: IdentiteSaisie): Promise<Reconciliation[]> {
+  return invoke("rechercher_identite_doublons", { saisie });
 }

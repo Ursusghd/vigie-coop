@@ -3,6 +3,8 @@ import {
   deciderRapprochement,
   detecterRapprochements,
   listerRapprochements,
+  rechercherIdentiteDoublons,
+  type IdentiteSaisie,
   type Reconciliation,
   type Verdict,
 } from "../../identity-api";
@@ -23,10 +25,85 @@ function echapper(valeur: unknown): string {
     .replace(/'/g, "&#039;");
 }
 
+function rechercheHtml(
+  resultats: Reconciliation[] | null,
+  recherche: boolean,
+  erreurRecherche: string,
+  saisie: Record<string, string>,
+): string {
+  const champ = (nom: string, libelle: string, placeholder: string, type = "text") =>
+    `<label class="field">${libelle}<input data-recherche="${nom}" type="${type}" placeholder="${placeholder}" value="${echapper(saisie[nom] ?? "")}" /></label>`;
+  const champsForm = `
+    <div class="field-grid">
+      ${champ("nom", "Nom", "Nom")}
+      ${champ("prenoms", "Prénoms", "Prénoms")}
+      ${champ("numeroPiece", "Numéro de pièce", "CNI, passeport...")}
+      ${champ("npi", "NPI", "Numéro personnel d'identification")}
+      ${champ("dateNaissance", "Date de naissance", "", "date")}
+      ${champ("telephone", "Téléphone", "Téléphone")}
+      ${champ("lieuNaissance", "Lieu de naissance", "Lieu de naissance")}
+      ${champ("nationalite", "Nationalité", "Nationalité")}
+    </div>
+    <div class="screening-note">Seuls nom et prénoms sont obligatoires. Numéro de pièce, NPI, téléphone, date et lieu de naissance sont facultatifs : s'ils sont renseignés, ils affinent le rapprochement, mais le nom seul suffit à lancer la recherche. Utile avant de créer un nouveau dossier, pour vérifier qu'il n'existe pas déjà sous une autre orthographe.</div>
+    <div class="screening-actions">
+      <span></span>
+      <div><button class="btn btn--primary" id="lancer-recherche">Rechercher</button></div>
+    </div>
+    ${erreurRecherche ? `<div class="form-error">${echapper(erreurRecherche)}</div>` : ""}
+  `;
+
+  if (resultats === null) {
+    return `<section class="surface" style="margin-bottom: var(--space-4);"><div class="surface__body">${champsForm}</div></section>`;
+  }
+  if (recherche) {
+    return `<section class="surface" style="margin-bottom: var(--space-4);"><div class="surface__body">${champsForm}<div class="empty"><div class="empty__title">Recherche en cours...</div></div></div></section>`;
+  }
+
+  const corpsResultats =
+    resultats.length === 0
+      ? `<div class="empty"><div class="empty__title">Aucun dossier proche trouvé</div><p>Aucun dossier existant ne se rapproche de cette identité.</p></div>`
+      : resultats
+          .map(
+            (item) => `<section class="surface" style="margin-bottom: var(--space-4);">
+              <div class="surface__header">
+                <div>
+                  <div class="surface__title">${echapper(item.nomCompletA)} · ${echapper(item.nomCompletB)}</div>
+                  <div class="surface__meta">Indice de rapprochement : ${(item.fiabilite * 100).toFixed(0)} %</div>
+                </div>
+                <span class="severity severity--moderee">DOSSIER EXISTANT</span>
+              </div>
+              <div class="surface__body surface__body--flush table-scroll">
+                <table class="table confrontation">
+                  <thead><tr><th>Champ</th><th>Saisie</th><th>Dossier existant</th><th>Verdict</th></tr></thead>
+                  <tbody>${item.champs
+                    .map(
+                      (champ) => `<tr class="confrontation--${champ.verdict}">
+                        <td>${echapper(champ.libelle)}</td>
+                        <td>${echapper(champ.valeurA)}</td>
+                        <td>${echapper(champ.valeurB)}</td>
+                        <td><span class="verdict verdict--${champ.verdict}">${VERDICTS[champ.verdict]}</span></td>
+                      </tr>`,
+                    )
+                    .join("")}</tbody>
+                </table>
+              </div>
+              <div class="screening-note">Recherche ponctuelle, non instruite : le dossier existant retrouvé conserve sa propre fiche. Pour fusionner ou écarter, ouvrez-le et passez par le circuit habituel de décision.</div>
+            </section>`,
+          )
+          .join("");
+
+  return `<section class="surface" style="margin-bottom: var(--space-4);"><div class="surface__body">${champsForm}</div></section>${corpsResultats}`;
+}
+
 export function renderRapprochements(container: HTMLElement) {
   let rapprochements: Reconciliation[] = [];
   let chargement = true;
   let erreur = "";
+  let panneauRechercheOuvert = false;
+  let resultatsRecherche: Reconciliation[] | null = null;
+  let rechercheEnCours = false;
+  let erreurRecherche = "";
+  const saisieRecherche: Record<string, string> = {};
   const acteur = sessionActive()?.nom ?? "Agent de conformité";
 
   function dessiner() {
@@ -41,11 +118,66 @@ export function renderRapprochements(container: HTMLElement) {
       </div>
       <span class="content__count">${enAttente.length} à vérifier</span>
     </div>
+    <div class="screening-actions" style="margin-bottom: var(--space-4);">
+      <span></span>
+      <div><button class="btn btn--sm" id="basculer-recherche">${panneauRechercheOuvert ? "Fermer la recherche" : "Faire une recherche"}</button></div>
+    </div>
     <div id="liste-rapprochements">
-      ${chargement ? `<div class="empty"><div class="empty__title">Analyse des identités...</div></div>` : erreur ? `<div class="empty"><div class="empty__title">Rapprochements indisponibles</div><p>${echapper(erreur)}</p><button class="btn btn--sm" id="reessayer">Réessayer</button></div>` : enAttente.length === 0 ? `<div class="empty"><div class="empty__title">Aucun rapprochement en attente</div><p>Les décisions sont conservées avec les dossiers concernés.</p></div>` : enAttente.map(carteHtml).join("")}
+      ${
+        panneauRechercheOuvert
+          ? rechercheHtml(resultatsRecherche, rechercheEnCours, erreurRecherche, saisieRecherche)
+          : chargement
+            ? `<div class="empty"><div class="empty__title">Analyse des identités...</div></div>`
+            : erreur
+              ? `<div class="empty"><div class="empty__title">Rapprochements indisponibles</div><p>${echapper(erreur)}</p><button class="btn btn--sm" id="reessayer">Réessayer</button></div>`
+              : enAttente.length === 0
+                ? `<div class="empty"><div class="empty__title">Aucun rapprochement en attente</div><p>Les décisions sont conservées avec les dossiers concernés.</p></div>`
+                : enAttente.map(carteHtml).join("")
+      }
     </div>`;
 
     container.querySelector("#reessayer")?.addEventListener("click", () => void charger());
+    container.querySelector("#basculer-recherche")?.addEventListener("click", () => {
+      panneauRechercheOuvert = !panneauRechercheOuvert;
+      dessiner();
+    });
+    container.querySelectorAll<HTMLInputElement>("[data-recherche]").forEach((champ) => {
+      champ.addEventListener("input", () => {
+        saisieRecherche[champ.dataset.recherche!] = champ.value;
+      });
+    });
+    container.querySelector("#lancer-recherche")?.addEventListener("click", async () => {
+      const nom = (saisieRecherche.nom ?? "").trim();
+      const prenoms = (saisieRecherche.prenoms ?? "").trim();
+      if (!nom || !prenoms) {
+        erreurRecherche = "Nom et prénoms sont obligatoires pour lancer une recherche.";
+        dessiner();
+        return;
+      }
+      const optionnel = (champ: string) => saisieRecherche[champ]?.trim() || undefined;
+      const saisie: IdentiteSaisie = {
+        nom,
+        prenoms,
+        numeroPiece: optionnel("numeroPiece"),
+        npi: optionnel("npi"),
+        dateNaissance: optionnel("dateNaissance"),
+        lieuNaissance: optionnel("lieuNaissance"),
+        nationalite: optionnel("nationalite"),
+        telephone: optionnel("telephone"),
+      };
+      erreurRecherche = "";
+      rechercheEnCours = true;
+      dessiner();
+      try {
+        resultatsRecherche = await rechercherIdentiteDoublons(saisie);
+      } catch (cause) {
+        erreurRecherche = String(cause);
+        resultatsRecherche = null;
+      } finally {
+        rechercheEnCours = false;
+        dessiner();
+      }
+    });
     container.querySelectorAll<HTMLButtonElement>("[data-action]").forEach((bouton) => {
       bouton.addEventListener("click", async () => {
         const id = bouton.dataset.id;

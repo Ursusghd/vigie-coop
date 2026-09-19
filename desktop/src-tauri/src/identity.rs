@@ -799,6 +799,19 @@ impl IdentityState {
         list_sanctions_matches_inner(&connection, coopec_id)
     }
 
+    pub fn cribler_identite(&self, saisie: &IdentiteSaisie) -> Result<Vec<SanctionsMatchView>, String> {
+        let connection = self.connection.lock().map_err(lock_error)?;
+        cribler_identite_inner(&connection, saisie)
+    }
+
+    pub fn rechercher_identite_doublons(
+        &self,
+        saisie: &IdentiteSaisie,
+    ) -> Result<Vec<ReconciliationView>, String> {
+        let connection = self.connection.lock().map_err(lock_error)?;
+        rechercher_identite_doublons_inner(&connection, saisie)
+    }
+
     pub fn watchlist_health(&self) -> Result<Vec<WatchlistHealthView>, String> {
         let connection = self.connection.lock().map_err(lock_error)?;
         watchlist_health_inner(&connection)
@@ -1335,6 +1348,211 @@ fn fetch_watchlist_entries(
         .collect::<Result<Vec<_>, _>>()
         .map_err(db_error)?;
     Ok(rows)
+}
+
+/// Variante de `fetch_watchlist_entries` pour le criblage ponctuel : mêmes
+/// candidats via l'index phonétique (rapide même sur une grande liste), mais
+/// avec les champs d'affichage (type de liste, source, version, motif) que
+/// la comparaison en lot va chercher séparément au moment de la lecture.
+struct WatchlistEntryCriblage {
+    entree: WatchlistEntry,
+    type_liste: String,
+    source: String,
+    version_liste: String,
+    motif: String,
+}
+
+fn fetch_watchlist_entries_pour_criblage(
+    connection: &Connection,
+    nom_client: &str,
+) -> Result<Vec<WatchlistEntryCriblage>, String> {
+    let composants = composants_nom_phonetique(nom_client);
+    if composants.is_empty() {
+        return Ok(Vec::new());
+    }
+    let placeholders = std::iter::repeat_n("?", composants.len())
+        .collect::<Vec<_>>()
+        .join(",");
+    let sql = format!(
+        "SELECT DISTINCT e.id, n.nom,
+                CASE WHEN n.est_principal = 0 THEN n.nom ELSE NULL END,
+                e.date_naissance, e.lieu_naissance, e.nationalite,
+                e.type_liste, e.source, e.version_liste, e.motif
+           FROM watchlist_name_components c
+           JOIN watchlist_names n ON n.id = c.name_id
+           JOIN watchlist_entries e ON e.id = n.entry_id
+          WHERE c.composant IN ({placeholders})
+            AND e.actif = 1
+            AND e.type_entite = 'personne'
+          ORDER BY e.id, n.est_principal DESC"
+    );
+    let mut statement = connection.prepare(&sql).map_err(db_error)?;
+    let rows = statement
+        .query_map(params_from_iter(composants.iter()), |row| {
+            Ok(WatchlistEntryCriblage {
+                entree: WatchlistEntry {
+                    id: row.get(0)?,
+                    nom_complet: row.get(1)?,
+                    alias: row.get(2)?,
+                    date_naissance: row.get(3)?,
+                    lieu_naissance: row.get(4)?,
+                    nationalite: row.get(5)?,
+                },
+                type_liste: row.get(6)?,
+                source: row.get(7)?,
+                version_liste: row.get(8)?,
+                motif: row.get(9)?,
+            })
+        })
+        .map_err(db_error)?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(db_error)?;
+    Ok(rows)
+}
+
+/// Identité saisie à la main par l'agent pour un criblage immédiat (visiteur,
+/// bénéficiaire d'un virement, toute personne qui n'a pas encore de dossier
+/// client). Seuls nom et prénoms sont obligatoires ; chaque champ
+/// supplémentaire renseigné (numéro de pièce, NPI, date de naissance...)
+/// affine la comparaison exactement comme pour un client déjà en base, voir
+/// `confronter_sanctions`.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct IdentiteSaisie {
+    pub nom: String,
+    pub prenoms: String,
+    pub date_naissance: Option<String>,
+    pub lieu_naissance: Option<String>,
+    pub nationalite: Option<String>,
+    pub npi: Option<String>,
+    pub numero_piece: Option<String>,
+    pub telephone: Option<String>,
+}
+
+fn vider_si_vide(valeur: Option<String>) -> Option<String> {
+    valeur.filter(|v| !v.trim().is_empty())
+}
+
+/// Crible une identité saisie à la main contre les listes de sanctions et
+/// PPE, sans exiger qu'elle soit déjà un client enregistré. Le nom seul
+/// suffit à retrouver des candidats (index phonétique), mais un numéro de
+/// pièce, un NPI ou une date de naissance renseignés en plus permettent à
+/// `confronter_sanctions` de distinguer un homonyme d'une vraie
+/// correspondance, ce que le nom seul ne peut pas faire. N'écrit rien en
+/// base : c'est une consultation, pas une détection de lot à instruire.
+fn cribler_identite_inner(
+    connection: &Connection,
+    saisie: &IdentiteSaisie,
+) -> Result<Vec<SanctionsMatchView>, String> {
+    let client = ClientIdentity {
+        id: String::new(),
+        coopec_id: String::new(),
+        nom: saisie.nom.trim().to_string(),
+        prenoms: saisie.prenoms.trim().to_string(),
+        date_naissance: vider_si_vide(saisie.date_naissance.clone()),
+        lieu_naissance: vider_si_vide(saisie.lieu_naissance.clone()),
+        nationalite: vider_si_vide(saisie.nationalite.clone()),
+        npi: vider_si_vide(saisie.npi.clone()),
+        numero_piece: vider_si_vide(saisie.numero_piece.clone()),
+        telephone: vider_si_vide(saisie.telephone.clone()),
+    };
+    let nom_client = client.nom_complet();
+    let candidats = fetch_watchlist_entries_pour_criblage(connection, &nom_client)?;
+
+    let mut resultats: Vec<SanctionsMatchView> = candidats
+        .into_iter()
+        .filter_map(|candidat| {
+            let (_, score_min_nom) = rapprocher_noms(&nom_client, &candidat.entree.nom_complet);
+            if score_min_nom < SEUIL_PROCHE_NOM {
+                return None;
+            }
+            let (champs, similarite) = confronter_sanctions(&client, &candidat.entree);
+            if similarite < SEUIL_SIGNALEMENT {
+                return None;
+            }
+            Some(SanctionsMatchView {
+                id: format!("adhoc_{}", candidat.entree.id),
+                client_identity_id: String::new(),
+                client_nom_complet: nom_client.clone(),
+                watchlist_entry_id: candidat.entree.id,
+                type_liste: candidat.type_liste,
+                source: candidat.source,
+                version_liste: candidat.version_liste,
+                motif: candidat.motif,
+                similarite,
+                champs,
+                decision: None,
+                decision_motif: None,
+                decide_par: None,
+                decide_le: None,
+                detecte_le: String::new(),
+            })
+        })
+        .collect();
+
+    resultats.sort_by(|a, b| b.similarite.partial_cmp(&a.similarite).unwrap());
+    Ok(resultats)
+}
+
+/// Recherche ponctuelle d'un doublon potentiel dans la base de la Coopec,
+/// pour une identité saisie à la main (avant de créer un nouveau dossier,
+/// par exemple). Seuls nom et prénoms sont obligatoires : contrairement à la
+/// détection en lot (`identifiants_proches`, qui exige un identifiant proche
+/// avant de comparer, pour tenir dans le budget d'une comparaison de toute la
+/// base à toute la base), une recherche ponctuelle ne compare la saisie qu'à
+/// chaque dossier une seule fois, donc le nom seul suffit à ouvrir la
+/// comparaison complète ; NPI, numéro de pièce, téléphone et date de
+/// naissance, s'ils sont renseignés, affinent seulement le score via
+/// `confronter_rapprochement`.
+fn rechercher_identite_doublons_inner(
+    connection: &Connection,
+    saisie: &IdentiteSaisie,
+) -> Result<Vec<ReconciliationView>, String> {
+    let saisie_identity = ClientIdentity {
+        id: String::new(),
+        coopec_id: String::new(),
+        nom: saisie.nom.trim().to_string(),
+        prenoms: saisie.prenoms.trim().to_string(),
+        date_naissance: vider_si_vide(saisie.date_naissance.clone()),
+        lieu_naissance: vider_si_vide(saisie.lieu_naissance.clone()),
+        nationalite: vider_si_vide(saisie.nationalite.clone()),
+        npi: vider_si_vide(saisie.npi.clone()),
+        numero_piece: vider_si_vide(saisie.numero_piece.clone()),
+        telephone: vider_si_vide(saisie.telephone.clone()),
+    };
+    let nom_saisie = saisie_identity.nom_complet();
+    let candidats = fetch_client_identities(connection, None)?;
+
+    let mut resultats: Vec<ReconciliationView> = candidats
+        .into_iter()
+        .filter_map(|existant| {
+            let identifiant_proche = identifiants_proches(&saisie_identity, &existant);
+            let (_, score_min_nom) = rapprocher_noms(&nom_saisie, &existant.nom_complet());
+            if !identifiant_proche && score_min_nom < SEUIL_PROCHE_NOM {
+                return None;
+            }
+            let (champs, fiabilite) = confronter_rapprochement(&saisie_identity, &existant);
+            if fiabilite < SEUIL_SIGNALEMENT {
+                return None;
+            }
+            Some(ReconciliationView {
+                id: format!("radhoc_{}", existant.id),
+                client_identity_a_id: String::new(),
+                client_identity_b_id: existant.id.clone(),
+                nom_complet_a: nom_saisie.clone(),
+                nom_complet_b: existant.nom_complet(),
+                fiabilite,
+                champs,
+                decision: None,
+                decide_par: None,
+                decide_le: None,
+                detecte_le: String::new(),
+            })
+        })
+        .collect();
+
+    resultats.sort_by(|a, b| b.fiabilite.partial_cmp(&a.fiabilite).unwrap());
+    Ok(resultats)
 }
 
 fn detect_sanctions_matches_inner(connection: &Connection) -> Result<usize, String> {
@@ -1913,6 +2131,116 @@ mod tests {
 
         // Un client sans aucune ressemblance ne doit jamais apparaître.
         assert!(!vues.iter().any(|v| v.client_identity_id == "ci_soglo"));
+    }
+
+    #[test]
+    fn criblage_ponctuel_retrouve_une_identite_saisie_a_la_main() {
+        let state = IdentityState::in_memory().expect("base identité");
+        // Rejoue le cas KOFFI Jean / liste ONU (005_identity_matching_seed.sql),
+        // mais sans passer par un dossier client déjà en base : exactement le
+        // cas d'un visiteur ou d'un bénéficiaire de virement qui n'a pas encore
+        // de dossier.
+        let saisie = IdentiteSaisie {
+            nom: "KOFFI".to_string(),
+            prenoms: "Jean".to_string(),
+            date_naissance: Some("1979-03-14".to_string()),
+            lieu_naissance: Some("Abomey-Calavi".to_string()),
+            nationalite: Some("Béninoise".to_string()),
+            npi: None,
+            numero_piece: Some("B-9988776".to_string()),
+            telephone: None,
+        };
+        let resultats = state.cribler_identite(&saisie).expect("criblage");
+        let onu = resultats
+            .iter()
+            .find(|v| v.watchlist_entry_id == "wl-onu-2253-01")
+            .expect("la liste ONU doit ressortir pour cette identité saisie à la main");
+        assert!(onu.similarite >= SEUIL_SIGNALEMENT);
+        assert_eq!(onu.client_identity_id, "", "identité ad hoc, non liée à un dossier client");
+
+        // Un numéro de pièce n'apparaît jamais sur une liste réglementaire :
+        // le saisir ne doit ni aider ni pénaliser la correspondance, seulement
+        // s'afficher comme non renseigné côté liste.
+        let champ_piece = onu
+            .champs
+            .iter()
+            .find(|c| c.libelle == "Numéro de pièce")
+            .unwrap();
+        assert_eq!(champ_piece.verdict, Verdict::Absent);
+    }
+
+    #[test]
+    fn criblage_ponctuel_homonyme_sans_ressemblance_ne_ressort_pas() {
+        let state = IdentityState::in_memory().expect("base identité");
+        let saisie = IdentiteSaisie {
+            nom: "SOGLO".to_string(),
+            prenoms: "Paul".to_string(),
+            date_naissance: None,
+            lieu_naissance: None,
+            nationalite: None,
+            npi: None,
+            numero_piece: None,
+            telephone: None,
+        };
+        let resultats = state.cribler_identite(&saisie).expect("criblage");
+        assert!(
+            resultats.is_empty(),
+            "un nom sans aucune entrée de liste proche ne doit rien retourner"
+        );
+    }
+
+    #[test]
+    fn recherche_doublons_le_nom_seul_suffit_avant_creation() {
+        let state = IdentityState::in_memory().expect("base identité");
+        // Un agent s'apprête à ouvrir un dossier pour cette personne et vérifie
+        // d'abord si elle n'a pas déjà un dossier sous une autre orthographe
+        // (cas HOUNGBÉDJI/HUNGBEDJI de 005_identity_matching_seed.sql), sans
+        // connaître le moindre identifiant de cette personne : seuls nom et
+        // prénoms sont obligatoires dans ce formulaire.
+        let saisie = IdentiteSaisie {
+            nom: "HOUNGBEDJI".to_string(),
+            prenoms: "Cécile".to_string(),
+            date_naissance: None,
+            lieu_naissance: None,
+            nationalite: None,
+            npi: None,
+            numero_piece: None,
+            telephone: None,
+        };
+        let resultats = state
+            .rechercher_identite_doublons(&saisie)
+            .expect("recherche doublons");
+        assert!(
+            resultats.iter().any(|r| r.client_identity_b_id == "ci_houngbedji_1"),
+            "le dossier HOUNGBÉDJI existant doit ressortir sur le nom seul"
+        );
+        assert!(
+            resultats.iter().any(|r| r.client_identity_b_id == "ci_houngbedji_2"),
+            "le second dossier HOUNGBEDJI existant doit aussi ressortir"
+        );
+        assert!(resultats.iter().all(|r| r.client_identity_a_id.is_empty()));
+    }
+
+    #[test]
+    fn recherche_doublons_un_nom_sans_ressemblance_ne_ressort_pas() {
+        let state = IdentityState::in_memory().expect("base identité");
+        let saisie = IdentiteSaisie {
+            nom: "ZINSOU".to_string(),
+            prenoms: "Grégoire".to_string(),
+            date_naissance: None,
+            lieu_naissance: None,
+            nationalite: None,
+            npi: None,
+            numero_piece: None,
+            telephone: None,
+        };
+        let resultats = state
+            .rechercher_identite_doublons(&saisie)
+            .expect("recherche doublons");
+        assert!(
+            resultats.is_empty(),
+            "un nom sans aucun dossier proche ne doit rien retourner"
+        );
     }
 
     #[test]

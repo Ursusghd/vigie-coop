@@ -23,8 +23,8 @@ use fiche_analyse::{
     FicheAnalyseExport, FicheAnalyseInput, ReportActor as FicheAnalyseActor,
 };
 use identity::{
-    GroupeIdentite, IdentityState, ReconciliationView, SanctionsMatchView, SignalModuleAval,
-    WatchlistHealthView,
+    GroupeIdentite, IdentiteSaisie, IdentityState, ReconciliationView, SanctionsMatchView,
+    SignalModuleAval, WatchlistHealthView,
 };
 use network::{
     CoreImportActor, CoreImportKind, CoreImportResult, NetworkGraph, NetworkPartySummary,
@@ -110,6 +110,22 @@ fn list_sanctions_matches(
     coopec_id: Option<String>,
 ) -> Result<Vec<SanctionsMatchView>, String> {
     state.list_sanctions_matches(coopec_id.as_deref())
+}
+
+#[tauri::command(rename_all = "camelCase")]
+fn cribler_identite(
+    state: State<'_, Arc<IdentityState>>,
+    saisie: IdentiteSaisie,
+) -> Result<Vec<SanctionsMatchView>, String> {
+    state.cribler_identite(&saisie)
+}
+
+#[tauri::command(rename_all = "camelCase")]
+fn rechercher_identite_doublons(
+    state: State<'_, Arc<IdentityState>>,
+    saisie: IdentiteSaisie,
+) -> Result<Vec<ReconciliationView>, String> {
+    state.rechercher_identite_doublons(&saisie)
 }
 
 #[tauri::command(rename_all = "camelCase")]
@@ -527,6 +543,8 @@ pub fn run() {
             export_declaration_soupcon_pdf,
             detect_sanctions_matches,
             list_sanctions_matches,
+            cribler_identite,
+            rechercher_identite_doublons,
             get_watchlist_health,
             decide_sanctions_match,
             detect_identity_reconciliations,

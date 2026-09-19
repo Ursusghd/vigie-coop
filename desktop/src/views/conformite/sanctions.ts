@@ -1,6 +1,7 @@
 import { sessionActive } from "../../auth";
 import {
   approuverPpe,
+  criblerIdentite,
   deciderCorrespondance,
   detecterCorrespondances,
   detecterPpe,
@@ -8,6 +9,7 @@ import {
   listerCorrespondances,
   listerPpe,
   rejeterPpe,
+  type IdentiteSaisie,
   type PpeStatut,
   type SanctionsMatch,
   type Verdict,
@@ -156,6 +158,77 @@ function ppeHtml(statuts: PpeStatut[]): string {
     .join("");
 }
 
+function criblageHtml(
+  resultats: SanctionsMatch[] | null,
+  recherche: boolean,
+  erreurCriblage: string,
+  saisie: Record<string, string>,
+): string {
+  const champ = (nom: string, libelle: string, placeholder: string, type = "text") =>
+    `<label class="field">${libelle}<input data-criblage="${nom}" type="${type}" placeholder="${placeholder}" value="${echapper(saisie[nom] ?? "")}" /></label>`;
+  const champsForm = `
+    <div class="field-grid">
+      ${champ("nom", "Nom", "Nom")}
+      ${champ("prenoms", "Prénoms", "Prénoms")}
+      ${champ("numeroPiece", "Numéro de pièce", "CNI, passeport...")}
+      ${champ("npi", "NPI", "Numéro personnel d'identification")}
+      ${champ("dateNaissance", "Date de naissance", "", "date")}
+      ${champ("lieuNaissance", "Lieu de naissance", "Lieu de naissance")}
+      ${champ("nationalite", "Nationalité", "Nationalité")}
+      ${champ("telephone", "Téléphone", "Téléphone")}
+    </div>
+    <div class="screening-note">Seuls nom et prénoms sont obligatoires. Numéro de pièce, NPI et téléphone sont conservés pour la trace de la recherche mais ne figurent quasiment jamais sur une liste réglementaire : ils n'affinent pas ce criblage précis (voir date de naissance, lieu de naissance et nationalité pour ça). Utile pour toute personne qui n'a pas encore de dossier client : visiteur, bénéficiaire d'un virement.</div>
+    <div class="screening-actions">
+      <span></span>
+      <div><button class="btn btn--primary" id="lancer-criblage">Rechercher</button></div>
+    </div>
+    ${erreurCriblage ? `<div class="form-error">${echapper(erreurCriblage)}</div>` : ""}
+  `;
+
+  if (resultats === null) {
+    return `<section class="surface screening-case"><div class="surface__body">${champsForm}</div></section>`;
+  }
+  if (recherche) {
+    return `<section class="surface screening-case"><div class="surface__body">${champsForm}<div class="empty"><div class="empty__title">Recherche en cours...</div></div></div></section>`;
+  }
+
+  const corpsResultats =
+    resultats.length === 0
+      ? `<div class="empty"><div class="empty__title">Aucune correspondance trouvée</div><p>Aucune entrée des listes de sanctions ou PPE ne se rapproche de cette identité.</p></div>`
+      : resultats
+          .map((item) => {
+            const sanction = item.typeListe === "sanction";
+            return `<section class="surface screening-case">
+              <div class="surface__header">
+                <div>
+                  <div class="surface__title">${echapper(item.clientNomComplet)}</div>
+                  <div class="surface__meta">${echapper(item.source)} · indice de rapprochement ${(item.similarite * 100).toFixed(0)} %</div>
+                </div>
+                <span class="severity ${sanction ? "severity--elevee" : "severity--moderee"}">${sanction ? "SANCTION" : "PPE"}</span>
+              </div>
+              <div class="surface__body surface__body--flush table-scroll">
+                <table class="table confrontation">
+                  <thead><tr><th>Champ</th><th>Saisie</th><th>Liste</th><th>Verdict</th></tr></thead>
+                  <tbody>${item.champs
+                    .map(
+                      (champ) => `<tr class="confrontation--${champ.verdict}">
+                        <td>${echapper(champ.libelle)}</td>
+                        <td>${echapper(champ.valeurA)}</td>
+                        <td>${echapper(champ.valeurB)}</td>
+                        <td><span class="verdict verdict--${champ.verdict}">${VERDICTS[champ.verdict]}</span></td>
+                      </tr>`,
+                    )
+                    .join("")}</tbody>
+                </table>
+              </div>
+              <div class="screening-note">Recherche ponctuelle, non instruite : pour agir sur une correspondance réelle, créez ou ouvrez le dossier du client afin qu'elle passe par le circuit habituel de décision.</div>
+            </section>`;
+          })
+          .join("");
+
+  return `<section class="surface screening-case"><div class="surface__body">${champsForm}</div></section>${corpsResultats}`;
+}
+
 export function renderSanctions(container: HTMLElement) {
   let mode: Mode = "correspondances";
   let correspondances: SanctionsMatch[] = [];
@@ -163,6 +236,11 @@ export function renderSanctions(container: HTMLElement) {
   let sources: WatchlistHealth[] = [];
   let chargement = true;
   let erreur = "";
+  let panneauRechercheOuvert = false;
+  let resultatsCriblage: SanctionsMatch[] | null = null;
+  let rechercheCriblageEnCours = false;
+  let erreurCriblage = "";
+  const saisieCriblage: Record<string, string> = {};
   const acteur = sessionActive()?.nom ?? "Agent de conformité";
 
   function dessiner() {
@@ -179,9 +257,24 @@ export function renderSanctions(container: HTMLElement) {
     <div class="segmented screening-tabs" role="tablist">
       <button class="segmented__item ${mode === "correspondances" ? "is-active" : ""}" data-mode="correspondances">Correspondances de listes</button>
       <button class="segmented__item ${mode === "ppe" ? "is-active" : ""}" data-mode="ppe">Circuit PPE</button>
+      ${
+        mode === "correspondances"
+          ? `<button class="btn btn--sm" id="basculer-recherche" style="margin-left: auto;">${panneauRechercheOuvert ? "Fermer la recherche" : "Faire une recherche"}</button>`
+          : ""
+      }
     </div>
     <div id="screening-content">
-      ${chargement ? `<div class="empty"><div class="empty__title">Analyse des référentiels...</div></div>` : erreur ? `<div class="empty"><div class="empty__title">Filtrage indisponible</div><p>${echapper(erreur)}</p><button class="btn btn--sm" id="reessayer">Réessayer</button></div>` : mode === "correspondances" ? correspondanceHtml(enAttente[0], enAttente.length) : ppeHtml(statutsPpe)}
+      ${
+        mode === "correspondances" && panneauRechercheOuvert
+          ? criblageHtml(resultatsCriblage, rechercheCriblageEnCours, erreurCriblage, saisieCriblage)
+          : chargement
+            ? `<div class="empty"><div class="empty__title">Analyse des référentiels...</div></div>`
+            : erreur
+              ? `<div class="empty"><div class="empty__title">Filtrage indisponible</div><p>${echapper(erreur)}</p><button class="btn btn--sm" id="reessayer">Réessayer</button></div>`
+              : mode === "correspondances"
+                ? correspondanceHtml(enAttente[0], enAttente.length)
+                : ppeHtml(statutsPpe)
+      }
     </div>`;
 
     container.querySelectorAll<HTMLButtonElement>("[data-mode]").forEach((bouton) => {
@@ -191,6 +284,10 @@ export function renderSanctions(container: HTMLElement) {
       });
     });
     container.querySelector("#reessayer")?.addEventListener("click", () => void charger());
+    container.querySelector("#basculer-recherche")?.addEventListener("click", () => {
+      panneauRechercheOuvert = !panneauRechercheOuvert;
+      dessiner();
+    });
 
     const decider = async (decision: "confirmee" | "ecartee") => {
       const item = enAttente[0];
@@ -216,6 +313,44 @@ export function renderSanctions(container: HTMLElement) {
     };
     container.querySelector("#ecarter")?.addEventListener("click", () => void decider("ecartee"));
     container.querySelector("#confirmer")?.addEventListener("click", () => void decider("confirmee"));
+
+    container.querySelectorAll<HTMLInputElement>("[data-criblage]").forEach((champ) => {
+      champ.addEventListener("input", () => {
+        saisieCriblage[champ.dataset.criblage!] = champ.value;
+      });
+    });
+    container.querySelector("#lancer-criblage")?.addEventListener("click", async () => {
+      const nom = (saisieCriblage.nom ?? "").trim();
+      const prenoms = (saisieCriblage.prenoms ?? "").trim();
+      if (!nom || !prenoms) {
+        erreurCriblage = "Nom et prénoms sont obligatoires pour lancer une recherche.";
+        dessiner();
+        return;
+      }
+      const optionnel = (champ: string) => saisieCriblage[champ]?.trim() || undefined;
+      const saisie: IdentiteSaisie = {
+        nom,
+        prenoms,
+        numeroPiece: optionnel("numeroPiece"),
+        npi: optionnel("npi"),
+        dateNaissance: optionnel("dateNaissance"),
+        lieuNaissance: optionnel("lieuNaissance"),
+        nationalite: optionnel("nationalite"),
+        telephone: optionnel("telephone"),
+      };
+      erreurCriblage = "";
+      rechercheCriblageEnCours = true;
+      dessiner();
+      try {
+        resultatsCriblage = await criblerIdentite(saisie);
+      } catch (cause) {
+        erreurCriblage = String(cause);
+        resultatsCriblage = null;
+      } finally {
+        rechercheCriblageEnCours = false;
+        dessiner();
+      }
+    });
 
     container.querySelectorAll<HTMLElement>("[data-ppe-id]").forEach((carte) => {
       const id = carte.dataset.ppeId!;
