@@ -1,5 +1,10 @@
 use chrono::Utc;
-use printpdf::{BuiltinFont, IndirectFontRef, Mm, PdfDocument, PdfDocumentReference, PdfLayerReference};
+use printpdf::{
+    BuiltinFont, Color, Greyscale, Image, ImageTransform, IndirectFontRef, Line, LineDashPattern,
+    Mm, PdfDocument, PdfDocumentReference, PdfLayerIndex, PdfLayerReference, PdfPageIndex, Point,
+    Rect, Rgb, TextMatrix,
+};
+use printpdf::path::PaintMode;
 use serde::{Deserialize, Serialize};
 use std::fs::File;
 use std::io::BufWriter;
@@ -14,6 +19,116 @@ use uuid::Uuid;
 // dossier, entièrement modifiable, jamais transmise automatiquement — seul
 // l'export PDF matérialise le document, à charge pour l'agent de le déposer
 // lui-même auprès de la CENTIF. Module isolé, comme le reste du projet.
+//
+// La mise en page reprend celle du formulaire papier officiel
+// (DECLARATION_D_OPERATION_SUSPECTE.docx, à la racine du dépôt) : en-tête
+// République du Bénin et logo CENTIF, titre et référence légale, puis les
+// mêmes blocs encadrés portant leur intitulé sur une bande verticale, dans
+// le même ordre et avec les mêmes libellés de champs. Un agent de la CENTIF
+// doit retrouver le document qu'il a l'habitude de recevoir, pas une sortie
+// d'outil informatique : c'est une pièce administrative avant d'être un
+// export.
+
+/// Armoiries et en-tête « Ministère de l'Économie et des Finances /
+/// République du Bénin », extraits du formulaire officiel.
+const LOGO_REPUBLIQUE: &[u8] = include_bytes!("../assets/entete-republique-benin.png");
+/// Logo de la Cellule Nationale de Traitement des Informations Financières.
+const LOGO_CENTIF: &[u8] = include_bytes!("../assets/logo-centif.jpg");
+
+const PAGE_LARGEUR: f64 = 210.0;
+const PAGE_HAUTEUR: f64 = 297.0;
+const MARGE_GAUCHE: f64 = 13.0;
+const MARGE_DROITE: f64 = 13.0;
+const MARGE_BAS: f64 = 16.0;
+/// Largeur de la bande verticale qui porte l'intitulé d'un bloc, comme sur
+/// le formulaire papier.
+const BANDE_LARGEUR: f64 = 7.0;
+const PADDING: f64 = 3.0;
+
+/// Bord gauche du texte à l'intérieur d'un bloc encadré.
+const X_TEXTE: f64 = MARGE_GAUCHE + BANDE_LARGEUR + PADDING;
+/// Bord droit du texte à l'intérieur d'un bloc encadré.
+const X_FIN: f64 = PAGE_LARGEUR - MARGE_DROITE - PADDING;
+
+fn encre_foncee() -> Color {
+    Color::Rgb(Rgb::new(0.09, 0.16, 0.29, None))
+}
+
+fn gris(valeur: f32) -> Color {
+    Color::Greyscale(Greyscale::new(valeur, None))
+}
+
+fn noir() -> Color {
+    Color::Greyscale(Greyscale::new(0.0, None))
+}
+
+/// Largeurs Helvetica et Helvetica-Bold (métriques AFM standard, en
+/// millièmes de cadratin) pour les codes ASCII 32 à 126. printpdf n'expose
+/// pas les métriques de ses polices intégrées, et une moyenne par caractère
+/// ne suffit pas : un intitulé tout en capitales est près de moitié plus
+/// large qu'un texte en minuscules, ce qui faisait déborder les intitulés
+/// verticaux de leur bande.
+const LARGEURS_HELVETICA: [u16; 95] = [
+    278, 278, 355, 556, 556, 889, 667, 191, 333, 333, 389, 584, 278, 333, 278, 278, 556, 556, 556,
+    556, 556, 556, 556, 556, 556, 556, 278, 278, 584, 584, 584, 556, 1015, 667, 667, 722, 722, 667,
+    611, 778, 722, 278, 500, 667, 556, 833, 722, 778, 667, 778, 722, 667, 611, 722, 667, 944, 667,
+    667, 611, 278, 278, 278, 469, 556, 333, 556, 556, 500, 556, 556, 278, 556, 556, 222, 222, 500,
+    222, 833, 556, 556, 556, 556, 333, 500, 278, 556, 500, 722, 500, 500, 500, 334, 260, 334, 584,
+];
+const LARGEURS_HELVETICA_GRAS: [u16; 95] = [
+    278, 333, 474, 556, 556, 889, 722, 238, 333, 333, 389, 584, 278, 333, 278, 278, 556, 556, 556,
+    556, 556, 556, 556, 556, 556, 556, 333, 333, 584, 584, 584, 611, 975, 722, 722, 722, 722, 667,
+    611, 778, 722, 278, 556, 722, 611, 833, 722, 778, 667, 778, 722, 667, 611, 722, 667, 944, 667,
+    667, 611, 333, 278, 333, 584, 556, 333, 556, 611, 556, 611, 556, 333, 611, 611, 278, 278, 556,
+    278, 889, 611, 611, 611, 611, 389, 556, 333, 611, 556, 778, 556, 556, 500, 389, 280, 389, 584,
+];
+
+/// Largeur d'un texte en millimètres, à la taille donnée. Les caractères
+/// accentués sont mesurés comme leur lettre de base, dont ils partagent la
+/// chasse dans ces polices.
+fn largeur_approx(texte: &str, taille: f32, gras: bool) -> f64 {
+    let table = if gras { &LARGEURS_HELVETICA_GRAS } else { &LARGEURS_HELVETICA };
+    let milliemes: u32 = texte
+        .chars()
+        .map(|caractere| {
+            let base = sans_accent(caractere);
+            if (' '..='~').contains(&base) {
+                u32::from(table[base as usize - 32])
+            } else {
+                u32::from(table[('o' as usize) - 32])
+            }
+        })
+        .sum();
+    f64::from(milliemes) / 1000.0 * f64::from(taille) * 0.3528
+}
+
+fn sans_accent(caractere: char) -> char {
+    match caractere {
+        'à' | 'â' | 'ä' => 'a',
+        'é' | 'è' | 'ê' | 'ë' => 'e',
+        'î' | 'ï' => 'i',
+        'ô' | 'ö' => 'o',
+        'ù' | 'û' | 'ü' => 'u',
+        'ç' => 'c',
+        'À' | 'Â' | 'Ä' => 'A',
+        'É' | 'È' | 'Ê' | 'Ë' => 'E',
+        'Î' | 'Ï' => 'I',
+        'Ô' | 'Ö' => 'O',
+        'Ù' | 'Û' | 'Ü' => 'U',
+        'Ç' => 'C',
+        autre => autre,
+    }
+}
+
+/// En deçà de cette taille, l'intitulé d'une bande n'est plus lisible à
+/// l'impression : le bloc est alors étiré plutôt que le texte réduit.
+const TAILLE_INTITULE_MIN: f32 = 6.0;
+
+/// Hauteur sous laquelle un bloc ne peut pas descendre sans que son intitulé
+/// vertical déborde de sa bande.
+fn hauteur_minimale_bloc(intitule: &str) -> f64 {
+    largeur_approx(intitule, TAILLE_INTITULE_MIN, true) + 6.0
+}
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -275,8 +390,8 @@ fn render_declaration_pdf(
 ) -> Result<(), String> {
     let (doc, page, layer) = PdfDocument::new(
         format!("Déclaration de soupçon {}", d.alerte_id),
-        Mm(210.0),
-        Mm(297.0),
+        Mm(PAGE_LARGEUR as f32),
+        Mm(PAGE_HAUTEUR as f32),
         "Déclaration",
     );
     let font = doc
@@ -289,248 +404,326 @@ fn render_declaration_pdf(
         .add_builtin_font(BuiltinFont::HelveticaOblique)
         .map_err(|error| format!("Police PDF indisponible : {error}"))?;
 
-    let mut c = DeclarationCursor::new(&doc, page, layer);
+    let mut c = DeclarationCursor::new(&doc, page, layer, bold.clone());
 
-    c.write(&bold, 14.0, "CELLULE NATIONALE DE TRAITEMENT DES INFORMATIONS FINANCIERES");
-    c.write(&font, 9.0, "A envoyer à : CENTIF-BENIN, Lot 40 C4 Zone Résidentielle ZONGO, 01 BP 8255 Cotonou");
-    c.space(2.0);
-    c.write(&bold, 16.0, "DECLARATION DE SOUPCON");
-    c.write(&italic, 8.5, "Article 79 de la loi n°2018-17 du 25 juillet 2018 relative à la LBC/FT en République du Bénin");
-    c.write(
-        &font,
+    entete_officiel(&c)?;
+    c.y = 266.0;
+
+    c.ligne_centree(&bold, 9.0, "CELLULE NATIONALE DE TRAITEMENT DES INFORMATIONS FINANCIERES", true);
+    c.ligne_centree(&font, 7.5, "Tél : 21 31 20 98 - Fax : 21 31 20 87", false);
+    c.ligne_centree(&font, 7.5, "01 BP 8255 COTONOU - Zone Résidentielle Zongo", false);
+    c.espace(1.5);
+    c.ligne(MARGE_GAUCHE, c.y, PAGE_LARGEUR - MARGE_DROITE, c.y, 1.0, encre_foncee());
+    c.ligne(MARGE_GAUCHE, c.y - 0.9, PAGE_LARGEUR - MARGE_DROITE, c.y - 0.9, 0.3, encre_foncee());
+    c.espace(7.0);
+
+    c.ligne_centree(&bold, 15.0, "DECLARATION DE SOUPCON", true);
+    c.espace(1.0);
+    c.paragraphe_centre(
+        &italic,
         8.0,
-        &format!("Projet établi par {} ({}) le {}", actor.nom, actor.role, Utc::now().format("%d/%m/%Y à %H:%M")),
+        "Article 79 de la loi n°2018-17 du 25 juillet 2018 relative à la lutte contre le blanchiment de capitaux et le financement du terrorisme en République du Bénin",
+        false,
     );
-    c.space(5.0);
+    c.espace(2.0);
+    c.ligne_centree(&font, 8.5, "A envoyer à :", false);
+    c.ligne_centree(&bold, 8.5, "Cellule Nationale de Traitement des Informations Financières (CENTIF-BENIN)", true);
+    c.ligne_centree(&font, 8.5, "Lot 40 C4 Zone Résidentielle ZONGO - 01 BP 8255 Cotonou", false);
 
-    c.section(&bold, "Organisme déclarant");
-    c.champ(&font, "Secteur d'activité", &d.organisme.secteur_activite);
-    c.champ(&font, "Numéro IFU", &d.organisme.numero_ifu);
+    // --- Organisme déclarant -------------------------------------------------
+    c.ouvrir_bloc("ORGANISME DECLARANT");
+    c.champs_paire(&font, "Secteur d'activité", &d.organisme.secteur_activite, "Numéro IFU", &d.organisme.numero_ifu);
     c.champ(&font, "Libellé de l'organisme", &d.organisme.libelle_organisme);
     c.champ(&font, "Adresse complète", &d.organisme.adresse_complete);
-    c.champ(&font, "BP", &d.organisme.bp);
-    c.champ(&font, "Ville", &d.organisme.ville);
-    c.champ(&font, "Téléphone", &d.organisme.telephone);
-    c.champ(&font, "Email", &d.organisme.email);
-    c.space(3.0);
+    c.champs_paire(&font, "BP", &d.organisme.bp, "Ville", &d.organisme.ville);
+    c.champs_paire(&font, "Téléphone", &d.organisme.telephone, "Email", &d.organisme.email);
+    c.fermer_bloc();
 
-    c.section(&bold, "Personne physique déclarante");
+    // --- Personne physique déclarante ---------------------------------------
+    c.ouvrir_bloc("PERSONNE PHYSIQUE DECLARANTE");
     c.champ(&font, "Nom", &d.declarant.nom);
     c.champ(&font, "Prénoms", &d.declarant.prenoms);
     c.champ(&font, "Fonction", &d.declarant.fonction);
-    c.champ(&font, "Téléphone", &d.declarant.telephone);
-    c.champ(&font, "Email", &d.declarant.email);
-    c.space(3.0);
+    c.champs_paire(&font, "Téléphone", &d.declarant.telephone, "Email", &d.declarant.email);
+    c.fermer_bloc();
 
-    c.section(&bold, "Informations générales");
-    c.champ(&font, "Date de la déclaration", &d.informations_generales.date_declaration);
-    c.champ(&font, "Référence interne", &d.informations_generales.reference_interne);
-    c.write(
+    // --- Informations générales ---------------------------------------------
+    c.ouvrir_bloc("INFORMATIONS GENERALES");
+    c.champs_paire(
         &font,
-        10.0,
-        &format!(
-            "Type : {}",
-            if d.informations_generales.type_declaration == "complement" {
-                format!("Complément à une déclaration antérieure (réf. {})", non_vide(&d.informations_generales.reference_anterieure))
-            } else {
-                "Nouvelle déclaration".to_string()
-            }
-        ),
+        "Date de la déclaration",
+        &d.informations_generales.date_declaration,
+        "Référence interne",
+        &d.informations_generales.reference_interne,
     );
-    c.write(
-        &font,
-        10.0,
-        &format!(
-            "Pièces complémentaires : {}",
-            if d.informations_generales.pieces_complementaires { "Oui" } else { "Non" }
-        ),
-    );
+    let nouvelle = d.informations_generales.type_declaration != "complement";
+    let y_ligne = c.y;
+    let suite = c.case_inline(&font, X_TEXTE, y_ligne, nouvelle, "Nouvelle déclaration");
+    c.case_inline(&font, suite + 4.0, y_ligne, !nouvelle, "Complément à une déclaration antérieure");
+    c.espace(5.0);
+    if !nouvelle {
+        c.champ(&font, "Référence de la déclaration antérieure", &d.informations_generales.reference_anterieure);
+    }
+    let y_pieces = c.y;
+    c.texte(&font, 8.5, X_TEXTE, y_pieces, "Cette déclaration comporte-t-elle des pièces complémentaires ?");
+    let x_cases = X_TEXTE + largeur_approx("Cette déclaration comporte-t-elle des pièces complémentaires ?", 8.5, false) + 4.0;
+    let suite = c.case_inline(&font, x_cases, y_pieces, !d.informations_generales.pieces_complementaires, "Non");
+    c.case_inline(&font, suite + 4.0, y_pieces, d.informations_generales.pieces_complementaires, "Oui");
+    c.espace(5.0);
     if d.informations_generales.pieces_complementaires {
-        c.write_wrapped(&font, 10.0, &non_vide(&d.informations_generales.liste_pieces).to_string(), 108);
+        c.ligne_texte(&italic, 8.0, X_TEXTE, "Si OUI, les énumérer :");
+        c.paragraphe(&font, 8.5, non_vide(&d.informations_generales.liste_pieces));
     }
-    c.space(3.0);
+    c.fermer_bloc();
 
-    c.section(&bold, "Détails de l'opération suspecte");
-    c.write(&font, 10.0, &format!("Statut de l'opération : {} le {}", libelle_statut(&d.details_operation.statut), non_vide(&d.details_operation.date_statut)));
+    // --- Détails de l'opération suspecte -------------------------------------
+    c.ouvrir_bloc("DETAILS DE L'OPERATION SUSPECTE");
+    c.sous_titre(&bold, "Statut de l'opération");
+    let statut = d.details_operation.statut.as_str();
+    let date_statut = non_vide(&d.details_operation.date_statut).to_string();
+    let milieu = X_TEXTE + (X_FIN - X_TEXTE) / 2.0;
+    let y_statut = c.y;
+    c.case_inline(&font, X_TEXTE, y_statut, statut == "executee", &format!("Exécutée(s) le {}", si_statut(statut, "executee", &date_statut)));
+    c.case_inline(&font, milieu, y_statut, statut == "a_executer", &format!("A exécuter le {}", si_statut(statut, "a_executer", &date_statut)));
+    c.espace(5.0);
+    let y_statut = c.y;
+    c.case_inline(&font, X_TEXTE, y_statut, statut == "annulee", &format!("Annulée(s) par le client le {}", si_statut(statut, "annulee", &date_statut)));
+    c.case_inline(&font, milieu, y_statut, statut == "refusee", &format!("Refusée(s) par l'organisme le {}", si_statut(statut, "refusee", &date_statut)));
+    c.espace(5.5);
+
+    c.sous_titre(&bold, "Détails des transactions suspectes");
     c.champ(&font, "Motif de la déclaration", &d.details_operation.motif_declaration);
-    c.champ(&font, "Date ou période", &d.details_operation.date_periode);
+    c.champ(&font, "Date ou Période", &d.details_operation.date_periode);
     c.champ(&font, "Nature de l'opération", &d.details_operation.nature_operation);
-    c.champ(&font, "Nombre d'opérations", &d.details_operation.nombre_operations);
-    c.champ(&font, "Lieu", &d.details_operation.lieu);
-    c.write(&font, 10.0, &format!("Montant : {}  Devise : {}", non_vide(&d.details_operation.montant), non_vide(&d.details_operation.devise)));
-    if !d.details_operation.supports.is_empty() {
-        c.write(&bold, 9.5, "Supports utilisés (type — référence — description)");
-        for support in &d.details_operation.supports {
-            if support.type_support.trim().is_empty() && support.reference.trim().is_empty() && support.description.trim().is_empty() {
-                continue;
-            }
-            c.write_wrapped(
-                &font,
-                9.5,
-                &format!("{} — {} — {}", non_vide(&support.type_support), non_vide(&support.reference), non_vide(&support.description)),
-                112,
-            );
-        }
-    }
-    c.space(3.0);
+    c.champs_paire(&font, "Nombre d'opérations", &d.details_operation.nombre_operations, "Lieu", &d.details_operation.lieu);
+    c.champs_paire(&font, "Montant", &d.details_operation.montant, "Devise", &d.details_operation.devise);
 
-    c.section(&bold, "Indices de soupçons de blanchiment de capitaux et de financement du terrorisme");
-    for (coche, libelle) in indices_liste(&d.indices) {
-        c.case(&font, coche, libelle);
+    let supports: Vec<Vec<String>> = d
+        .details_operation
+        .supports
+        .iter()
+        .filter(|s| !(s.type_support.trim().is_empty() && s.reference.trim().is_empty() && s.description.trim().is_empty()))
+        .map(|s| {
+            vec![
+                non_vide(&s.type_support).to_string(),
+                non_vide(&s.reference).to_string(),
+                non_vide(&s.description).to_string(),
+            ]
+        })
+        .collect();
+    if !supports.is_empty() {
+        c.sous_titre(&bold, "Supports utilisés");
+        c.tableau(
+            &font,
+            &bold,
+            &["Types", "Référence", "Description, modalités, observations"],
+            &[38.0, 42.0, X_FIN - X_TEXTE - 80.0],
+            &supports,
+        );
     }
-    if !d.indices.autres_motifs.trim().is_empty() {
-        c.write_wrapped(&font, 10.0, &format!("Autres motifs : {}", d.indices.autres_motifs), 106);
-    }
-    c.space(3.0);
+    c.fermer_bloc();
 
-    c.section(&bold, "Identification de la personne physique");
-    c.champ(&font, "Nom", &d.personne_physique.nom);
-    c.champ(&font, "Prénoms", &d.personne_physique.prenoms);
-    c.champ(&font, "Père", &d.personne_physique.pere);
-    c.champ(&font, "Mère", &d.personne_physique.mere);
-    c.champ(&font, "Date de naissance", &d.personne_physique.date_naissance);
-    c.champ(&font, "Lieu de naissance", &d.personne_physique.lieu_naissance);
-    c.champ(&font, "Nationalité", &d.personne_physique.nationalite);
-    c.champ(&font, "Situation matrimoniale", &d.personne_physique.situation_matrimoniale);
-    c.champ(&font, "Conjoint(e)", &d.personne_physique.conjoint);
-    c.champ(&font, "Activité professionnelle", &d.personne_physique.activite_professionnelle);
+    // --- Indices de soupçons -------------------------------------------------
+    c.espace(3.0);
+    c.assurer(24.0);
+    c.ligne_centree(&bold, 10.5, "INDICES DE SOUPCONS DE BLANCHIMENT DE CAPITAUX ET", true);
+    c.ligne_centree(&bold, 10.5, "DE FINANCEMENT DU TERRORISME", true);
+    c.espace(2.5);
+    for (cochee, libelle) in indices_liste(&d.indices) {
+        c.case(&font, cochee, libelle);
+    }
+    c.espace(1.0);
+    c.champ(&font, "Autres motifs, à préciser", &d.indices.autres_motifs);
+
+    // --- Identification de la personne ---------------------------------------
+    c.ouvrir_bloc("IDENTIFICATION DE LA PERSONNE");
+    c.ligne_texte(&italic, 8.0, X_TEXTE, "Remplir une fiche d'identification pour chaque intervenant");
+    c.sous_titre(&bold, "Personne physique");
+    c.champs_paire(&font, "Nom", &d.personne_physique.nom, "Prénom(s)", &d.personne_physique.prenoms);
+    c.champs_paire(&font, "Père", &d.personne_physique.pere, "Mère", &d.personne_physique.mere);
+    c.champs_paire(&font, "Date de naissance", &d.personne_physique.date_naissance, "Lieu de naissance", &d.personne_physique.lieu_naissance);
+    c.champs_paire(&font, "Nationalité", &d.personne_physique.nationalite, "Situation matrimoniale", &d.personne_physique.situation_matrimoniale);
+    c.champs_paire(&font, "Conjoint(e)", &d.personne_physique.conjoint, "Activité professionnelle", &d.personne_physique.activite_professionnelle);
     c.champ(&font, "Employeur", &d.personne_physique.employeur);
-    c.write(
-        &font,
-        10.0,
-        &format!(
-            "Document d'identité : {} n° {}, valide du {} au {}, délivré par {}",
-            non_vide(&d.personne_physique.document.type_document),
-            non_vide(&d.personne_physique.document.numero),
-            non_vide(&d.personne_physique.document.valide_du),
-            non_vide(&d.personne_physique.document.valide_au),
-            non_vide(&d.personne_physique.document.delivre_par),
-        ),
-    );
-    c.champ(&font, "Adresse", &d.personne_physique.adresse);
-    c.champ(&font, "BP", &d.personne_physique.bp);
+
+    c.sous_titre(&bold, "Document d'identité");
+    c.champs_paire(&font, "Type", &d.personne_physique.document.type_document, "N°", &d.personne_physique.document.numero);
+    c.champs_paire(&font, "Valide du", &d.personne_physique.document.valide_du, "au", &d.personne_physique.document.valide_au);
+    c.champ(&font, "Délivré par", &d.personne_physique.document.delivre_par);
+
+    c.sous_titre(&bold, "Adresse");
+    c.champs_paire(&font, "Adresse", &d.personne_physique.adresse, "BP", &d.personne_physique.bp);
     c.champ(&font, "Domicile", &d.personne_physique.domicile);
-    c.write(
-        &font,
-        10.0,
-        &format!(
-            "Tél. {}  Fax {}  Mobile {}  Email {}",
-            non_vide(&d.personne_physique.telephone),
-            non_vide(&d.personne_physique.fax),
-            non_vide(&d.personne_physique.mobile),
-            non_vide(&d.personne_physique.email),
-        ),
-    );
-    c.space(3.0);
+    c.champs_paire(&font, "Tél.", &d.personne_physique.telephone, "Fax", &d.personne_physique.fax);
+    c.champs_paire(&font, "Mobile", &d.personne_physique.mobile, "E-mail", &d.personne_physique.email);
 
     let morale_renseignee = !d.personne_morale.raison_sociale.trim().is_empty();
     if morale_renseignee {
-        c.section(&bold, "Identification de la personne morale");
-        c.champ(&font, "Raison sociale", &d.personne_morale.raison_sociale);
-        c.champ(&font, "Sigle", &d.personne_morale.sigle);
-        c.champ(&font, "Forme juridique", &d.personne_morale.forme_juridique);
-        c.champ(&font, "N° Identifiant fiscal unique", &d.personne_morale.numero_ifu);
-        c.champ(&font, "N° Registre de commerce", &d.personne_morale.registre_commerce);
-        c.champ(&font, "Date d'inscription au registre", &d.personne_morale.date_inscription);
+        c.sous_titre(&bold, "Personne morale");
+        c.champs_paire(&font, "Raison sociale", &d.personne_morale.raison_sociale, "Sigle", &d.personne_morale.sigle);
+        c.champs_paire(&font, "Forme juridique", &d.personne_morale.forme_juridique, "N° Identifiant fiscal unique", &d.personne_morale.numero_ifu);
+        c.champs_paire(&font, "N° Registre de commerce", &d.personne_morale.registre_commerce, "Date d'inscription", &d.personne_morale.date_inscription);
         c.champ(&font, "Secteur d'activité", &d.personne_morale.secteur_activite);
-        c.champ(&font, "Adresse", &d.personne_morale.adresse);
-        c.champ(&font, "BP", &d.personne_morale.bp);
+        c.champs_paire(&font, "Adresse", &d.personne_morale.adresse, "BP", &d.personne_morale.bp);
         c.champ(&font, "Siège social", &d.personne_morale.siege_social);
-        c.write(
-            &font,
-            10.0,
-            &format!(
-                "Tél. {}  Fax {}  Mobile {}  Email {}  Site web {}",
-                non_vide(&d.personne_morale.telephone),
-                non_vide(&d.personne_morale.fax),
-                non_vide(&d.personne_morale.mobile),
-                non_vide(&d.personne_morale.email),
-                non_vide(&d.personne_morale.site_web),
-            ),
-        );
-        c.space(2.0);
+        c.champs_paire(&font, "Tél.", &d.personne_morale.telephone, "Fax", &d.personne_morale.fax);
+        c.champs_paire(&font, "Mobile", &d.personne_morale.mobile, "E-mail", &d.personne_morale.email);
+        c.champ(&font, "Site web", &d.personne_morale.site_web);
 
-        c.write(&bold, 11.0, "Dirigeant déclaré");
-        c.champ(&font, "Nom", &d.dirigeant.nom);
-        c.champ(&font, "Prénoms", &d.dirigeant.prenoms);
-        c.champ(&font, "Père", &d.dirigeant.pere);
-        c.champ(&font, "Mère", &d.dirigeant.mere);
-        c.champ(&font, "Qualité", &d.dirigeant.qualite);
-        c.champ(&font, "Date de naissance", &d.dirigeant.date_naissance);
-        c.champ(&font, "Lieu de naissance", &d.dirigeant.lieu_naissance);
-        c.champ(&font, "Nationalité", &d.dirigeant.nationalite);
-        c.champ(&font, "Situation matrimoniale", &d.dirigeant.situation_matrimoniale);
-        c.champ(&font, "Conjoint(e)", &d.dirigeant.conjoint);
-        c.champ(&font, "Activité professionnelle déclarée", &d.dirigeant.activite_professionnelle);
-        c.champ(&font, "Employeur", &d.dirigeant.employeur);
-        c.write(
-            &font,
-            10.0,
-            &format!(
-                "Document d'identité : {} n° {}, valide du {} au {}, délivré par {}",
-                non_vide(&d.dirigeant.document.type_document),
-                non_vide(&d.dirigeant.document.numero),
-                non_vide(&d.dirigeant.document.valide_du),
-                non_vide(&d.dirigeant.document.valide_au),
-                non_vide(&d.dirigeant.document.delivre_par),
-            ),
-        );
-        c.space(3.0);
+        c.sous_titre(&bold, "Dirigeant déclaré");
+        c.champs_paire(&font, "Nom", &d.dirigeant.nom, "Prénom(s)", &d.dirigeant.prenoms);
+        c.champs_paire(&font, "Père", &d.dirigeant.pere, "Mère", &d.dirigeant.mere);
+        c.champs_paire(&font, "Qualité", &d.dirigeant.qualite, "Date de naissance", &d.dirigeant.date_naissance);
+        c.champs_paire(&font, "Lieu de naissance", &d.dirigeant.lieu_naissance, "Nationalité", &d.dirigeant.nationalite);
+        c.champs_paire(&font, "Situation matrimoniale", &d.dirigeant.situation_matrimoniale, "Conjoint(e)", &d.dirigeant.conjoint);
+        c.champs_paire(&font, "Activité professionnelle déclarée", &d.dirigeant.activite_professionnelle, "Employeur", &d.dirigeant.employeur);
+
+        c.sous_titre(&bold, "Document d'identité du dirigeant");
+        c.champs_paire(&font, "Type", &d.dirigeant.document.type_document, "N°", &d.dirigeant.document.numero);
+        c.champs_paire(&font, "Valide du", &d.dirigeant.document.valide_du, "au", &d.dirigeant.document.valide_au);
+        c.champ(&font, "Délivré par", &d.dirigeant.document.delivre_par);
     }
 
-    c.section(&bold, "Relations d'affaires");
-    c.write_wrapped(&font, 10.0, &format!("Éléments clés de la relation : {}", non_vide(&d.relations.elements_cles)), 106);
-    c.write(&font, 10.0, &format!("Type de client : {}", libelle_type_client(&d.relations.type_client)));
-    c.champ(&font, "Date d'entrée en relation", &d.relations.date_entree_relation);
-    c.champ(&font, "Date d'arrêt de la relation", &d.relations.date_arret_relation);
-    c.space(3.0);
-
-    c.section(&bold, "Personnes impliquées");
-    c.write(
+    c.sous_titre(&bold, "Relations d'affaires");
+    c.ligne_texte(&italic, 8.0, X_TEXTE, "Éléments clés de la relation (profil du client, patrimoine connu)");
+    c.paragraphe(&font, 8.5, non_vide(&d.relations.elements_cles));
+    c.espace(1.0);
+    let y_type = c.y;
+    c.texte(&font, 8.5, X_TEXTE, y_type, "Type de client :");
+    let mut x = X_TEXTE + largeur_approx("Type de client :", 8.5, false) + 4.0;
+    for (cle, libelle) in [
+        ("occasionnel", "Occasionnel"),
+        ("habituel", "Habituel"),
+        ("connu", "Connu du déclarant"),
+        ("termine", "Relation client terminée"),
+    ] {
+        x = c.case_inline(&font, x, y_type, d.relations.type_client == cle, libelle) + 3.0;
+    }
+    c.espace(5.0);
+    c.champs_paire(
         &font,
-        10.0,
-        &format!(
-            "Personnes physiques concernées : {} ({})   Personnes morales concernées : {} ({})",
-            if d.personnes_impliquees.personnes_physiques_concernees { "Oui" } else { "Non" },
-            non_vide(&d.personnes_impliquees.nombre_physiques),
-            if d.personnes_impliquees.personnes_morales_concernees { "Oui" } else { "Non" },
-            non_vide(&d.personnes_impliquees.nombre_morales),
-        ),
+        "Date d'entrée en relation",
+        &d.relations.date_entree_relation,
+        "Date d'arrêt de la relation",
+        &d.relations.date_arret_relation,
     );
-    if !d.personnes_impliquees.comptes.is_empty() {
-        c.write(&bold, 9.5, "Comptes (type — intitulé — numéro)");
-        for compte in &d.personnes_impliquees.comptes {
-            if compte.type_compte.trim().is_empty() && compte.intitule.trim().is_empty() && compte.numero_compte.trim().is_empty() {
-                continue;
-            }
-            c.write_wrapped(
-                &font,
-                9.5,
-                &format!("{} — {} — {}", non_vide(&compte.type_compte), non_vide(&compte.intitule), non_vide(&compte.numero_compte)),
-                112,
-            );
-        }
+    c.fermer_bloc();
+
+    // --- Identification de la personne (suite) -------------------------------
+    c.ouvrir_bloc("IDENTIFICATION DE LA PERSONNE (suite)");
+    c.sous_titre(&bold, "Personnes impliquées");
+    let y_pp = c.y;
+    c.texte(&font, 8.5, X_TEXTE, y_pp, "Personnes physiques concernées ?");
+    let x_pp = X_TEXTE + largeur_approx("Personnes physiques concernées ?", 8.5, false) + 4.0;
+    let suite = c.case_inline(&font, x_pp, y_pp, d.personnes_impliquees.personnes_physiques_concernees, "Oui");
+    c.case_inline(&font, suite + 3.0, y_pp, !d.personnes_impliquees.personnes_physiques_concernees, "Non");
+    c.texte(&font, 8.5, milieu + 30.0, y_pp, &format!("Nombre : {}", non_vide(&d.personnes_impliquees.nombre_physiques)));
+    c.espace(5.0);
+    let y_pm = c.y;
+    c.texte(&font, 8.5, X_TEXTE, y_pm, "Personnes morales concernées ?");
+    let x_pm = X_TEXTE + largeur_approx("Personnes morales concernées ?", 8.5, false) + 4.0;
+    let suite = c.case_inline(&font, x_pm, y_pm, d.personnes_impliquees.personnes_morales_concernees, "Oui");
+    c.case_inline(&font, suite + 3.0, y_pm, !d.personnes_impliquees.personnes_morales_concernees, "Non");
+    c.texte(&font, 8.5, milieu + 30.0, y_pm, &format!("Nombre : {}", non_vide(&d.personnes_impliquees.nombre_morales)));
+    c.espace(6.0);
+
+    let comptes: Vec<Vec<String>> = d
+        .personnes_impliquees
+        .comptes
+        .iter()
+        .filter(|compte| {
+            !(compte.type_compte.trim().is_empty()
+                && compte.intitule.trim().is_empty()
+                && compte.numero_compte.trim().is_empty())
+        })
+        .map(|compte| {
+            vec![
+                non_vide(&compte.type_compte).to_string(),
+                non_vide(&compte.intitule).to_string(),
+                non_vide(&compte.numero_compte).to_string(),
+            ]
+        })
+        .collect();
+    if !comptes.is_empty() {
+        c.tableau(
+            &font,
+            &bold,
+            &["Type de compte", "Intitulé", "Numéro de compte"],
+            &[45.0, 60.0, X_FIN - X_TEXTE - 105.0],
+            &comptes,
+        );
     }
-    c.write_wrapped(&font, 10.0, &format!("Liens existants entre les personnes impliquées : {}", non_vide(&d.personnes_impliquees.liens_existants)), 106);
-    c.write_wrapped(&font, 10.0, &format!("Autres informations : {}", non_vide(&d.personnes_impliquees.autres_informations)), 106);
-    c.space(3.0);
 
-    c.section(&bold, "Description / Analyse");
-    c.write(&italic, 8.5, "Décrire tous les éléments permettant d'identifier clairement le soupçon qui motive la déclaration.");
-    c.write_wrapped(&font, 10.0, &non_vide(&d.description_analyse).to_string(), 108);
-    c.space(4.0);
+    c.sous_titre(&bold, "Liens existants entre les personnes impliquées");
+    c.paragraphe(&font, 8.5, non_vide(&d.personnes_impliquees.liens_existants));
+    c.sous_titre(&bold, "Autres informations");
+    c.paragraphe(&font, 8.5, non_vide(&d.personnes_impliquees.autres_informations));
+    c.fermer_bloc();
 
-    c.write(&bold, 10.0, &format!("Fait à {}, le {}", non_vide(&d.fait_a), non_vide(&d.date_signature)));
-    c.write(&font, 10.0, "Signature du déclarant : ______________________________");
-
-    c.space(6.0);
-    c.write_wrapped(
+    // --- Description / Analyse ------------------------------------------------
+    c.espace(3.0);
+    c.assurer(30.0);
+    c.ligne_centree(&bold, 11.0, "DESCRIPTION/ANALYSE", true);
+    c.paragraphe_centre(
         &italic,
         8.0,
-        "Article 82, alinéa 1 et 2 de la loi 2018-17 : cette déclaration est confidentielle et ne peut être communiquée au propriétaire des sommes ou à l'auteur des opérations.",
-        128,
+        "(Décrire tous les éléments permettant d'identifier clairement le soupçon qui motive la déclaration)",
+        false,
     );
-    c.write(&font, 8.0, &format!("Alerte source : {}  ·  Identifiant export : {}", d.alerte_id, Uuid::new_v4()));
+    c.espace(2.0);
+    let haut_description = c.y + 4.5;
+    c.paragraphe(&font, 9.0, non_vide(&d.description_analyse));
+    c.espace(3.0);
+    c.cadre(MARGE_GAUCHE, c.y, PAGE_LARGEUR - MARGE_DROITE, haut_description, 0.5, gris(0.45));
+
+    // --- Signature -------------------------------------------------------------
+    c.espace(8.0);
+    c.assurer(26.0);
+    let y_signature = c.y;
+    c.texte(
+        &font,
+        9.5,
+        X_TEXTE,
+        y_signature,
+        &format!(
+            "Fait à {}, le {}",
+            non_vide(&d.fait_a),
+            non_vide(&d.date_signature)
+        ),
+    );
+    c.texte(&bold, 9.5, PAGE_LARGEUR - MARGE_DROITE - 52.0, y_signature, "Signature du déclarant");
+    c.cadre(
+        PAGE_LARGEUR - MARGE_DROITE - 55.0,
+        y_signature - 20.0,
+        PAGE_LARGEUR - MARGE_DROITE,
+        y_signature - 3.0,
+        0.5,
+        gris(0.45),
+    );
+    c.y = y_signature - 24.0;
+
+    // --- Mentions de bas de document ------------------------------------------
+    c.espace(3.0);
+    c.paragraphe(
+        &italic,
+        7.5,
+        "Article 82, alinéas 1 et 2 de la loi n°2018-17 : cette déclaration est confidentielle et ne peut être communiquée au propriétaire des sommes ou à l'auteur des opérations.",
+    );
+    c.ligne_texte(
+        &font,
+        7.0,
+        X_TEXTE,
+        &format!(
+            "Projet établi par {} ({}) le {} - Alerte source : {} - Identifiant export : {}",
+            actor.nom,
+            actor.role,
+            Utc::now().format("%d/%m/%Y à %H:%M"),
+            d.alerte_id,
+            Uuid::new_v4()
+        ),
+    );
+
+    numeroter_pages(&doc, &c.pages, &font);
 
     doc.save(&mut BufWriter::new(
         File::create(path).map_err(|error| format!("Impossible d'écrire le PDF : {error}"))?,
@@ -540,23 +733,74 @@ fn render_declaration_pdf(
     Ok(())
 }
 
-fn libelle_statut(statut: &str) -> &'static str {
-    match statut {
-        "executee" => "Exécutée(s)",
-        "a_executer" => "À exécuter",
-        "annulee" => "Annulée(s) par le client",
-        "refusee" => "Refusée(s) par l'organisme déclarant",
-        _ => "Non renseigné",
+/// En-tête officiel : armoiries de la République du Bénin à gauche, logo
+/// CENTIF à droite, aux proportions du formulaire papier.
+fn entete_officiel(c: &DeclarationCursor<'_>) -> Result<(), String> {
+    let banniere = printpdf::image_crate::load_from_memory(LOGO_REPUBLIQUE)
+        .map_err(|error| format!("En-tête République du Bénin illisible : {error}"))?;
+    let largeur_banniere = 80.0_f64;
+    Image::from_dynamic_image(&banniere).add_to_layer(
+        c.layer.clone(),
+        ImageTransform {
+            translate_x: Some(Mm(MARGE_GAUCHE as f32)),
+            translate_y: Some(Mm(270.2)),
+            dpi: Some((710.0 * 25.4 / largeur_banniere) as f32),
+            ..Default::default()
+        },
+    );
+
+    let centif = printpdf::image_crate::load_from_memory(LOGO_CENTIF)
+        .map_err(|error| format!("Logo CENTIF illisible : {error}"))?;
+    let largeur_centif = 24.0_f64;
+    Image::from_dynamic_image(&centif).add_to_layer(
+        c.layer.clone(),
+        ImageTransform {
+            translate_x: Some(Mm((PAGE_LARGEUR - MARGE_DROITE - largeur_centif) as f32)),
+            translate_y: Some(Mm(271.5)),
+            dpi: Some((197.0 * 25.4 / largeur_centif) as f32),
+            ..Default::default()
+        },
+    );
+    Ok(())
+}
+
+/// « Page i sur n » en pied de chaque page : le total n'est connu qu'une fois
+/// tout le document écrit, d'où ce passage final sur les pages conservées.
+fn numeroter_pages(
+    doc: &PdfDocumentReference,
+    pages: &[(PdfPageIndex, PdfLayerIndex)],
+    font: &IndirectFontRef,
+) {
+    let total = pages.len();
+    for (index, (page, layer)) in pages.iter().enumerate() {
+        let couche = doc.get_page(*page).get_layer(*layer);
+        let mention = format!("Page {} sur {}", index + 1, total);
+        couche.set_fill_color(gris(0.35));
+        couche.use_text(
+            &mention,
+            7.5,
+            Mm((PAGE_LARGEUR - MARGE_DROITE - largeur_approx(&mention, 7.5, false)) as f32),
+            Mm(9.0),
+            font,
+        );
+        couche.use_text(
+            "Déclaration de soupçon - CENTIF-BENIN",
+            7.5,
+            Mm(MARGE_GAUCHE as f32),
+            Mm(9.0),
+            font,
+        );
+        couche.set_fill_color(noir());
     }
 }
 
-fn libelle_type_client(type_client: &str) -> &'static str {
-    match type_client {
-        "occasionnel" => "Occasionnel",
-        "habituel" => "Habituel",
-        "connu" => "Connu du déclarant",
-        "termine" => "Relation client terminée",
-        _ => "Non renseigné",
+/// N'affiche la date du statut que sur la case effectivement cochée : le
+/// formulaire papier a une date par statut, pas une date commune.
+fn si_statut(statut: &str, attendu: &str, date: &str) -> String {
+    if statut == attendu {
+        date.to_string()
+    } else {
+        "....../....../......".to_string()
     }
 }
 
@@ -586,90 +830,427 @@ fn indices_liste(i: &IndicesSoupcon) -> Vec<(bool, &'static str)> {
     ]
 }
 
-/// Même curseur que celui de `fiche_analyse.rs`, dupliqué à dessein : chaque
-/// module d'export reste indépendant, remplaçable sans toucher aux autres.
+/// Bloc encadré en cours d'écriture : on ne connaît la hauteur du cadre
+/// qu'une fois son contenu posé, donc le cadre et sa bande d'intitulé sont
+/// tracés après coup, à la fermeture du bloc (ou à la rupture de page, qui
+/// referme le cadre en bas de page et le rouvre en haut de la suivante).
+struct BlocOuvert {
+    intitule: String,
+    haut: f64,
+}
+
+/// Curseur de mise en page du formulaire. Propre à ce module : la fiche
+/// d'analyse a le sien, chaque export reste remplaçable sans toucher aux
+/// autres.
 struct DeclarationCursor<'a> {
     doc: &'a PdfDocumentReference,
     layer: PdfLayerReference,
+    /// Toutes les pages créées, pour numéroter « Page i sur n » à la fin,
+    /// quand le total est enfin connu.
+    pages: Vec<(PdfPageIndex, PdfLayerIndex)>,
+    /// Police des intitulés portés par les bandes verticales, conservée ici
+    /// parce que le cadre est tracé après son contenu, hors du fil d'écriture.
+    police_bande: IndirectFontRef,
     y: f64,
-    page_height: f64,
-    margin_left: f64,
-    margin_bottom: f64,
+    bloc: Option<BlocOuvert>,
 }
 
 impl<'a> DeclarationCursor<'a> {
-    fn new(doc: &'a PdfDocumentReference, page: printpdf::PdfPageIndex, layer: printpdf::PdfLayerIndex) -> Self {
+    fn new(
+        doc: &'a PdfDocumentReference,
+        page: PdfPageIndex,
+        layer: PdfLayerIndex,
+        police_bande: IndirectFontRef,
+    ) -> Self {
         Self {
             doc,
             layer: doc.get_page(page).get_layer(layer),
-            y: 279.0,
-            page_height: 297.0,
-            margin_left: 18.0,
-            margin_bottom: 18.0,
+            pages: vec![(page, layer)],
+            police_bande,
+            y: PAGE_HAUTEUR - 12.0,
+            bloc: None,
         }
     }
 
-    fn nouvelle_page_si_necessaire(&mut self, hauteur_ligne: f64) {
-        if self.y - hauteur_ligne < self.margin_bottom {
-            let (page, layer) = self.doc.add_page(Mm(210.0), Mm(297.0), "Déclaration (suite)");
-            self.layer = self.doc.get_page(page).get_layer(layer);
-            self.y = self.page_height - 18.0;
+    // --- primitives de dessin ------------------------------------------------
+
+    fn ligne(&self, x1: f64, y1: f64, x2: f64, y2: f64, epaisseur: f32, couleur: Color) {
+        self.layer.set_outline_color(couleur);
+        self.layer.set_outline_thickness(epaisseur);
+        self.layer.add_line(Line {
+            points: vec![
+                (Point::new(Mm(x1 as f32), Mm(y1 as f32)), false),
+                (Point::new(Mm(x2 as f32), Mm(y2 as f32)), false),
+            ],
+            is_closed: false,
+        });
+    }
+
+    fn ligne_pointillee(&self, x1: f64, x2: f64, y: f64, couleur: Color) {
+        self.layer.set_line_dash_pattern(LineDashPattern {
+            dash_1: Some(1),
+            gap_1: Some(2),
+            ..Default::default()
+        });
+        self.ligne(x1, y, x2, y, 0.3, couleur);
+        self.layer.set_line_dash_pattern(LineDashPattern::default());
+    }
+
+    fn cadre(&self, x1: f64, y1: f64, x2: f64, y2: f64, epaisseur: f32, couleur: Color) {
+        self.layer.set_outline_color(couleur);
+        self.layer.set_outline_thickness(epaisseur);
+        self.layer.add_rect(
+            Rect::new(Mm(x1 as f32), Mm(y1 as f32), Mm(x2 as f32), Mm(y2 as f32))
+                .with_mode(PaintMode::Stroke),
+        );
+    }
+
+    fn pave(&self, x1: f64, y1: f64, x2: f64, y2: f64, couleur: Color) {
+        self.layer.set_fill_color(couleur);
+        self.layer.add_rect(
+            Rect::new(Mm(x1 as f32), Mm(y1 as f32), Mm(x2 as f32), Mm(y2 as f32))
+                .with_mode(PaintMode::Fill),
+        );
+        self.layer.set_fill_color(noir());
+    }
+
+    fn texte(&self, font: &IndirectFontRef, taille: f32, x: f64, y: f64, contenu: &str) {
+        self.layer
+            .use_text(clean_pdf_text(contenu), taille, Mm(x as f32), Mm(y as f32), font);
+    }
+
+    fn texte_couleur(
+        &self,
+        font: &IndirectFontRef,
+        taille: f32,
+        x: f64,
+        y: f64,
+        contenu: &str,
+        couleur: Color,
+    ) {
+        self.layer.set_fill_color(couleur);
+        self.texte(font, taille, x, y, contenu);
+        self.layer.set_fill_color(noir());
+    }
+
+    /// Texte tourné à 90° : l'intitulé des blocs, posé dans leur bande
+    /// verticale comme sur le formulaire papier.
+    fn texte_vertical(&self, font: &IndirectFontRef, taille: f32, x: f64, y: f64, contenu: &str, couleur: Color) {
+        self.layer.begin_text_section();
+        self.layer.set_fill_color(couleur);
+        self.layer.set_font(font, taille);
+        self.layer.set_text_matrix(TextMatrix::TranslateRotate(
+            Mm(x as f32).into_pt(),
+            Mm(y as f32).into_pt(),
+            90.0,
+        ));
+        self.layer.write_text(clean_pdf_text(contenu), font);
+        self.layer.end_text_section();
+        self.layer.set_fill_color(noir());
+    }
+
+    // --- flux vertical -------------------------------------------------------
+
+    fn espace(&mut self, valeur: f64) {
+        self.y -= valeur;
+    }
+
+    fn assurer(&mut self, hauteur: f64) {
+        if self.y - hauteur < MARGE_BAS {
+            self.nouvelle_page();
         }
     }
 
-    fn write(&mut self, font: &IndirectFontRef, size: f32, text: &str) {
-        let hauteur = f64::from(size) * 0.47;
-        self.nouvelle_page_si_necessaire(hauteur);
-        self.layer.use_text(clean_pdf_text(text), size, Mm(self.margin_left as f32), Mm(self.y as f32), font);
+    fn nouvelle_page(&mut self) {
+        let intitule = self.bloc.as_ref().map(|b| b.intitule.clone());
+        if intitule.is_some() {
+            // Referme proprement le cadre en bas de la page qu'on quitte.
+            self.fermer_cadre(MARGE_BAS);
+        }
+        let (page, layer) = self
+            .doc
+            .add_page(Mm(PAGE_LARGEUR as f32), Mm(PAGE_HAUTEUR as f32), "Déclaration (suite)");
+        self.pages.push((page, layer));
+        self.layer = self.doc.get_page(page).get_layer(layer);
+        self.y = PAGE_HAUTEUR - 16.0;
+        if let Some(intitule) = intitule {
+            self.bloc = Some(BlocOuvert {
+                intitule,
+                haut: self.y,
+            });
+            self.y -= PADDING + 1.0;
+        }
+    }
+
+    /// Écrit une ligne de texte simple et descend d'autant.
+    fn ligne_texte(&mut self, font: &IndirectFontRef, taille: f32, x: f64, contenu: &str) {
+        let hauteur = f64::from(taille) * 0.47;
+        self.assurer(hauteur);
+        self.texte(font, taille, x, self.y, contenu);
         self.y -= hauteur;
     }
 
-    fn write_wrapped(&mut self, font: &IndirectFontRef, size: f32, text: &str, max_chars: usize) {
-        for line in wrap_text(text, max_chars) {
-            self.write(font, size, &line);
+    fn ligne_centree(&mut self, font: &IndirectFontRef, taille: f32, contenu: &str, gras: bool) {
+        let x = (PAGE_LARGEUR - largeur_approx(contenu, taille, gras)) / 2.0;
+        self.ligne_texte(font, taille, x.max(MARGE_GAUCHE), contenu);
+    }
+
+    fn paragraphe(&mut self, font: &IndirectFontRef, taille: f32, contenu: &str) {
+        for ligne in couper_largeur(contenu, taille, X_FIN - X_TEXTE, false) {
+            self.ligne_texte(font, taille, X_TEXTE, &ligne);
         }
     }
 
-    fn section(&mut self, font: &IndirectFontRef, title: &str) {
-        self.space(3.5);
-        self.write(font, 12.0, title);
-        self.space(1.0);
+    fn paragraphe_centre(&mut self, font: &IndirectFontRef, taille: f32, contenu: &str, gras: bool) {
+        let largeur = PAGE_LARGEUR - MARGE_GAUCHE - MARGE_DROITE - 24.0;
+        for ligne in couper_largeur(contenu, taille, largeur, gras) {
+            self.ligne_centree(font, taille, &ligne, gras);
+        }
     }
 
+    // --- éléments de formulaire ---------------------------------------------
+
+    fn ouvrir_bloc(&mut self, intitule: &str) {
+        self.espace(4.0);
+        self.assurer(18.0);
+        self.bloc = Some(BlocOuvert {
+            intitule: intitule.to_string(),
+            haut: self.y,
+        });
+        self.y -= PADDING + 1.0;
+    }
+
+    /// Trace le cadre du bloc courant jusqu'à `bas`, avec sa bande d'intitulé.
+    fn fermer_cadre(&mut self, bas: f64) {
+        let Some(bloc) = self.bloc.as_ref() else {
+            return;
+        };
+        let haut = bloc.haut;
+        let droite = PAGE_LARGEUR - MARGE_DROITE;
+        let bande_droite = MARGE_GAUCHE + BANDE_LARGEUR;
+
+        self.pave(MARGE_GAUCHE, bas, bande_droite, haut, encre_foncee());
+        self.cadre(MARGE_GAUCHE, bas, droite, haut, 0.6, encre_foncee());
+
+        // Intitulé vertical, réduit si le bloc est trop court pour l'accueillir.
+        // `hauteur_minimale_bloc` garantit par ailleurs qu'il reste lisible :
+        // ici on ne descend que pour absorber le reste.
+        let hauteur_disponible = haut - bas - 4.0;
+        let mut taille = 8.0_f32;
+        while taille > TAILLE_INTITULE_MIN && largeur_approx(&bloc.intitule, taille, true) > hauteur_disponible {
+            taille -= 0.25;
+        }
+        let longueur = largeur_approx(&bloc.intitule, taille, true);
+        let depart = (bas + (haut - bas - longueur) / 2.0).max(bas + 1.0);
+        let intitule = bloc.intitule.clone();
+        self.texte_vertical(
+            &self.police_bande.clone(),
+            taille,
+            bande_droite - 1.6,
+            depart,
+            &intitule,
+            gris(1.0),
+        );
+    }
+
+    fn fermer_bloc(&mut self) {
+        let Some(bloc) = self.bloc.as_ref() else {
+            return;
+        };
+        // Un bloc court ne doit pas écraser son intitulé vertical : on lui
+        // laisse au minimum la hauteur nécessaire pour l'écrire lisiblement.
+        // Le blanc qui en résulte est celui du formulaire papier, où chaque
+        // bloc occupe une bande de hauteur fixe.
+        let minimum = hauteur_minimale_bloc(&bloc.intitule);
+        let bas = (self.y - PADDING).min(bloc.haut - minimum);
+        self.fermer_cadre(bas);
+        self.bloc = None;
+        self.y = bas - 1.0;
+    }
+
+    /// Champ « Libellé : valeur » posé sur un filet pointillé, comme les
+    /// lignes de pointillés à remplir du formulaire papier.
     fn champ(&mut self, font: &IndirectFontRef, label: &str, valeur: &str) {
-        self.write(font, 10.0, &format!("{label} : {}", non_vide(valeur)));
+        self.champ_largeur(font, label, valeur, X_TEXTE, X_FIN);
     }
 
+    fn champ_largeur(&mut self, font: &IndirectFontRef, label: &str, valeur: &str, x: f64, x_fin: f64) {
+        let taille = 9.0_f32;
+        let hauteur = 5.0;
+        self.assurer(hauteur);
+        let libelle = format!("{label} : ");
+        self.texte(font, taille, x, self.y, &libelle);
+        let x_valeur = x + largeur_approx(&libelle, taille, false);
+        // Une valeur plus large que la colonne continue sur la ligne suivante :
+        // sur une déclaration, aucune valeur saisie ne doit disparaître au
+        // rognage, surtout pas une adresse ou une activité déclarée.
+        for (index, ligne) in couper_largeur(non_vide(valeur), taille, x_fin - x_valeur, false)
+            .iter()
+            .enumerate()
+        {
+            if index > 0 {
+                self.assurer(hauteur);
+            }
+            let depart = if index == 0 { x_valeur } else { x + 3.0 };
+            self.texte(font, taille, depart, self.y, ligne);
+            let fin_texte = depart + largeur_approx(ligne, taille, false);
+            if fin_texte + 2.0 < x_fin {
+                self.ligne_pointillee(fin_texte + 1.0, x_fin, self.y - 1.2, gris(0.65));
+            }
+            self.y -= hauteur;
+        }
+    }
+
+    /// Deux champs sur la même ligne, comme les colonnes du formulaire.
+    fn champs_paire(
+        &mut self,
+        font: &IndirectFontRef,
+        label_a: &str,
+        valeur_a: &str,
+        label_b: &str,
+        valeur_b: &str,
+    ) {
+        let milieu = X_TEXTE + (X_FIN - X_TEXTE) / 2.0;
+        let y_depart = self.y;
+        self.champ_largeur(font, label_a, valeur_a, X_TEXTE, milieu - 3.0);
+        let y_apres = self.y;
+        // Le second champ s'écrit sur la même ligne : on remonte, on écrit,
+        // puis on repart de la ligne suivante.
+        if (y_depart - y_apres - 5.0).abs() < 0.001 {
+            self.y = y_depart;
+            self.champ_largeur(font, label_b, valeur_b, milieu, X_FIN);
+        } else {
+            // Une rupture de page a eu lieu entre les deux : le second champ
+            // prend simplement la ligne suivante, plutôt que d'être écrit
+            // sur une page qu'on a quittée.
+            self.champ_largeur(font, label_b, valeur_b, X_TEXTE, milieu - 3.0);
+        }
+    }
+
+    /// Case à cocher dessinée (Helvetica n'a pas de glyphe ☐/☒), suivie de
+    /// son libellé sur autant de lignes que nécessaire.
     fn case(&mut self, font: &IndirectFontRef, cochee: bool, libelle: &str) {
-        let marque = if cochee { "[x]" } else { "[ ]" };
-        self.write_wrapped(font, 9.5, &format!("{marque} {libelle}"), 112);
+        let taille = 8.5_f32;
+        let cote = 2.6;
+        let x_libelle = X_TEXTE + cote + 2.0;
+        let lignes = couper_largeur(libelle, taille, X_FIN - x_libelle, false);
+        let hauteur_ligne = f64::from(taille) * 0.47;
+        self.assurer(hauteur_ligne * lignes.len() as f64);
+
+        let y_case = self.y - 0.4;
+        self.cadre(X_TEXTE, y_case, X_TEXTE + cote, y_case + cote, 0.5, gris(0.25));
+        if cochee {
+            let m = 0.55;
+            self.ligne(X_TEXTE + m, y_case + m, X_TEXTE + cote - m, y_case + cote - m, 0.7, encre_foncee());
+            self.ligne(X_TEXTE + m, y_case + cote - m, X_TEXTE + cote - m, y_case + m, 0.7, encre_foncee());
+        }
+        for ligne in &lignes {
+            self.ligne_texte(font, taille, x_libelle, ligne);
+        }
     }
 
-    fn space(&mut self, value: f64) {
-        self.y -= value;
+    /// Case à cocher courte, utilisée en ligne (« Oui » / « Non »).
+    fn case_inline(&mut self, font: &IndirectFontRef, x: f64, y: f64, cochee: bool, libelle: &str) -> f64 {
+        let cote = 2.6;
+        self.cadre(x, y - 0.4, x + cote, y - 0.4 + cote, 0.5, gris(0.25));
+        if cochee {
+            let m = 0.55;
+            self.ligne(x + m, y - 0.4 + m, x + cote - m, y - 0.4 + cote - m, 0.7, encre_foncee());
+            self.ligne(x + m, y - 0.4 + cote - m, x + cote - m, y - 0.4 + m, 0.7, encre_foncee());
+        }
+        self.texte(font, 8.5, x + cote + 1.5, y, libelle);
+        x + cote + 2.5 + largeur_approx(libelle, 8.5, false)
+    }
+
+    /// Intitulé de sous-partie à l'intérieur d'un bloc (« Dirigeant déclaré »,
+    /// « Document d'identité »...), souligné comme sur le formulaire.
+    fn sous_titre(&mut self, font: &IndirectFontRef, libelle: &str) {
+        self.espace(1.5);
+        // Un sous-titre seul en bas de page, avec son contenu sur la suivante,
+        // se lit mal : on réserve de quoi l'accompagner d'au moins deux lignes.
+        self.assurer(18.0);
+        self.texte_couleur(font, 9.0, X_TEXTE, self.y, libelle, encre_foncee());
+        let largeur = largeur_approx(libelle, 9.0, true);
+        self.ligne(X_TEXTE, self.y - 1.3, X_TEXTE + largeur, self.y - 1.3, 0.5, encre_foncee());
+        self.y -= 5.5;
+    }
+
+    /// Tableau à filets, pour « Supports utilisés » et la liste des comptes.
+    fn tableau(
+        &mut self,
+        font: &IndirectFontRef,
+        gras: &IndirectFontRef,
+        entetes: &[&str],
+        largeurs: &[f64],
+        lignes: &[Vec<String>],
+    ) {
+        let hauteur_ligne = 5.2;
+        self.assurer(hauteur_ligne * 2.0);
+
+        let dessiner_ligne = |curseur: &Self, y: f64, cellules: &[String], police: &IndirectFontRef, fond: bool| {
+            let mut x = X_TEXTE;
+            if fond {
+                curseur.pave(X_TEXTE, y - 1.4, X_FIN, y + 3.4, gris(0.90));
+            }
+            for (index, cellule) in cellules.iter().enumerate() {
+                let largeur = largeurs.get(index).copied().unwrap_or(30.0);
+                let mut contenu = cellule.clone();
+                while largeur_approx(&contenu, 8.0, false) > largeur - 2.4 && contenu.chars().count() > 1 {
+                    contenu.pop();
+                }
+                if contenu.chars().count() < cellule.chars().count() {
+                    contenu.push('.');
+                }
+                curseur.texte(police, 8.0, x + 1.2, y, &contenu);
+                x += largeur;
+            }
+            curseur.cadre(X_TEXTE, y - 1.4, X_FIN, y + 3.4, 0.4, gris(0.45));
+            let mut separateur = X_TEXTE;
+            for largeur in largeurs.iter().take(largeurs.len().saturating_sub(1)) {
+                separateur += largeur;
+                curseur.ligne(separateur, y - 1.4, separateur, y + 3.4, 0.4, gris(0.45));
+            }
+        };
+
+        let entetes_texte: Vec<String> = entetes.iter().map(|e| (*e).to_string()).collect();
+        dessiner_ligne(self, self.y, &entetes_texte, gras, true);
+        self.y -= hauteur_ligne;
+
+        for ligne in lignes {
+            self.assurer(hauteur_ligne);
+            dessiner_ligne(self, self.y, ligne, font, false);
+            self.y -= hauteur_ligne;
+        }
     }
 }
 
-fn wrap_text(text: &str, max_chars: usize) -> Vec<String> {
-    let mut lines = Vec::new();
-    for paragraphe in text.split('\n') {
-        let mut current = String::new();
-        for word in paragraphe.split_whitespace() {
-            if current.len() + word.len() + 1 > max_chars && !current.is_empty() {
-                lines.push(current);
-                current = String::new();
+/// Découpe un texte en lignes qui tiennent dans `largeur_max` millimètres,
+/// mesurées avec les métriques réelles de la police. Un mot plus long que la
+/// largeur disponible est laissé tel quel sur sa ligne plutôt que coupé : sur
+/// un formulaire, une référence tronquée serait pire qu'une ligne trop longue.
+fn couper_largeur(texte: &str, taille: f32, largeur_max: f64, gras: bool) -> Vec<String> {
+    let mut lignes = Vec::new();
+    for paragraphe in texte.split('\n') {
+        let mut courante = String::new();
+        for mot in paragraphe.split_whitespace() {
+            let candidate = if courante.is_empty() {
+                mot.to_string()
+            } else {
+                format!("{courante} {mot}")
+            };
+            if largeur_approx(&candidate, taille, gras) > largeur_max && !courante.is_empty() {
+                lignes.push(std::mem::take(&mut courante));
+                courante.push_str(mot);
+            } else {
+                courante = candidate;
             }
-            if !current.is_empty() {
-                current.push(' ');
-            }
-            current.push_str(word);
         }
-        lines.push(current);
+        lignes.push(courante);
     }
-    if lines.is_empty() {
-        lines.push(String::new());
+    if lignes.is_empty() {
+        lignes.push(String::new());
     }
-    lines
+    lignes
 }
 
 fn clean_pdf_text(text: &str) -> String {
