@@ -1,0 +1,12 @@
+account_number;owner_identifier;owner_name;party_type;opened_at;status
+CF-900001;9990000001;HOUNKPATIN Comlan;personne physique;2023-03-14;actif
+CF-900002;9990000002;AGOSSOU Rachelle;personne physique;2022-11-02;actif
+CF-900003;9990000003;KPADONOU Sèna;personne physique;2024-01-20;actif
+CF-900004;9990000004;DJOSSOU Mahougnon;personne physique;2021-06-08;actif
+CF-900005;9990000005;ZINSOU Firmin;personne physique;2025-02-17;actif
+CF-900006;9990000006;GNONLONFOUN Bernadette;personne physique;2020-09-30;actif
+CF-900007;9990000007;SOGLO Ablawa;personne physique;2024-07-05;actif
+CF-900008;9990000008;ASSOGBA Codjo;personne physique;2019-12-11;fermé
+CF-900009;RCCM-FICTIF-0001;ETS TCHIBOZO ET FILS;personne morale;2023-05-22;actif
+CF-900010;RCCM-FICTIF-0002;COOPERATIVE MARAICHERE DE SEME;personne morale;2022-04-01;actif
+CF-900011;9990000001;HOUNKPATIN Comlan;personne physique;2025-08-19;actif
