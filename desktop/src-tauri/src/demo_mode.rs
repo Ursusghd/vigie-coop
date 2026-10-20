@@ -19,11 +19,21 @@ pub fn donnees_demo_actives() -> bool {
 fn interpreter(valeur: Option<&str>) -> bool {
     match valeur {
         None => true,
-        Some(valeur) => !matches!(
-            valeur.trim().to_lowercase().as_str(),
-            "0" | "false" | "non"
-        ),
+        Some(valeur) => !matches!(normaliser(valeur).as_str(), "0" | "false" | "non"),
     }
+}
+
+/// Casse et espaces ignorés : même lecture pour toutes les variables
+/// d'environnement oui/non de VIGIE-Coop.
+fn normaliser(valeur: &str) -> String {
+    valeur.trim().to_lowercase()
+}
+
+/// Lecture d'une option désactivée par défaut (par exemple
+/// `VIGIE_API_RESEAU`, voir api.rs) : `true` seulement si la valeur est
+/// "1", "true" ou "oui". Absente ou toute autre valeur : `false`.
+pub fn est_affirmatif(valeur: Option<&str>) -> bool {
+    valeur.is_some_and(|valeur| matches!(normaliser(valeur).as_str(), "1" | "true" | "oui"))
 }
 
 #[cfg(test)]

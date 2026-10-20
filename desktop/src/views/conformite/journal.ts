@@ -25,6 +25,7 @@ const LIBELLES: Record<string, string> = {
   modification_regle_locale: "Modification d'une règle locale",
   statut_regle_locale: "Statut d'une règle locale",
   configuration_assistant: "Configuration de l'assistant",
+  renouvellement_jeton_api: "Renouvellement du jeton mobile",
   import_core_banking: "Import core banking",
   import_liste_onu: "Import de la liste ONU",
   export_rapport_alerte: "Export du rapport d'alerte",

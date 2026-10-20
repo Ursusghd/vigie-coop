@@ -10,29 +10,41 @@ info:
   summary: Lecture seule des correspondances de sanctions en attente de décision.
   description: |
     Serveur HTTP (Axum) démarré automatiquement en tâche de fond par
-    l'application desktop VIGIE-Coop (desktop/src-tauri/src/lib.rs:519-536).
+    l'application desktop VIGIE-Coop (desktop/src-tauri/src/lib.rs:910-933).
     Il sert à l'application mobile de l'agent de conformité les
     correspondances de **sanctions** encore en attente de décision.
 
     Portée volontairement limitée : ni profilage comportemental, ni règles
-    locales, ni statuts PPE, ni écriture (desktop/src-tauri/src/api.rs:23-28,
-    48-49, 155-159).
+    locales, ni statuts PPE, ni écriture (desktop/src-tauri/src/api.rs:25-30,
+    65-66, 312-316).
 
     Authentification : jeton d'appairage transmis dans l'en-tête
     `x-vigie-token`, obligatoire sur `/api/sanctions`, absent sur
-    `/api/sante` (api.rs:129-139). Le jeton est conservé dans
-    `<répertoire de données>/api-token.txt` sur le poste (api.rs:44-46, 52).
+    `/api/sante` (api.rs:276-286). Le jeton est conservé dans
+    `<répertoire de données>/api-token.txt` sur le poste (api.rs:49-54, 69),
+    en mode 0600 sous Unix, et renouvelable sans redémarrage depuis le
+    desktop (commande Tauri `renouveler_jeton_api`).
 
-    Limites de sécurité : transport HTTP non chiffré, écoute sur toutes les
-    interfaces (0.0.0.0), CORS ouvert à toute origine. Voir docs/API.md.
+    Écoute : `127.0.0.1:4737` par défaut, donc injoignable depuis le
+    mobile ; `0.0.0.0:4737` (toutes les interfaces) seulement si le desktop
+    est démarré avec `VIGIE_API_RESEAU=1` (ou `true`, `oui`)
+    (api.rs:209-222, 288-301).
+
+    CORS : méthode `GET` et en-tête `x-vigie-token` seulement ; origine
+    ouverte, la PWA n'ayant pas d'adresse fixe (api.rs:262-274).
+
+    Limites de sécurité : transport HTTP non chiffré, origine CORS ouverte.
+    Voir docs/API.md.
 servers:
   - url: http://{adresseDuPoste}:4737
-    description: Poste de conformité (port fixe, api.rs:51 et 141).
+    description: Poste de conformité (port fixe, api.rs:68 et 219-222).
     variables:
       adresseDuPoste:
         default: localhost
         description: |
-          Adresse IP ou nom du poste desktop joignable par le mobile
+          `localhost` (ou 127.0.0.1) depuis le poste lui-même, seul cas
+          joignable par défaut. Avec `VIGIE_API_RESEAU=1` : adresse IP ou
+          nom du poste desktop joignable par le mobile
           (adresse locale sur le Wi-Fi de l'agence, ou adresse exposée par
           l'institution via tunnel, VPN ou reverse proxy).
 tags:
@@ -48,8 +60,8 @@ paths:
       summary: Vérifier que le poste répond
       description: |
         Route publique : le mobile doit pouvoir vérifier que le poste répond
-        avant de connaître le jeton (api.rs:133-136). Réponse constante
-        (api.rs:151-153).
+        avant de connaître le jeton (api.rs:280-283). Réponse constante
+        (api.rs:308-310).
       security: []
       responses:
         '200':
@@ -70,10 +82,10 @@ paths:
       summary: Lister les correspondances de sanctions en attente de décision
       description: |
         Renvoie uniquement les correspondances dont `typeListe` vaut
-        `sanction` et dont `decision` est nulle (filtre api.rs:160-167).
+        `sanction` et dont `decision` est nulle (filtre api.rs:317-323).
         Ordre hérité de la requête SQL : similarité décroissante
         (identity.rs:1890-1899). Aucun paramètre, aucune pagination ;
-        le filtre par Coopec n'est pas utilisé (`None`, api.rs:161).
+        le filtre par Coopec n'est pas utilisé (`None`, api.rs:318).
       security:
         - jetonAppairage: []
       responses:
@@ -140,7 +152,9 @@ paths:
         '401':
           description: |
             En-tête `x-vigie-token` absent ou différent du jeton du poste
-            (api.rs:83-95). Message constant.
+            (api.rs:224-239), comparaison en temps constant. Un jeton
+            renouvelé depuis le desktop rend l'ancien invalide aussitôt.
+            Message constant.
           content:
             application/json:
               schema:
@@ -153,7 +167,7 @@ paths:
           description: |
             Échec de lecture de la base identité (verrou, SQL, ou champs_json
             illisible) ; le message d'erreur interne est renvoyé tel quel
-            (api.rs:102-104, 169).
+            (api.rs:246-248, 326).
           content:
             application/json:
               schema:
@@ -170,14 +184,17 @@ components:
       in: header
       name: x-vigie-token
       description: |
-        Jeton d'appairage de 64 caractères hexadécimaux (deux UUID v4 au
-        format simple concaténés, api.rs:77), généré au premier démarrage et
-        conservé dans `<répertoire de données>/api-token.txt` (api.rs:69-81).
-        Comparaison exacte avec la valeur de l'en-tête (api.rs:84-89).
+        Jeton d'appairage de 64 caractères hexadécimaux (32 octets du
+        générateur aléatoire du système, api.rs:152-158), généré au premier
+        démarrage et conservé dans `<répertoire de données>/api-token.txt`
+        (api.rs:196-207). Comparaison exacte en temps constant avec la
+        valeur de l'en-tête (HMAC-SHA-256, ring::hmac::verify,
+        api.rs:84-107). Renouvelable par la conformité depuis le desktop
+        (commande Tauri `renouveler_jeton_api`), sans redémarrage.
   schemas:
     Sante:
       type: object
-      description: Corps construit par serde_json::json! (api.rs:152).
+      description: Corps construit par serde_json::json! (api.rs:309).
       required: [statut, application]
       additionalProperties: false
       properties:
@@ -189,7 +206,7 @@ components:
           const: VIGIE-Coop
     ErreurApi:
       type: object
-      description: Struct ErreurApi (api.rs:97-100), sans renommage serde.
+      description: Struct ErreurApi (api.rs:241-244), sans renommage serde.
       required: [erreur]
       additionalProperties: false
       properties:
@@ -280,7 +297,7 @@ components:
           type: string
           description: |
             `sanction` ou `ppe` dans la struct ; cette route ne renvoie que
-            `sanction` (api.rs:165).
+            `sanction` (api.rs:322).
           const: sanction
         source:
           type: string
@@ -306,7 +323,7 @@ components:
         decision:
           type: [string, 'null']
           enum: [confirmee, ecartee, null]
-          description: Toujours null sur cette route (filtre api.rs:165) ; valeurs possibles en base selon la migration 004.
+          description: Toujours null sur cette route (filtre api.rs:322) ; valeurs possibles en base selon la migration 004.
         decisionMotif:
           type: [string, 'null']
           description: Motif de la décision ; attendu null pour une correspondance non décidée (À vérifier).

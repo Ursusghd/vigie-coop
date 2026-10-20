@@ -836,6 +836,24 @@ fn clear_ai_conversation(
     state.clear_conversation(&actor, &conversation_id)
 }
 
+/// Remplace le jeton d'appairage de l'API mobile (après la perte d'un
+/// téléphone appairé, le départ d'un agent, ou par simple hygiène) : le
+/// serveur déjà démarré refuse l'ancien jeton dès la requête suivante, sans
+/// redémarrage. Renvoie le CHEMIN du fichier qui contient le nouveau jeton,
+/// jamais sa valeur, et le journal d'audit ne trace que l'action : un jeton
+/// écrit dans le journal ou renvoyé à l'interface finirait affiché ou exporté.
+#[tauri::command]
+fn renouveler_jeton_api(
+    auth: State<'_, AuthState>,
+    journal: State<'_, JournalState>,
+    jeton: State<'_, api::ApiJetonState>,
+) -> Result<String, String> {
+    let acteur = auth.exiger_conformite()?;
+    let chemin = jeton.renouveler()?;
+    journal.tracer(&acteur, "renouvellement_jeton_api", "api", "")?;
+    Ok(chemin.display().to_string())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -899,10 +917,15 @@ pub fn run() {
             let api_identity = Arc::clone(&identity_state);
             let api_profilage = Arc::clone(&profilage_state);
             let api_regles = Arc::clone(&regles_state);
-            let api_repertoire_donnees = app_data_dir.clone();
+            // Jeton d'appairage lu (ou créé) ici, avant le serveur : la
+            // commande `renouveler_jeton_api` et le serveur partagent le même
+            // état, d'où une rotation sans redémarrage.
+            let api_jeton = api::ApiJetonState::open(&app_data_dir)
+                .map_err(|error| format!("Initialisation du jeton d'appairage impossible : {error}"))?;
+            app.manage(api_jeton.clone());
             tauri::async_runtime::spawn(async move {
                 if let Err(error) =
-                    api::demarrer(api_identity, api_profilage, api_regles, api_repertoire_donnees).await
+                    api::demarrer(api_identity, api_profilage, api_regles, api_jeton).await
                 {
                     eprintln!("API réseau locale indisponible : {error}");
                 }
@@ -933,6 +956,7 @@ pub fn run() {
             accuser_lecture_alerte,
             lister_journal,
             verifier_journal,
+            renouveler_jeton_api,
             get_network,
             list_network_parties,
             refresh_network_projection,

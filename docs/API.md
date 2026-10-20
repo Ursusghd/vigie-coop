@@ -10,60 +10,60 @@ relatifs à la racine du dépôt). Les données d'exemple sont fictives.
 Le poste desktop (Tauri 2) démarre en tâche de fond un petit serveur HTTP
 (Axum) qui donne à l'application mobile de l'agent de conformité un accès en
 **lecture seule** aux correspondances de sanctions détectées sur le poste
-(`desktop/src-tauri/src/api.rs:16-21`, démarrage dans
-`desktop/src-tauri/src/lib.rs:519-536`). Le serveur n'a pas de logique
+(`desktop/src-tauri/src/api.rs:18-23`, démarrage dans
+`desktop/src-tauri/src/lib.rs:910-933`). Le serveur n'a pas de logique
 métier propre : la route appelle `IdentityState::list_sanctions_matches`,
-la même fonction que la commande Tauri du même nom (`api.rs:161`,
-`lib.rs:110-115`).
+la même fonction que la commande Tauri du même nom (`api.rs:318`,
+`lib.rs:161-169`).
 
 Un échec de démarrage (port occupé, par exemple) est seulement journalisé
-et n'empêche pas l'application desktop de fonctionner (`api.rs:106-108`,
-`lib.rs:531-535`).
+et n'empêche pas l'application desktop de fonctionner (`api.rs:250-252`,
+`lib.rs:927-932`).
 
 | Élément | Valeur | Source |
 |---|---|---|
-| Protocole | HTTP (pas de TLS) | `api.rs:141-146` |
-| Adresse d'écoute | `0.0.0.0:4737` | `api.rs:51`, `api.rs:141` |
-| Méthodes | `GET` uniquement | `api.rs:126`, `api.rs:130`, `api.rs:136` |
-| Format | JSON (`application/json`) | `api.rs:7`, `api.rs:152`, `api.rs:167` |
-| Authentification | en-tête `x-vigie-token` | `api.rs:53`, `api.rs:83-95` |
+| Protocole | HTTP (pas de TLS) | `api.rs:290-305` |
+| Adresse d'écoute | `127.0.0.1:4737` par défaut ; `0.0.0.0:4737` si `VIGIE_API_RESEAU=1` (voir §4.1) | `api.rs:68`, `api.rs:212-222`, `api.rs:288-301` |
+| Méthodes | `GET` uniquement | `api.rs:273`, `api.rs:277`, `api.rs:283` |
+| Format | JSON (`application/json`) | `api.rs:7`, `api.rs:309`, `api.rs:324` |
+| Authentification | en-tête `x-vigie-token`, comparé en temps constant | `api.rs:70`, `api.rs:84-107`, `api.rs:224-239` |
 
 ## 2. Portée volontairement limitée aux sanctions
 
 Seules les correspondances de **sanctions** encore **sans décision** sont
 exposées : la route filtre `typeListe == "sanction"` et `decision` vide
-(`api.rs:163-166`). Sont exclus par choix :
+(`api.rs:319-323`). Sont exclus par choix :
 
 - le profilage comportemental et les règles locales : l'état est transmis
   au serveur mais marqué « réservé aux futures routes », aucune route ne
-  l'utilise (`api.rs:56-63`, `api.rs:23-28`) ;
+  l'utilise (`api.rs:74-82`, `api.rs:25-30`) ;
 - les statuts PPE (art. 29, jamais bloquants ni « sans délai »)
-  (`api.rs:155-159`) ;
+  (`api.rs:312-316`) ;
 - toute écriture : les décisions restent des commandes Tauri prises depuis
-  le desktop (`api.rs:48-49`, commande `decide_sanctions_match`,
-  `lib.rs:134-158`).
+  le desktop (`api.rs:65-66`, commande `decide_sanctions_match`,
+  `lib.rs:203-233`).
 
 Justification portée par le code : le gel « sans délai » est la seule
 catégorie dont le délai justifie de suivre l'agent hors de l'agence, et
 chaque route supplémentaire fait sortir davantage d'informations de
-conformité (`api.rs:23-28`). Côté mobile, le délai de traitement est fixé
+conformité (`api.rs:25-30`). Côté mobile, le délai de traitement est fixé
 à 24 h (`mobile/src/network-api.ts:23-25`).
 
 ## 3. Routes
 
 | Route | Authentification | Réponses | Source |
 |---|---|---|---|
-| `GET /api/sante` | aucune | `200` | `api.rs:133-136`, `api.rs:151-153` |
-| `GET /api/sanctions` | `x-vigie-token` | `200`, `401`, `500` | `api.rs:129-131`, `api.rs:160-171` |
+| `GET /api/sante` | aucune | `200` | `api.rs:280-283`, `api.rs:308-310` |
+| `GET /api/sanctions` | `x-vigie-token` | `200`, `401`, `500` | `api.rs:276-278`, `api.rs:317-328` |
 
 Une route inconnue reçoit la réponse par défaut d'Axum (`404`, corps vide) ;
-aucun gestionnaire de repli n'est déclaré (`api.rs:135-139`, « À vérifier »
+aucun gestionnaire de repli n'est déclaré (`api.rs:282-286`, « À vérifier »
 sur le comportement exact d'Axum, non exécuté).
 
 ### 3.1 `GET /api/sante`
 
 Publique, pour que le mobile vérifie que le poste répond avant même de
-connaître le jeton (`api.rs:133-134`). Réponse constante (`api.rs:152`) :
+connaître le jeton (`api.rs:280-281`). Réponse constante (`api.rs:309`) :
 
 ```json
 { "statut": "ok", "application": "VIGIE-Coop" }
@@ -82,7 +82,7 @@ Points à connaître :
 
 - `decision`, `decisionMotif`, `decidePar`, `decideLe` sont toujours
   présents, à `null` (pas de `skip_serializing_if`) ; `decision` est
-  toujours `null` sur cette route à cause du filtre (`api.rs:165`).
+  toujours `null` sur cette route à cause du filtre (`api.rs:322`).
 - `similarite` est dans ]0 ; 1[ (fonction logistique, `identity.rs:47-49`,
   `identity.rs:563`) ; seuil d'enregistrement 0,35 (`identity.rs:38`,
   `identity.rs:1754`).
@@ -124,14 +124,14 @@ Exemple de réponse `200` (fictif, abrégé à deux champs) :
 ]
 ```
 
-Réponse `401` (jeton absent ou faux, message constant, `api.rs:92`) :
+Réponse `401` (jeton absent ou faux, message constant, `api.rs:236`) :
 
 ```json
 { "erreur": "Jeton d'appairage manquant ou invalide." }
 ```
 
 Réponse `500` (erreur de lecture de la base, message interne renvoyé tel
-quel, `api.rs:102-104`, `api.rs:169`) :
+quel, `api.rs:246-248`, `api.rs:326`) :
 
 ```json
 { "erreur": "database is locked" }
@@ -139,25 +139,48 @@ quel, `api.rs:102-104`, `api.rs:169`) :
 
 ## 4. Authentification et appairage
 
-- **En-tête** : `x-vigie-token: <JETON>` (`api.rs:53`). Le middleware
-  compare la valeur reçue au jeton du poste, à l'identique
-  (`api.rs:83-95`) ; il n'est appliqué qu'à `/api/sanctions`
-  (`route_layer`, `api.rs:129-131`).
-- **Génération** : au premier démarrage, 64 caractères hexadécimaux (deux
-  UUID v4 concaténés, `api.rs:77`), écrits dans un fichier ; réutilisé tel
-  quel aux démarrages suivants (`api.rs:69-81`). Pas de rotation ni
-  d'expiration automatiques : pour révoquer, supprimer le fichier et
-  redémarrer le desktop, puis ressaisir le nouveau jeton sur le mobile
-  (déduit de `api.rs:71-80`, « À vérifier » en pratique).
-- **Emplacement du fichier** : `api-token.txt` (`api.rs:52`) dans le
+- **En-tête** : `x-vigie-token: <JETON>` (`api.rs:70`). Le middleware
+  compare la valeur reçue au jeton du poste **en temps constant**
+  (`api.rs:224-239`) : au démarrage, le serveur tire une clé HMAC-SHA-256
+  aléatoire, garde l'empreinte HMAC du jeton attendu, et vérifie chaque
+  jeton proposé avec `ring::hmac::verify`, dont la comparaison ne s'arrête
+  pas au premier octet différent (`api.rs:84-107`). Le middleware n'est
+  appliqué qu'à `/api/sanctions` (`route_layer`, `api.rs:276-278`).
+- **Génération** : au premier démarrage, 32 octets du générateur aléatoire
+  du système (`ring::rand::SystemRandom`), soit 64 caractères
+  hexadécimaux (`api.rs:152-158`), écrits dans un fichier ; réutilisé tel
+  quel aux démarrages suivants (`api.rs:196-207`). Les jetons créés par
+  une version antérieure (deux UUID v4 concaténés, même longueur) restent
+  valables jusqu'au premier renouvellement.
+- **Renouvellement (rotation)** : commande Tauri `renouveler_jeton_api`,
+  réservée au rôle conformité (`lib.rs:840-855`), bouton « Renouveler le
+  jeton » de l'écran Import core banking, encart « Application mobile »
+  (`desktop/src/views/conformite/imports.ts`). Elle génère un nouveau
+  jeton, remplace le fichier, puis remplace le vérificateur partagé avec le
+  serveur déjà démarré (`Arc<RwLock<…>>`, `api.rs:109-148`) : l'ancien jeton
+  est refusé dès la requête suivante, **sans redémarrage**. Elle renvoie le
+  chemin du fichier, jamais la valeur, et inscrit
+  `renouvellement_jeton_api` (objet `api`, détails vides) au journal
+  d'audit : le jeton n'est jamais écrit dans le journal. Pas d'expiration
+  automatique : le renouvellement reste une action de l'agent (après la
+  perte d'un téléphone appairé ou le départ d'un agent).
+- **Droits du fichier** : sous Unix (Linux, macOS), `api-token.txt` est
+  créé en mode `0600`, lisible et modifiable par le seul compte qui exécute
+  VIGIE-Coop ; un fichier existant aux droits plus larges est ramené à
+  `0600` à l'ouverture et au renouvellement (`api.rs:160-191`). Sous
+  Windows, rien de particulier n'est fait : le fichier hérite des droits du
+  répertoire de données de l'utilisateur (`%APPDATA%`), normalement privé à
+  ce compte (« À vérifier » sur un poste installé si des comptes
+  administrateurs partagés existent).
+- **Emplacement du fichier** : `api-token.txt` (`api.rs:69`) dans le
   répertoire de données de l'application, `app.path().app_data_dir()`
-  (`lib.rs:485-490`, `lib.rs:530`). L'identifiant Tauri est
+  (`lib.rs:862-866`, `lib.rs:923`). L'identifiant Tauri est
   `com.cif.vigiecoop` (`desktop/src-tauri/tauri.conf.json:5`) ; selon la
   convention Tauri 2, cela donne typiquement
   `%APPDATA%\com.cif.vigiecoop\api-token.txt` sous Windows et
   `~/.local/share/com.cif.vigiecoop/api-token.txt` sous Linux (« À
   vérifier » sur un poste installé). Au démarrage, le desktop écrit sur la
-  sortie d'erreur le **chemin** du fichier, pas sa valeur (`api.rs:116-119`).
+  sortie d'erreur le **chemin** du fichier, pas sa valeur (`api.rs:259`).
 - **Côté mobile** : l'adresse du poste et le jeton sont saisis une fois
   (bouton « Poste de conformité ») et conservés dans le `localStorage` du
   navigateur sous `vigiecoop.mobile.adresse_poste` et
@@ -171,39 +194,78 @@ quel, `api.rs:102-104`, `api.rs:169`) :
   `/api/sante`. Toute erreur (réseau, 401, 500) est silencieuse : la file
   locale reste inchangée (`network-api.ts:100`, `128-131`).
 
+### 4.1 Exposition au réseau local (`VIGIE_API_RESEAU`)
+
+Par défaut, l'API n'écoute que sur la boucle locale `127.0.0.1:4737`
+(`api.rs:216-222`) : elle n'est joignable que depuis le poste lui-même, et
+**le mobile ne peut pas la joindre**. Pour l'ouvrir au Wi-Fi de l'agence,
+démarrer le desktop avec la variable d'environnement `VIGIE_API_RESEAU`
+valant `1`, `true` ou `oui` (casse et espaces ignorés, même lecture que
+`VIGIE_DONNEES_DEMO`, `demo_mode.rs`) : l'API écoute alors sur
+`0.0.0.0:4737`, toutes les interfaces (`api.rs:209-222`, `api.rs:288-289`).
+Toute autre valeur, ou l'absence de la variable, laisse la boucle locale.
+Au démarrage, le desktop écrit sur la sortie d'erreur l'adresse d'écoute
+retenue et comment changer de mode (`api.rs:293-301`).
+
+```bash
+# Linux / macOS
+VIGIE_API_RESEAU=1 ./vigie-coop
+```
+
+```powershell
+# Windows (PowerShell), pour la session en cours
+$env:VIGIE_API_RESEAU = "1"; & "C:\Program Files\VIGIE-Coop\vigie-coop.exe"
+```
+
+Le chemin d'installation Windows ci-dessus est un exemple (« À vérifier »).
+
+### 4.2 CORS
+
+Méthode `GET` et en-tête `x-vigie-token` seulement (`api.rs:262-274`) :
+c'est tout ce qu'envoie le mobile (`network-api.ts`, un `fetch` GET sans
+corps ni `Content-Type`). L'origine reste ouverte (`AllowOrigin::any()`),
+par choix : la PWA mobile est servie depuis une adresse que le poste ne
+connaît pas à l'avance (serveur de développement, hébergement statique de
+l'institution, IP variable sur le Wi-Fi). Aucun cookie ni
+`allow_credentials` n'est utilisé : une page tierce ne peut rien lire sans
+connaître le jeton. Si l'institution fixe l'adresse de la PWA, l'origine
+pourra être restreinte à celle-ci (« À décider »).
+
 ## 5. Limites de sécurité actuelles
 
 1. **HTTP non chiffré.** Le serveur est lancé par `axum::serve` sur un
-   `TcpListener` brut, sans TLS (`api.rs:141-148`). Le jeton et les
-   correspondances de sanctions circulent en clair : quiconque capture le
-   trafic les lit. Toute exposition hors de l'agence doit passer par un
-   tunnel chiffré, un VPN ou un reverse proxy TLS mis en place par
-   l'institution (`api.rs:30-38`).
-2. **Écoute sur toutes les interfaces.** `SocketAddr::from(([0, 0, 0, 0],
-   PORT))` (`api.rs:141`) : le port 4737 est joignable depuis tout réseau
-   auquel le poste est connecté, dès le lancement de l'application, sans
-   action de l'agent (`lib.rs:530-536`).
-3. **CORS permissif.** `allow_origin(Any)`, méthode `GET`, en-têtes
-   `content-type` et `x-vigie-token` (`api.rs:122-127`). N'importe quelle
-   page web ouverte sur un appareil du réseau peut donc tenter des appels ;
+   `TcpListener` brut, sans TLS (`api.rs:290-305`). Avec
+   `VIGIE_API_RESEAU=1`, le jeton et les correspondances de sanctions
+   circulent en clair sur le Wi-Fi : quiconque capture le trafic les lit.
+   Toute exposition hors de l'agence doit passer par un tunnel chiffré, un
+   VPN ou un reverse proxy TLS mis en place par l'institution
+   (`api.rs:32-43`). TLS natif : hors périmètre de cette version.
+2. **Exposition réseau sur option.** Corrigé pour le défaut : boucle locale
+   seulement (§4.1). Une fois `VIGIE_API_RESEAU=1` positionné, le port 4737
+   est joignable depuis tout réseau auquel le poste est connecté (toutes
+   les interfaces, pas une interface choisie).
+3. **CORS à origine ouverte**, méthodes et en-têtes restreints (§4.2) :
    seul le jeton protège les données.
-4. **Jeton unique et statique**, partagé par tous les mobiles appairés,
-   sans expiration ni journal d'accès (`api.rs:69-81`, aucun journal dans
-   `api.rs`). La comparaison utilise `==`, non à temps constant
-   (`api.rs:89`).
-5. **Jeton stocké en clair** dans `api-token.txt` sur le poste
-   (`api.rs:78`) et dans le `localStorage` du mobile
-   (`network-api.ts:60-63`).
+4. **Jeton unique**, partagé par tous les mobiles appairés, sans expiration
+   automatique ni journal des accès HTTP (aucun journal dans `api.rs`). La
+   rotation existe (§4) mais reste manuelle. La comparaison est désormais
+   en temps constant (§4).
+5. **Jeton stocké en clair** dans `api-token.txt` sur le poste (mode `0600`
+   sous Unix, droits hérités sous Windows, §4) et dans le `localStorage`
+   du mobile (`network-api.ts:60-63`).
 6. **Pas de limitation de débit** ni de blocage après échecs : aucune
-   couche de ce type dans `api.rs:124-139`.
-7. **Message d'erreur interne exposé** en `500` (`api.rs:102-104`).
+   couche de ce type dans `api.rs:276-286`.
+7. **Message d'erreur interne exposé** en `500` (`api.rs:246-248`).
 8. **Contenu mixte** : une PWA servie en HTTPS ne peut pas appeler cette API
    en HTTP (constat du `README.md:766-779`, non vérifié ici par exécution).
+9. **Bases SQLite non chiffrées** sur le poste (hors périmètre de l'API,
+   voir `docs/SECURITE_CHIFFREMENT.md`).
 
 ## 6. Exemples de requêtes
 
-Remplacer `192.168.1.20` par l'adresse du poste et `<JETON>` par le contenu
-de `api-token.txt` (ne jamais coller le jeton dans un document, un ticket
+Remplacer `192.168.1.20` par l'adresse du poste (le desktop doit avoir été
+démarré avec `VIGIE_API_RESEAU=1`, §4.1 ; sinon, utiliser `127.0.0.1`
+depuis le poste lui-même) et `<JETON>` par le contenu de `api-token.txt` (ne jamais coller le jeton dans un document, un ticket
 ou un dépôt).
 
 ### curl (Linux, macOS, Git Bash)
@@ -241,7 +303,7 @@ Le chemin `%APPDATA%\com.cif.vigiecoop` est « À vérifier » (voir §4).
 ## 7. Annexe : commandes Tauri internes (pas une API réseau)
 
 Les commandes ci-dessous sont enregistrées par `tauri::generate_handler!`
-(`lib.rs:925`). Elles ne sont **pas** exposées sur le réseau : elles ne
+(`lib.rs:948`). Elles ne sont **pas** exposées sur le réseau : elles ne
 sont appelables que par le frontend de la fenêtre desktop via le pont IPC
 de Tauri (`invoke`), depuis les fichiers `desktop/src/*-api.ts`. Les noms de
 paramètres sont ceux attendus côté JavaScript : les commandes déclarées avec
@@ -276,6 +338,12 @@ données. Les champs d'auteur enregistrés (`decide_par`, `valide_par`,
 | `accuser_lecture_alerte` | `alerteId: String` | `EntreeJournal` | conformité | `lib.rs:714-728` |
 | `lister_journal` | `limite: Option<usize>`, `objet: Option<String>` | `Vec<EntreeJournal>` | conformité | `lib.rs:730-739` |
 | `verifier_journal` | aucun | `VerificationJournal` | conformité | `lib.rs:741-748` |
+
+### API mobile (S02)
+
+| Commande | Paramètres | Retour | Rôle exigé | Source |
+|---|---|---|---|---|
+| `renouveler_jeton_api` | aucun | `String` | conformité | `lib.rs:845-855` |
 
 ### Réseau de relations et import
 

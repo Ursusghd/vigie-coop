@@ -1,5 +1,6 @@
 import { sessionActive } from "../../auth";
 import { importerFichierCore, type CoreImportKind, type CoreImportResult } from "../../import-api";
+import { renouvelerJetonApi } from "../../appairage-api";
 
 type ImportSlot = {
   kind: CoreImportKind;
@@ -90,7 +91,14 @@ function renderSlot(slot: ImportSlot, state: string): string {
   `;
 }
 
+function echapper(texte: string): string {
+  return texte.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
+}
+
 export function renderImports(container: HTMLElement) {
+  // Résultat du dernier renouvellement du jeton mobile : le chemin du
+  // fichier (jamais la valeur du jeton), ou l'erreur.
+  let etatJeton = "";
   const states: Record<CoreImportKind, string> = {
     accounts: `<div class="empty empty--compact"><div class="empty__title">Aucun fichier de comptes importé</div></div>`,
     transactions: `<div class="empty empty--compact"><div class="empty__title">Aucun fichier de transactions importé</div></div>`,
@@ -126,7 +134,31 @@ export function renderImports(container: HTMLElement) {
           </div>
         </div>
       </section>
+
+      <section class="surface import-guide">
+        <div class="surface__header">
+          <div>
+            <div class="surface__title">Application mobile</div>
+            <div class="surface__meta">Jeton d'appairage de l'API (fichier api-token.txt du répertoire de données)</div>
+          </div>
+          <button class="btn" id="renouveler-jeton-api">Renouveler le jeton</button>
+        </div>
+        <div class="surface__body">
+          <p class="surface__meta">À faire après la perte d'un téléphone appairé ou le départ d'un agent : l'ancien jeton est refusé immédiatement, le mobile devra saisir le nouveau.</p>
+          ${etatJeton}
+        </div>
+      </section>
     `;
+
+    container.querySelector("#renouveler-jeton-api")?.addEventListener("click", async () => {
+      try {
+        const chemin = await renouvelerJetonApi();
+        etatJeton = `<div class="feedback-bar">Nouveau jeton écrit dans ${echapper(chemin)}.</div>`;
+      } catch (error) {
+        etatJeton = `<div class="form-error">${echapper(error instanceof Error ? error.message : String(error))}</div>`;
+      }
+      repeindre();
+    });
 
     container.querySelectorAll<HTMLInputElement>(".import-input").forEach((input) => {
       input.addEventListener("change", async () => {

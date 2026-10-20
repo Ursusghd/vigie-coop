@@ -120,8 +120,22 @@ jamais** : c'est à vous de la lancer.
    puis ouvrir `http://localhost:1421`, ou depuis un téléphone sur le même
    Wi-Fi l'adresse `Network:` affichée par Vite.
 
-6. *(Optionnel)* Appairer le mobile au desktop. Au démarrage, le terminal
-   du desktop affiche la ligne
+6. *(Optionnel)* Appairer le mobile au desktop. Par défaut, l'API du
+   desktop n'écoute que sur `127.0.0.1` : le téléphone ne peut pas la
+   joindre. Pour la démonstration mobile, **démarrer le desktop avec
+   `VIGIE_API_RESEAU=1`** (§3) :
+
+   ```bash
+   VIGIE_API_RESEAU=1 bash scripts/demarrer-desktop.sh
+   ```
+
+   ```powershell
+   $env:VIGIE_API_RESEAU = "1"; powershell -ExecutionPolicy Bypass -File scripts\demarrer-desktop.ps1
+   ```
+
+   Le terminal affiche alors `API réseau : écoute sur 0.0.0.0:4737 (toutes
+   les interfaces, ...)`. Au démarrage, le terminal du desktop affiche aussi
+   la ligne
    `API réseau : jeton d'appairage dans <chemin>/api-token.txt`. Le jeton
    est le contenu de ce fichier (le chemin seul est affiché, pas le jeton) :
 
@@ -258,9 +272,13 @@ l'agence. Chaque catégorie supplémentaire exposée fait sortir davantage de
 données de conformité de l'agence ; le profilage comportemental et les
 règles locales, moins urgents, restent délibérément absents de l'API.
 
-**Portée réseau.** Le serveur écoute sur toutes les interfaces de la
-machine (`0.0.0.0:4737`). Sur le Wi-Fi de l'agence, cela suffit à ce que le
-mobile le joigne. Pour que l'agent reçoive ces alertes **où qu'il se
+**Portée réseau.** Par défaut, le serveur n'écoute que sur la boucle
+locale (`127.0.0.1:4737`) : il n'est joignable que depuis le poste
+lui-même, rien ne sort de la machine sans décision explicite. Pour que le
+mobile le joigne sur le Wi-Fi de l'agence, démarrer le desktop avec la
+variable d'environnement `VIGIE_API_RESEAU` à `1`, `true` ou `oui` : il
+écoute alors sur toutes les interfaces (`0.0.0.0:4737`). Le terminal du
+desktop indique au démarrage l'adresse d'écoute retenue. Pour que l'agent reçoive ces alertes **où qu'il se
 trouve**, tant que les deux appareils ont accès l'un à l'autre, il faut en
 plus que l'institution expose ce port au delà de son réseau local : ce
 n'est pas quelque chose que le code fait pour vous, c'est un choix
@@ -273,8 +291,11 @@ sécurité.
 Que le réseau soit local ou étendu, **toute machine qui atteint le port
 peut techniquement essayer d'appeler l'API** : c'est pourquoi chaque
 requête doit porter un jeton d'appairage (en-tête `x-vigie-token`), généré
-au premier démarrage et conservé dans `<répertoire de données>/api-token.txt`.
-Le jeton lui-même n'est jamais affiché : les journaux du desktop indiquent
+au premier démarrage et conservé dans `<répertoire de données>/api-token.txt`
+(mode `0600` sous Linux et macOS). Il se renouvelle sans redémarrage depuis
+l'écran Import core banking, encart « Application mobile » (bouton
+« Renouveler le jeton », rôle conformité, action inscrite au journal
+d'audit sans la valeur du jeton). Le jeton lui-même n'est jamais affiché : les journaux du desktop indiquent
 seulement, au démarrage, le chemin du fichier qui le contient. Seule la route
 `/api/sanctions` exige ce jeton (sans lui : `401 Unauthorized`) ;
 `/api/sante` reste publique, et une route inconnue renvoie `404 Not Found`. Voir §13 pour ce
@@ -483,7 +504,8 @@ npm run dev               # serveur Vite sur http://localhost:1421
 Ouvrir cette URL dans un navigateur, ou depuis un téléphone Android sur le
 même réseau, via l'adresse IP locale affichée par Vite (ligne `Network:`).
 Pour recevoir les correspondances de sanctions du poste de conformité,
-renseigner son adresse (`http://<IP du poste>:4737`) et le jeton
+démarrer ce poste avec `VIGIE_API_RESEAU=1` (sinon son API n'écoute que sur
+`127.0.0.1`, §3), puis renseigner son adresse (`http://<IP du poste>:4737`) et le jeton
 d'appairage via le bouton « Poste de conformité » de la file d'attente. Le
 terminal du desktop affiche au démarrage **le chemin** du fichier qui
 contient ce jeton (`api-token.txt`, emplacements par système au §0, étape
@@ -1104,23 +1126,30 @@ apparaît que si le téléphone est sur le Wi-Fi du poste au moment considéré
 - Export PDF réservé au rôle conformité, vérifié côté Rust, pas seulement
   côté interface.
 - **API réseau (§3)**, limitée aux sanctions, protégée par un jeton
-  d'appairage (en-tête `x-vigie-token`, généré au premier démarrage,
-  conservé dans `<répertoire de données>/api-token.txt`). Ce que ce
+  d'appairage (en-tête `x-vigie-token`, 32 octets aléatoires générés au
+  premier démarrage, conservés dans `<répertoire de données>/api-token.txt`,
+  fichier en mode `0600` sous Linux et macOS ; sous Windows, droits hérités
+  du répertoire `%APPDATA%` de l'utilisateur). Le jeton est comparé en
+  temps constant (HMAC-SHA-256 de `ring`) et se renouvelle sans redémarrage
+  (commande `renouveler_jeton_api`, rôle conformité, journalisée sans la
+  valeur du jeton). Par défaut, l'API n'écoute que sur `127.0.0.1` ;
+  l'exposition au réseau local exige `VIGIE_API_RESEAU=1` au démarrage.
+  CORS : `GET` et en-tête `x-vigie-token` seulement, origine ouverte car la
+  PWA n'a pas d'adresse fixe (détail dans `docs/API.md` §4). Ce que ce
   mécanisme couvre : empêcher un appareil quelconque qui atteint le port de
-  lire des correspondances de sanctions sans connaître le jeton. Ce qu'il
-  ne couvre pas : le trafic reste en HTTP non chiffré (un tiers qui capture
-  le trafic verrait le jeton et les données en clair), et le port écoute
-  sur toutes les interfaces réseau de la machine dès que l'application
-  démarre, sans action explicite de l'agent pour l'activer. Si
+  lire des correspondances de sanctions sans connaître le jeton, et ne rien
+  exposer au réseau sans décision explicite. Ce qu'il ne couvre pas : le
+  trafic reste en HTTP non chiffré (un tiers qui capture le trafic verrait
+  le jeton et les données en clair), et une fois `VIGIE_API_RESEAU=1`
+  positionné, le port écoute sur toutes les interfaces de la machine. Si
   l'institution choisit d'exposer ce port au delà de son réseau local pour
   que le mobile le joigne « de n'importe où » (§3), **ce chiffrement
   devient indispensable, pas optionnel** : des correspondances de sanctions
   en clair sur Internet, même protégées par un jeton, sont interceptables
   par quiconque se trouve sur le chemin réseau. Une version plus aboutie
-  écouterait par défaut uniquement sur `127.0.0.1`, n'ouvrirait le réseau
-  local que sur action explicite (bascule visible à l'écran), et
-  imposerait TLS dès qu'une exposition au delà du réseau local est
-  configurée. Non fait à ce stade : la responsabilité de chiffrer le
+  remplacerait la variable d'environnement par une bascule visible à
+  l'écran et imposerait TLS dès qu'une exposition au delà du réseau local
+  est configurée. Non fait à ce stade : la responsabilité de chiffrer le
   transport dès qu'il sort de l'agence revient entièrement à la personne
   qui met en place l'exposition (tunnel TLS, VPN, reverse proxy).
 - **Front officer et agent de conformité sur le même poste** : s'ils
@@ -1178,8 +1207,10 @@ effectivement les listes de prolifération.
 ## 15. Tests
 
 Suite de tests Rust (`cargo test`, exécutée depuis `desktop/src-tauri`) :
-**112 tests**, dont 2 ignorés par défaut (voir ci-dessous), couvrant
-notamment l'authentification et les rôles (S03), le journal d'audit (S11), l'analyse des montants
+**117 tests**, dont 2 ignorés par défaut (voir ci-dessous), couvrant
+notamment l'authentification et les rôles (S03), le journal d'audit (S11),
+le jeton de l'API mobile (comparaison, rotation sans redémarrage, droits du
+fichier, écoute locale par défaut : S02/S04), l'analyse des montants
 importés, le démarrage sans données de
 démonstration, le rapprochement de noms, la détection PPE
 et la propagation familiale, le profilage comportemental (baselines,

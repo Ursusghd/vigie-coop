@@ -16,11 +16,17 @@
 |---|---|---|---|---|
 | Frontend ↔ backend (IPC Tauri) | Oui (tout) | Non, et inutile | Non | **Acceptable** (justifié §3.1) |
 | Desktop ↔ Ollama (boucle locale) | Oui (profil, transactions) | Non (HTTP imposé) | Non | **Acceptable** (justifié §3.2) |
-| Mobile ↔ API 4737 | Oui (identité + correspondances de sanctions) | **Non (HTTP en clair, écoute 0.0.0.0)** | **Oui** | **Non conforme : P0** |
+| Mobile ↔ API 4737 | Oui (identité + correspondances de sanctions) | **Non (HTTP en clair ; écoute 127.0.0.1 par défaut, 0.0.0.0 si `VIGIE_API_RESEAU=1`)** | **Oui** dès l'ouverture réseau | **Non conforme : P0** (TLS) |
 | 4 bases SQLite (+ WAL) | Oui (identités, pièces, transactions) | **Non** | Non (sauf copie/vol) | **Non conforme : P1** |
-| `api-token.txt` | Non (secret d'accès) | Non | Non | À améliorer (P1) |
+| `api-token.txt` | Non (secret d'accès) | Non (mode 0600 sous Unix) | Non | À améliorer (P1) |
 | `localStorage` / cache du Service Worker mobile | Jeton + **réponses de l'API possiblement en cache** | Non | Téléphone (mobile, perdable) | **Non conforme : P0/P2** |
 | PDF exportés (rapport, fiche, DS CENTIF) | Oui (très sensibles) | **Non** | **Possiblement (dossier Documents synchronisé)** | **Non conforme : P1** |
+
+État Sprint 2 (branche `sprint2/s02-s04-api`) : M1 fait en version
+minimale (variable d'environnement au lieu d'une bascule à l'écran), M2
+fait pour le jeton en temps constant et le CORS restreint (pas encore pour
+`no-store` ni le Service Worker), M5 fait pour la rotation (pas pour le
+coffre de l'OS). Détail : `docs/API.md` §4 et §5.
 
 Les trois mesures les plus urgentes : (1) écoute de l'API restreinte à
 `127.0.0.1` par défaut avec bascule explicite ; (2) TLS sur l'API 4737
@@ -86,23 +92,23 @@ conservation 10 ans.
 
 ### 1.3 Mobile (PWA) ↔ API HTTP, port 4737
 
-- **Écoute** : `SocketAddr::from(([0, 0, 0, 0], PORT))`
-  (`desktop/src-tauri/src/api.rs:141`), `PORT = 4737` (`api.rs:51`) : toutes
-  les interfaces, dès le démarrage, sans action de l'agent
-  (`desktop/src-tauri/src/lib.rs:527-537`).
+- **Écoute** : `127.0.0.1:4737` par défaut (`desktop/src-tauri/src/api.rs:209-222`),
+  `PORT = 4737` (`api.rs:68`) ; toutes les interfaces (`0.0.0.0`)
+  seulement si le desktop est démarré avec `VIGIE_API_RESEAU=1`
+  (`api.rs:288-301`, message d'écoute dans la console).
 - **Protocole** : `axum::serve` sur un `TcpListener` brut
-  (`api.rs:142-148`) : **HTTP en clair**, aucune dépendance TLS côté serveur
+  (`api.rs:290-305`) : **HTTP en clair**, aucune dépendance TLS côté serveur
   dans `desktop/src-tauri/Cargo.toml:35-37` (axum, tokio, tower-http
   uniquement ; `rustls-tls` ligne 27 ne concerne que le client `reqwest`).
-- **Authentification** : en-tête `x-vigie-token` (`api.rs:53`) comparé par
-  `==` (`api.rs:89`), donc comparaison non constante en temps. `/api/sante`
-  est publique (`api.rs:133-136`) et ne renvoie aucune donnée personnelle
-  (`api.rs:151-153`).
-- **CORS** : `allow_origin(Any)`, méthode `GET` seule
-  (`api.rs:124-127`). Pas de cookie, donc pas d'abus de session par un site
+- **Authentification** : en-tête `x-vigie-token` (`api.rs:70`) comparé en
+  temps constant (HMAC-SHA-256 de `ring`, `api.rs:84-107`, `api.rs:224-239`).
+  `/api/sante` est publique (`api.rs:280-283`) et ne renvoie aucune donnée
+  personnelle (`api.rs:308-310`).
+- **CORS** : `AllowOrigin::any()`, méthode `GET` et en-tête
+  `x-vigie-token` seuls (`api.rs:262-274`). Pas de cookie, donc pas d'abus de session par un site
   tiers ; mais toute page web peut tenter des appels si elle connaît le
   jeton.
-- **Données concernées** (`/api/sanctions`, `api.rs:160-171`) : la vue
+- **Données concernées** (`/api/sanctions`, `api.rs:317-328`) : la vue
   `SanctionsMatchView` (`desktop/src-tauri/src/identity.rs:707-726`) contient
   le **nom complet du client**, la source et le motif de la liste, et le
   tableau `champs` qui, pour une correspondance de sanctions
@@ -113,7 +119,7 @@ conservation 10 ans.
   (`mobile/src/network-api.ts:96-99`), toutes les 20 s
   (`network-api.ts:22,149`), vers l'adresse saisie quelle qu'elle soit,
   `http://` compris (`network-api.ts:89`).
-- **Chiffré** : **non**. **Exposition réelle** : tout appareil du même
+- **Chiffré** : **non**. **Exposition réelle** (avec `VIGIE_API_RESEAU=1`) : tout appareil du même
   réseau (Wi-Fi de l'agence, souvent partagé ou mal segmenté), et Internet
   entier si l'institution redirige le port sans TLS (README §3,
   `README.md:175-185` ; README §13, `README.md:890-909`). Le jeton et les
@@ -150,14 +156,17 @@ conservation 10 ans.
 
 ### 1.5 Fichier du jeton d'appairage
 
-- `<app_data_dir>/api-token.txt` (`api.rs:52,70`), créé par
-  `std::fs::write` sans restriction d'ACL particulière (`api.rs:77-79`),
-  hérite des droits du profil utilisateur (**À vérifier** sur Windows).
-- Le chemin, pas la valeur, est écrit dans la console (`api.rs:116-119`).
-- Jeton = deux UUID v4 concaténés (`api.rs:77`), soit 64 caractères
-  hexadécimaux (~244 bits d'aléa) ; le commentaire `api.rs:65-66` annonce
-  « 32 caractères », ce qui est inexact (sans incidence sur la sécurité).
-- Jamais renouvelé ni révocable (`api.rs:71-75`).
+- `<app_data_dir>/api-token.txt` (`api.rs:69`), écrit par `ecrire_jeton`
+  (`api.rs:160-191`) : mode `0600` sous Unix (droits resserrés aussi pour un
+  fichier existant) ; sous Windows, rien de particulier, le fichier hérite
+  des droits du profil utilisateur (**À vérifier**).
+- Le chemin, pas la valeur, est écrit dans la console (`api.rs:259`).
+- Jeton = 32 octets de `ring::rand::SystemRandom` (`api.rs:152-158`), soit 64
+  caractères hexadécimaux (256 bits d'aléa). Les jetons des versions
+  antérieures (deux UUID v4) restent acceptés jusqu'au renouvellement.
+- Renouvelable sans redémarrage par la conformité (commande
+  `renouveler_jeton_api`, journalisée sans la valeur) ; pas d'expiration
+  automatique ni de révocation par appareil.
 - **Chiffré** : non. **Exposition** : mêmes lecteurs que les bases (§1.4).
 
 ### 1.6 Stockage local du mobile
