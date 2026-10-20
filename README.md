@@ -48,22 +48,108 @@ reste à construire ou à vérifier.
 ## 0. Démarrage rapide
 
 Ce projet n'a pas encore d'installateur prêt à l'emploi (voir §19) : tester
-la solution suppose de compiler depuis les sources, ce qui demande Rust, les
-Build Tools Visual Studio et environ 8 Go de disque (détails au §5). Le
-chemin le plus court pour voir l'application tourner :
+la solution suppose de compiler depuis les sources. Les étapes ci-dessous
+suffisent sur un poste vierge **Windows 10/11** ou **Linux Ubuntu/Debian**
+(macOS : mêmes scripts que Linux, non testé par l'équipe). Le détail des
+prérequis, des paquets et du dépannage est au §5.
+
+Trois scripts, dans `scripts/`, encadrent le lancement :
+
+| Script | Windows (PowerShell) | Linux / macOS (bash) |
+|---|---|---|
+| Vérifier les prérequis, **sans rien installer** | `scripts\verifier-prerequis.ps1` | `scripts/verifier-prerequis.sh` |
+| Vérifier, puis `npm ci` et `npm run tauri dev` dans `desktop/` | `scripts\demarrer-desktop.ps1` | `scripts/demarrer-desktop.sh` |
+| Vérifier, puis `npm ci` et `npm run dev` dans `mobile/` | `scripts\demarrer-mobile.ps1` | `scripts/demarrer-mobile.sh` |
+
+Le script de vérification affiche pour chaque élément `[OK]`, `[MANQUANT]`
+(obligatoire, bloque le lancement) ou `[ATTENTION]` (optionnel), et pour
+chaque manque **la commande d'installation suggérée, qu'il n'exécute
+jamais** : c'est à vous de la lancer.
+
+**Étapes**, depuis la racine du dépôt cloné :
+
+1. Vérifier le poste :
+
+   ```powershell
+   # Windows (PowerShell)
+   powershell -ExecutionPolicy Bypass -File scripts\verifier-prerequis.ps1
+   ```
+
+   ```bash
+   # Linux / macOS
+   bash scripts/verifier-prerequis.sh
+   ```
+
+2. Installer ce qui est signalé `[MANQUANT]` en suivant les commandes
+   affichées (liste complète au §5), **rouvrir le terminal** pour que le
+   `PATH` soit à jour, puis relancer l'étape 1 jusqu'à n'avoir plus aucun
+   `[MANQUANT]`.
+
+3. Lancer le desktop :
+
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File scripts\demarrer-desktop.ps1
+   ```
+
+   ```bash
+   bash scripts/demarrer-desktop.sh
+   ```
+
+   **La première compilation est longue : compter de l'ordre de 5 à
+   15 minutes** sur un poste quatre cœurs / 8 Go (davantage sur un double
+   cœur), le temps de télécharger et compiler plusieurs centaines de crates
+   Rust. Le terminal défile sans interruption : ce n'est pas un blocage. La
+   fenêtre VIGIE-Coop s'ouvre seule à la fin. Les lancements suivants sont
+   incrémentaux (quelques secondes à une minute). Laisser ce terminal
+   ouvert : le fermer arrête l'application.
+
+4. Se connecter avec un compte de démonstration. Les identifiants et mots
+   de passe sont dans [`desktop/IDENTIFIANTS_DEMO.md`](desktop/IDENTIFIANTS_DEMO.md)
+   (un compte front officer, un compte agent de conformité).
+
+5. *(Optionnel)* Lancer le mobile, dans un **second** terminal :
+
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File scripts\demarrer-mobile.ps1
+   ```
+
+   ```bash
+   bash scripts/demarrer-mobile.sh
+   ```
+
+   puis ouvrir `http://localhost:1421`, ou depuis un téléphone sur le même
+   Wi-Fi l'adresse `Network:` affichée par Vite.
+
+6. *(Optionnel)* Appairer le mobile au desktop. Au démarrage, le terminal
+   du desktop affiche la ligne
+   `API réseau : jeton d'appairage dans <chemin>/api-token.txt`. Le jeton
+   est le contenu de ce fichier (le chemin seul est affiché, pas le jeton) :
+
+   | Système | Fichier du jeton |
+   |---|---|
+   | Windows | `%APPDATA%\com.cif.vigiecoop\api-token.txt` |
+   | Linux | `~/.local/share/com.cif.vigiecoop/api-token.txt` |
+   | macOS | `~/Library/Application Support/com.cif.vigiecoop/api-token.txt` |
+
+   Dans le mobile, bouton « Poste de conformité » de la file d'attente :
+   renseigner `http://<IP du poste desktop>:4737` et ce jeton (§3, §10).
+
+7. *(Optionnel)* Assistant IA : installer Ollama et les deux modèles (§5,
+   « Installer l'assistant IA »). Sans lui, tout fonctionne sauf l'écran
+   Assistant.
+
+En cas d'erreur (port occupé, version de Node refusée, WebView2 absent,
+bibliothèque `webkit2gtk` introuvable...), voir §5, « Dépannage des erreurs
+fréquentes ».
+
+Lancement manuel équivalent, sans les scripts (une fois les prérequis en
+place) :
 
 ```bash
 cd desktop
-npm install
+npm ci
 npm run tauri dev
 ```
-
-Comptes de démonstration (`desktop/IDENTIFIANTS_DEMO.md`) :
-
-| Rôle | Identifiant | Mot de passe |
-|---|---|---|
-| Front officer | `front.dantokpa` | `demo` |
-| Agent de conformité | `conformite.dantokpa` | `demo` |
 
 **Scénario de démonstration en cinq minutes** (dossier MEDJI Constant,
 schéma de comptes mules, détaillé au §12) :
@@ -255,16 +341,71 @@ légère.
 
 | Outil | Version requise | Pourquoi |
 |---|---|---|
-| **Node.js** | 20.19+ ou 22.12+ pour le desktop (Vite 8 refuse une version antérieure) ; 18+ suffit pour le mobile seul (Vite 5) | `npm`, Vite, TypeScript |
-| **Rust** (rustup) | édition 2021, toolchain stable | Compilation du backend Tauri |
-| **Tauri CLI** | via `@tauri-apps/cli` (installé par `npm install`) | Lance et empaquette l'application desktop |
+| **Node.js** (avec `npm`) | 20.19+ ou 22.12+ pour le desktop (Vite 8 refuse une version antérieure, **et refuse aussi la 21.x**) ; 18+ suffit pour le mobile seul (Vite 5) | `npm`, Vite, TypeScript |
+| **Rust** (rustup) | toolchain stable, 1.77.2 au minimum (exigence de Tauri 2) ; sous Windows, la variante MSVC (`stable-msvc`) | Compilation du backend Tauri |
+| **Tauri CLI** | via `@tauri-apps/cli` (installé par `npm ci`) | Lance et empaquette l'application desktop |
+| **Dépendances système Tauri 2** | voir ci-dessous, selon le système | WebView et compilation native |
 | **Ollama** | dernière version | Assistant IA local (optionnel, le reste de l'app fonctionne sans) |
-| **Windows 10 ou 11** | à jour | Cible principale du desktop (WebView2 déjà présent) |
+| **Windows 10/11** ou **Linux** (Ubuntu 22.04+, Debian 12+) | à jour, 64 bits | Systèmes du desktop vérifiés par les scripts ; macOS possible mais non testé |
 | **Navigateur Android récent** | Chrome de préférence | Cible de l'application mobile, aucune install native requise |
 
-Sur Windows, la compilation Rust nécessite les **Build Tools Visual
-Studio** (composant « Outils de génération C++ »), norme pour tout projet
-Tauri/Rust sur Windows.
+`scripts/verifier-prerequis.sh` (Linux, macOS) et
+`scripts\verifier-prerequis.ps1` (Windows) contrôlent tout ce tableau, plus
+les ports et l'espace disque, sans rien installer (§0). Options : `--desktop`
+/ `--mobile` en bash, `-Mode desktop` / `-Mode mobile` en PowerShell, pour
+ne vérifier que ce qu'exige une seule des deux applications. Code de sortie
+non nul si un prérequis obligatoire manque.
+
+#### Windows 10 / 11
+
+À installer, dans cet ordre, puis **rouvrir le terminal** :
+
+1. **Build Tools Visual Studio**, composant « Développement Desktop en
+   C++ » (outils de génération C++ MSVC et SDK Windows), norme pour tout
+   projet Tauri/Rust sous Windows :
+
+   ```powershell
+   winget install Microsoft.VisualStudio.2022.BuildTools --override "--wait --passive --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended"
+   ```
+
+2. **WebView2 Runtime** : déjà présent sur un Windows 10/11 à jour. Sinon :
+   `winget install Microsoft.EdgeWebView2Runtime`.
+3. **Rust** : `winget install Rustlang.Rustup` (ou https://rustup.rs), puis
+   `rustup default stable-msvc`.
+4. **Node.js** LTS 22 : `winget install OpenJS.NodeJS.LTS` (ou
+   https://nodejs.org).
+
+Les scripts `.ps1` se lancent avec
+`powershell -ExecutionPolicy Bypass -File scripts\<script>.ps1` : la
+politique d'exécution par défaut de Windows bloque sinon les scripts non
+signés. Cette option ne vaut que pour la commande lancée et ne modifie pas
+la configuration du poste.
+
+#### Linux Ubuntu / Debian
+
+Paquets système exigés par Tauri 2 (WebKitGTK 4.1, présent à partir
+d'Ubuntu 22.04 et Debian 12) :
+
+```bash
+sudo apt update
+sudo apt install -y libwebkit2gtk-4.1-dev build-essential curl wget file \
+  libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev pkg-config
+```
+
+Puis Rust et Node.js :
+
+```bash
+# Rust (toolchain stable), puis rouvrir le terminal
+curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
+
+# Node.js 22 via nvm (le paquet apt « nodejs » est souvent trop ancien)
+# installer nvm : https://github.com/nvm-sh/nvm, puis :
+nvm install 22
+```
+
+Autres distributions (Fedora, Arch, openSUSE) : le script de vérification
+détecte la distribution et affiche la commande adaptée ; liste de référence
+sur https://v2.tauri.app/start/prerequisites/.
 
 ### Capacités minimales du poste
 
@@ -274,24 +415,46 @@ Tauri/Rust sur Windows.
 | Compiler le projet depuis les sources (développement) | Quadruple cœur conseillé | 8 Go | 8 Go (mesuré : 7,5 Go pour `target/debug`, 120 Mo pour les `node_modules` des deux applications) |
 | Avec l'assistant IA local activé (Ollama) | Identique, la génération reste sur CPU | 8 Go supplémentaires recommandés (16 Go au total conseillés) | 6 Go de plus pour les deux modèles |
 
-Windows 10 ou 11 en 64 bits, avec WebView2 (déjà présent sur une
-installation Windows à jour ; sinon, installé automatiquement par
-l'installateur Tauri). Aucune carte graphique dédiée n'est nécessaire :
-l'interface est une simple page web locale, et l'assistant IA tourne sur le
-CPU.
+Windows 10 ou 11 en 64 bits avec WebView2, ou Linux 64 bits avec
+WebKitGTK 4.1. Aucune carte graphique dédiée n'est nécessaire : l'interface
+est une simple page web locale, et l'assistant IA tourne sur le CPU.
+
+### Ports utilisés
+
+| Port | Qui l'ouvre | Fichier | Si le port est déjà pris |
+|---|---|---|---|
+| `1420` | serveur Vite du desktop | `desktop/vite.config.ts` (`strictPort: true`), `desktop/src-tauri/tauri.conf.json` (`devUrl`) | **échec du lancement** du desktop |
+| `1421` | serveur Vite du mobile | `mobile/package.json` (`vite --port 1421`), `mobile/vite.config.ts` | Vite prend le port libre suivant (1422...) et l'affiche |
+| `1421` | HMR du desktop, **uniquement si la variable `TAURI_DEV_HOST` est définie** | `desktop/vite.config.ts` (`hmr.port`) | conflit avec le mobile, voir ci-dessous |
+| `4737` | API réseau du desktop, consommée par le mobile | `desktop/src-tauri/src/api.rs` (`PORT`) | le desktop démarre, mais sans API (message `API réseau locale indisponible` dans le terminal) |
+
+**Conflit possible sur le port 1421.** `desktop/vite.config.ts` ouvre un
+canal HMR sur `1421` dès que `TAURI_DEV_HOST` est défini (cas de `tauri
+android dev` / `tauri ios dev`, ou d'une variable laissée dans
+l'environnement), alors que `mobile/package.json` et `mobile/vite.config.ts`
+servent le mobile sur ce même port. Lancés ensemble, le second arrivé ne
+démarre pas ou bascule sur un autre port. En usage normal (variable non
+définie, cas des scripts), il n'y a pas de conflit ; le script de
+vérification signale la situation si la variable est présente. Correction
+durable à prévoir : déplacer l'un des deux ports (par exemple le mobile sur
+`1430`).
 
 ### Installer et lancer le desktop
 
+Par script (recommandé, §0) : `scripts/demarrer-desktop.sh` ou
+`scripts\demarrer-desktop.ps1`. À la main :
+
 ```bash
 cd desktop
-npm install              # dépendances frontend et CLI Tauri
+npm ci                   # dépendances à l'identique de package-lock.json,
+                          # y compris la CLI Tauri
 npm run tauri dev        # compile le backend Rust ET lance le frontend Vite,
                           # ouvre automatiquement la fenêtre native
 ```
 
-Premier lancement : la compilation Rust complète prend plusieurs minutes
-(plusieurs centaines de crates). Les lancements suivants sont incrémentaux
-et rapides.
+Premier lancement : la compilation Rust complète prend de l'ordre de 5 à
+15 minutes (plusieurs centaines de crates, davantage sur un double cœur).
+Les lancements suivants sont incrémentaux et rapides.
 
 Build de production :
 
@@ -300,21 +463,32 @@ npm run tauri build      # produit un exécutable installable dans
                           # src-tauri/target/release/bundle/
 ```
 
+`tauri.conf.json` ne déclare que la cible `nsis` (installateur Windows).
+Sous Linux, demander explicitement un format natif, par exemple
+`npm run tauri build -- --bundles deb` (ou `appimage`).
+
 ### Installer et lancer le mobile
+
+Par script : `scripts/demarrer-mobile.sh` ou `scripts\demarrer-mobile.ps1`.
+À la main :
 
 ```bash
 cd mobile
-npm install
+npm ci
 npm run dev               # serveur Vite sur http://localhost:1421
 ```
 
 Ouvrir cette URL dans un navigateur, ou depuis un téléphone Android sur le
-même réseau, via l'adresse IP locale affichée par Vite. Pour recevoir les
-correspondances de sanctions du poste de conformité, renseigner son adresse
-et le jeton d'appairage (affiché au démarrage du desktop) via le bouton
-« Poste de conformité » de la file d'attente. L'adresse peut être locale
-(Wi-Fi de l'agence) ou distante si l'institution a choisi d'exposer le port
-au delà de son réseau, voir §3 et §10.
+même réseau, via l'adresse IP locale affichée par Vite (ligne `Network:`).
+Pour recevoir les correspondances de sanctions du poste de conformité,
+renseigner son adresse (`http://<IP du poste>:4737`) et le jeton
+d'appairage via le bouton « Poste de conformité » de la file d'attente. Le
+terminal du desktop affiche au démarrage **le chemin** du fichier qui
+contient ce jeton (`api-token.txt`, emplacements par système au §0, étape
+6). L'adresse peut être locale (Wi-Fi de l'agence) ou distante si
+l'institution a choisi d'exposer le port au delà de son réseau, voir §3 et
+§10. Le pare-feu du poste desktop doit autoriser les connexions entrantes
+sur `4737` (Windows le demande au premier lancement).
 
 Build statique déployable sur n'importe quel hébergeur simple :
 
@@ -329,6 +503,8 @@ Service Worker et l'installation en PWA fonctionnent réellement, voir §10.
 
 ```bash
 # 1. Installer Ollama : https://ollama.com
+#    Windows : winget install Ollama.Ollama
+#    Linux   : curl -fsSL https://ollama.com/install.sh | sh
 # 2. Télécharger les deux modèles utilisés par l'application
 ollama pull gemma3:4b        # modèle principal
 ollama pull llama3.2:3b      # modèle de repli, utilisé si le principal échoue
@@ -336,9 +512,14 @@ ollama pull llama3.2:3b      # modèle de repli, utilisé si le principal échou
 curl.exe http://localhost:11434/api/tags
 ```
 
+Les noms des modèles viennent de `config/assistant.yaml` (`model` et
+`fallback_model`) ; le script de vérification les lit dans ce fichier et
+signale ceux qui ne sont pas téléchargés.
+
 Sous PowerShell (celui livré avec Windows), `curl` est un alias
 d'`Invoke-WebRequest` et n'accepte pas la même syntaxe que le vrai `curl` :
-utiliser `curl.exe` explicitement, ou `Invoke-WebRequest`.
+utiliser `curl.exe` explicitement, ou `Invoke-WebRequest`. Sous Linux,
+`curl http://localhost:11434/api/tags`.
 
 Sans Ollama installé, l'application desktop démarre normalement et
 désactive uniquement l'écran Assistant (message explicite affiché). Tout le
@@ -352,6 +533,23 @@ recommandés). Le premier appel à un modèle après démarrage d'Ollama prend
 couramment une à deux minutes (chargement des poids en mémoire) ;
 l'application précharge le modèle dès l'ouverture de l'écran Assistant pour
 masquer cette latence.
+
+### Dépannage des erreurs fréquentes
+
+| Symptôme | Cause | Solution |
+|---|---|---|
+| `Port 1420 is already in use` | une session précédente de `tauri dev` (ou un autre Vite) tourne encore | fermer l'ancien terminal ; sinon identifier le processus : Windows `Get-NetTCPConnection -LocalPort 1420 -State Listen` puis `Stop-Process -Id <PID>` ; Linux `ss -tlnp 'sport = :1420'` puis `kill <PID>` |
+| `API réseau locale indisponible : ...` dans le terminal du desktop | port `4737` déjà pris (souvent une autre instance de VIGIE-Coop) | même méthode que ci-dessus sur `4737` ; l'application reste utilisable, seul l'appairage mobile est indisponible |
+| Le mobile s'ouvre sur `1422` au lieu de `1421` | `1421` occupé (autre Vite, ou HMR du desktop avec `TAURI_DEV_HOST`) | voir « Conflit possible sur le port 1421 » ci-dessus |
+| `Vite requires Node.js version 20.19+ or 22.12+` | Node trop ancien, ou Node 21 | installer Node 22 LTS (Windows : `winget install OpenJS.NodeJS.LTS` ; Linux : `nvm install 22`), rouvrir le terminal, vérifier avec `node -v` |
+| `npm ci` échoue (`EBADENGINE`, lockfile) | même cause, ou `node_modules` d'une autre version de Node | corriger la version de Node puis relancer le script (`npm ci` repart de zéro) |
+| `node`, `npm` ou `cargo` « n'est pas reconnu » / `command not found` | terminal ouvert avant l'installation | fermer et rouvrir le terminal (le `PATH` n'est relu qu'à l'ouverture) |
+| Windows : `linker 'link.exe' not found` | Build Tools C++ absents, ou Rust en toolchain GNU | installer les Build Tools (§5, Windows, étape 1), puis `rustup default stable-msvc` |
+| Windows : la fenêtre ne s'ouvre pas, erreur mentionnant WebView2 | runtime WebView2 absent ou désinstallé | `winget install Microsoft.EdgeWebView2Runtime`, ou l'installateur Evergreen sur https://developer.microsoft.com/microsoft-edge/webview2/ |
+| Windows : `l'exécution de scripts est désactivée sur ce système` | politique d'exécution PowerShell | lancer avec `powershell -ExecutionPolicy Bypass -File scripts\<script>.ps1` |
+| Linux : `The system library 'webkit2gtk-4.1' required by crate ... was not found` | paquets de développement Tauri absents | `sudo apt install` de la liste ci-dessus (§5, Linux) ; sur Ubuntu 20.04 / Debian 11, WebKitGTK 4.1 n'existe pas : passer à Ubuntu 22.04+ ou Debian 12+ |
+| Linux : fenêtre blanche ou vide au lancement | rendu DMA-BUF de WebKitGTK (pilotes NVIDIA, certaines sessions Wayland) | relancer avec `WEBKIT_DISABLE_DMABUF_RENDERER=1 bash scripts/demarrer-desktop.sh` |
+| Première compilation « bloquée » | elle est simplement longue (5 à 15 minutes) | attendre tant que le terminal défile ; vérifier qu'il reste au moins 8 Go de disque |
 
 ## 6. Structure des dossiers
 
