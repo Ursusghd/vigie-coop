@@ -30,7 +30,21 @@ const LIBELLES: Record<string, string> = {
   export_rapport_alerte: "Export du rapport d'alerte",
   export_fiche_analyse: "Export de la fiche d'analyse",
   export_declaration_soupcon: "Export de la déclaration de soupçon",
+  recherche_criblage: "Criblage d'une identité",
+  recherche_doublons: "Recherche de doublons",
+  verification_reseau: "Recalcul du réseau",
+  verification_sanctions: "Détection sanctions",
+  verification_rapprochements: "Détection de rapprochements",
+  verification_ppe: "Détection PPE",
+  verification_profils: "Détection profilage",
+  verification_reevaluations: "Proposition de réévaluations",
+  verification_regles_locales: "Évaluation des règles locales",
 };
+
+function origine(e: EntreeJournal): string {
+  if (!e.agence) return `<small>${e.format === 1 ? "antérieur au rattachement" : "inconnue"}</small>`;
+  return `${echapper(e.agence)}<small>${echapper(e.coopec)} · ${echapper(e.reseau)}</small>`;
+}
 
 function echapper(texte: string): string {
   return texte.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
@@ -74,7 +88,7 @@ export function renderJournal(container: HTMLElement) {
         </div>
         <div class="surface__body table-scroll">
           <table class="table">
-            <thead><tr><th>N°</th><th>Date</th><th>Agent</th><th>Action</th><th>Objet</th><th>Détails</th></tr></thead>
+            <thead><tr><th>N°</th><th>Date</th><th>Agent</th><th>Origine</th><th>Action</th><th>Objet</th><th>Détails</th></tr></thead>
             <tbody>
               ${entrees
                 .map(
@@ -82,6 +96,7 @@ export function renderJournal(container: HTMLElement) {
                     <td>${e.seq}</td>
                     <td>${echapper(dateLocale(e.horodatage))}</td>
                     <td>${echapper(e.nom || e.identifiant)}<small>${echapper(e.role)}</small></td>
+                    <td>${origine(e)}</td>
                     <td>${echapper(LIBELLES[e.action] ?? e.action)}</td>
                     <td>${echapper(e.objet)}</td>
                     <td>${echapper(e.details)}</td>

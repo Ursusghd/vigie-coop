@@ -19,7 +19,7 @@ use assistant::{
     AiHealth, AssistantActor, AssistantConfig, AssistantReply, AssistantState, CaseScope,
     ConversationStarted,
 };
-use auth::{AuthState, SessionView};
+use auth::{AuthState, Rattachement, SessionView};
 use catalogue::{RegleCatalogue, ScenarioCatalogue, SyntheseCatalogue};
 use declaration_soupcon::{
     DeclarationSoupconExport, DeclarationSoupconInput, ReportActor as DeclarationSoupconActor,
@@ -70,10 +70,13 @@ fn list_network_parties(
 #[tauri::command]
 fn refresh_network_projection(
     auth: State<'_, AuthState>,
+    journal: State<'_, JournalState>,
     state: State<'_, NetworkState>,
 ) -> Result<usize, String> {
-    auth.exiger_conformite()?;
-    state.refresh()
+    let acteur = auth.exiger_conformite()?;
+    let nombre = state.refresh()?;
+    journal.tracer(&acteur, "verification_reseau", "reseau", &format!("{nombre} liens recalculés"))?;
+    Ok(nombre)
 }
 
 #[tauri::command(rename_all = "camelCase")]
@@ -146,10 +149,13 @@ fn export_declaration_soupcon_pdf(
 #[tauri::command]
 fn detect_sanctions_matches(
     auth: State<'_, AuthState>,
+    journal: State<'_, JournalState>,
     state: State<'_, Arc<IdentityState>>,
 ) -> Result<usize, String> {
-    auth.exiger_conformite()?;
-    state.detect_sanctions_matches()
+    let acteur = auth.exiger_conformite()?;
+    let nombre = state.detect_sanctions_matches()?;
+    journal.tracer(&acteur, "verification_sanctions", "sanctions", &format!("{nombre} correspondances détectées"))?;
+    Ok(nombre)
 }
 
 #[tauri::command(rename_all = "camelCase")]
@@ -162,24 +168,36 @@ fn list_sanctions_matches(
     state.list_sanctions_matches(coopec_id.as_deref())
 }
 
+/// Une recherche est rattachée à la personne recherchée (A05), sans copier
+/// au journal les autres éléments d'identité saisis (pièce, téléphone...).
+fn objet_recherche(saisie: &IdentiteSaisie) -> String {
+    format!("personne:{} {}", saisie.nom.trim(), saisie.prenoms.trim())
+}
+
 #[tauri::command(rename_all = "camelCase")]
 fn cribler_identite(
     auth: State<'_, AuthState>,
+    journal: State<'_, JournalState>,
     state: State<'_, Arc<IdentityState>>,
     saisie: IdentiteSaisie,
 ) -> Result<Vec<SanctionsMatchView>, String> {
-    auth.exiger_connecte()?;
-    state.cribler_identite(&saisie)
+    let acteur = auth.exiger_connecte()?;
+    let resultats = state.cribler_identite(&saisie)?;
+    journal.tracer(&acteur, "recherche_criblage", &objet_recherche(&saisie), &format!("{} résultats", resultats.len()))?;
+    Ok(resultats)
 }
 
 #[tauri::command(rename_all = "camelCase")]
 fn rechercher_identite_doublons(
     auth: State<'_, AuthState>,
+    journal: State<'_, JournalState>,
     state: State<'_, Arc<IdentityState>>,
     saisie: IdentiteSaisie,
 ) -> Result<Vec<ReconciliationView>, String> {
-    auth.exiger_connecte()?;
-    state.rechercher_identite_doublons(&saisie)
+    let acteur = auth.exiger_connecte()?;
+    let resultats = state.rechercher_identite_doublons(&saisie)?;
+    journal.tracer(&acteur, "recherche_doublons", &objet_recherche(&saisie), &format!("{} résultats", resultats.len()))?;
+    Ok(resultats)
 }
 
 #[tauri::command(rename_all = "camelCase")]
@@ -247,10 +265,13 @@ fn get_watchlist_health(
 #[tauri::command]
 fn detect_identity_reconciliations(
     auth: State<'_, AuthState>,
+    journal: State<'_, JournalState>,
     state: State<'_, Arc<IdentityState>>,
 ) -> Result<usize, String> {
-    auth.exiger_conformite()?;
-    state.detect_identity_reconciliations()
+    let acteur = auth.exiger_conformite()?;
+    let nombre = state.detect_identity_reconciliations()?;
+    journal.tracer(&acteur, "verification_rapprochements", "rapprochements", &format!("{nombre} rapprochements détectés"))?;
+    Ok(nombre)
 }
 
 #[tauri::command(rename_all = "camelCase")]
@@ -311,10 +332,13 @@ fn list_signaux_module_aval(
 #[tauri::command]
 fn detect_ppe_statuts(
     auth: State<'_, AuthState>,
+    journal: State<'_, JournalState>,
     state: State<'_, PpeState>,
 ) -> Result<usize, String> {
-    auth.exiger_conformite()?;
-    state.detect()
+    let acteur = auth.exiger_conformite()?;
+    let nombre = state.detect()?;
+    journal.tracer(&acteur, "verification_ppe", "ppe", &format!("{nombre} statuts PPE détectés"))?;
+    Ok(nombre)
 }
 
 #[tauri::command(rename_all = "camelCase")]
@@ -362,10 +386,13 @@ fn rejeter_ppe_statut(
 #[tauri::command]
 fn detect_profils(
     auth: State<'_, AuthState>,
+    journal: State<'_, JournalState>,
     state: State<'_, Arc<ProfilageState>>,
 ) -> Result<usize, String> {
-    auth.exiger_conformite()?;
-    state.detecter_tout()
+    let acteur = auth.exiger_conformite()?;
+    let nombre = state.detecter_tout()?;
+    journal.tracer(&acteur, "verification_profils", "profilage", &format!("{nombre} alertes de profil"))?;
+    Ok(nombre)
 }
 
 #[tauri::command]
@@ -448,10 +475,13 @@ fn list_groupes_identite(
 #[tauri::command]
 fn proposer_reevaluations(
     auth: State<'_, AuthState>,
+    journal: State<'_, JournalState>,
     state: State<'_, Arc<ProfilageState>>,
 ) -> Result<usize, String> {
-    auth.exiger_conformite()?;
-    state.proposer_reevaluations()
+    let acteur = auth.exiger_conformite()?;
+    let nombre = state.proposer_reevaluations()?;
+    journal.tracer(&acteur, "verification_reevaluations", "profilage", &format!("{nombre} réévaluations proposées"))?;
+    Ok(nombre)
 }
 
 #[tauri::command]
@@ -562,12 +592,20 @@ fn historique_regle_locale(
 #[tauri::command]
 fn evaluer_regles_locales(
     auth: State<'_, AuthState>,
+    journal: State<'_, JournalState>,
     profilage: State<'_, Arc<ProfilageState>>,
     regles: State<'_, Arc<ReglesState>>,
 ) -> Result<usize, String> {
-    auth.exiger_conformite()?;
+    let acteur = auth.exiger_conformite()?;
     let transactions = profilage.toutes_transactions()?;
-    regles.evaluer(&transactions)
+    let nombre = regles.evaluer(&transactions)?;
+    journal.tracer(
+        &acteur,
+        "verification_regles_locales",
+        "regles",
+        &format!("{nombre} alertes sur {} transactions", transactions.len()),
+    )?;
+    Ok(nombre)
 }
 
 #[tauri::command]
@@ -658,9 +696,13 @@ fn creer_premier_compte(
     journal: State<'_, JournalState>,
     identifiant: String,
     nom: String,
+    reseau: String,
+    coopec: String,
+    agence: String,
     mot_de_passe: String,
 ) -> Result<SessionView, String> {
-    let session = auth.creer_premier_compte(&identifiant, &nom, &mot_de_passe)?;
+    let rattachement = Rattachement { reseau: &reseau, coopec: &coopec, agence: &agence };
+    let session = auth.creer_premier_compte(&identifiant, &nom, rattachement, &mot_de_passe)?;
     journal.tracer(&auth.exiger_connecte()?, "creation_premier_compte", &format!("compte:{}", session.identifiant), "")?;
     Ok(session)
 }

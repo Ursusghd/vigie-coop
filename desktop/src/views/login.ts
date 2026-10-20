@@ -18,7 +18,13 @@ export async function renderLogin(container: HTMLElement, onSuccess: (session: S
 
         ${premierCompte ? `
         <label class="login__label" for="nom">Nom affiché</label>
-        <input class="login__input" id="nom" name="nom" autocomplete="name" />` : ""}
+        <input class="login__input" id="nom" name="nom" autocomplete="name" />
+        <label class="login__label" for="reseau">Réseau</label>
+        <input class="login__input" id="reseau" name="reseau" />
+        <label class="login__label" for="coopec">Coopec</label>
+        <input class="login__input" id="coopec" name="coopec" />
+        <label class="login__label" for="agence">Agence</label>
+        <input class="login__input" id="agence" name="agence" />` : ""}
 
         <label class="login__label" for="mot-de-passe">Mot de passe${premierCompte ? " (12 caractères minimum)" : ""}</label>
         <input class="login__input" id="mot-de-passe" name="mot-de-passe" type="password" autocomplete="${premierCompte ? "new-password" : "current-password"}" />
@@ -41,7 +47,12 @@ export async function renderLogin(container: HTMLElement, onSuccess: (session: S
     erreurEl.hidden = true;
     try {
       const session = premierCompte
-        ? await creerPremierCompte(champ("identifiant"), champ("nom"), champ("mot-de-passe"))
+        ? await creerPremierCompte(
+            champ("identifiant"),
+            champ("nom"),
+            { reseau: champ("reseau"), coopec: champ("coopec"), agence: champ("agence") },
+            champ("mot-de-passe"),
+          )
         : await seConnecter(champ("identifiant"), champ("mot-de-passe"));
       onSuccess(session);
     } catch (erreur) {

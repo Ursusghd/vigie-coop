@@ -28,6 +28,20 @@ pub fn definir_version(connection: &Connection, version: i64) -> Result<(), Stri
         .map_err(|error| format!("Écriture de la version du schéma impossible : {error}"))
 }
 
+/// Colonnes d'une table : sert aux migrations qui ajoutent une colonne à
+/// une base existante (`ALTER TABLE ... ADD COLUMN` n'est pas idempotent
+/// sous SQLite). Équivalent Postgres : `information_schema.columns`.
+pub fn colonnes(connection: &Connection, table: &str) -> Result<Vec<String>, String> {
+    let mut requete = connection
+        .prepare("SELECT name FROM pragma_table_info(?1)")
+        .map_err(|error| format!("Lecture des colonnes de {table} impossible : {error}"))?;
+    let noms = requete
+        .query_map([table], |row| row.get(0))
+        .map_err(|error| format!("Lecture des colonnes de {table} impossible : {error}"))?;
+    noms.collect::<Result<Vec<String>, _>>()
+        .map_err(|error| format!("Lecture des colonnes de {table} impossible : {error}"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

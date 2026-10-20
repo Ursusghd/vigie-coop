@@ -4,6 +4,7 @@ use rusqlite::{params, Connection, OptionalExtension};
 use serde::Serialize;
 use std::path::Path;
 use std::sync::Mutex;
+use uuid::Uuid;
 
 use crate::auth::Acteur;
 
@@ -22,14 +23,35 @@ const ORIGINE: &str = "000000000000000000000000000000000000000000000000000000000
 /// l'identifiant tenté sous ce rôle.
 pub const ROLE_NON_AUTHENTIFIE: &str = "non_authentifie";
 
+/// Format 1 (S11) : empreinte sur le contenu de base. Format 2 (A05, A08) :
+/// ajoute l'identifiant UUID de la ligne et le rattachement de l'auteur
+/// (réseau, Coopec, agence). Chaque ligne garde son format : les lignes
+/// écrites avant la migration restent vérifiables telles quelles.
+const FORMAT_COURANT: i64 = 2;
+
+/// Colonnes ajoutées après la migration 015, créées si absentes.
+const COLONNES_FORMAT_2: [(&str, &str); 5] = [
+    ("format", "INTEGER NOT NULL DEFAULT 1"),
+    ("uuid", "TEXT"),
+    ("reseau", "TEXT NOT NULL DEFAULT ''"),
+    ("coopec", "TEXT NOT NULL DEFAULT ''"),
+    ("agence", "TEXT NOT NULL DEFAULT ''"),
+];
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct EntreeJournal {
     pub seq: i64,
+    /// Absent pour les lignes au format 1.
+    pub uuid: Option<String>,
+    pub format: i64,
     pub horodatage: String,
     pub identifiant: String,
     pub nom: String,
     pub role: String,
+    pub reseau: String,
+    pub coopec: String,
+    pub agence: String,
     pub action: String,
     pub objet: String,
     pub details: String,
@@ -50,36 +72,54 @@ pub struct JournalState {
 
 impl JournalState {
     pub fn open(path: &Path) -> Result<Self, String> {
-        let connection = Connection::open(path).map_err(db_error)?;
-        connection.execute_batch(SCHEMA).map_err(db_error)?;
-        Ok(Self { connection: Mutex::new(connection) })
+        Self::preparer(Connection::open(path).map_err(db_error)?)
     }
 
     #[cfg(test)]
     fn in_memory() -> Result<Self, String> {
-        let connection = Connection::open_in_memory().map_err(db_error)?;
+        Self::preparer(Connection::open_in_memory().map_err(db_error)?)
+    }
+
+    fn preparer(connection: Connection) -> Result<Self, String> {
         connection.execute_batch(SCHEMA).map_err(db_error)?;
+        // ALTER TABLE ADD COLUMN ne déclenche pas les triggers de mise à
+        // jour : les lignes existantes ne sont pas modifiées, elles reçoivent
+        // seulement les valeurs par défaut (format 1, rattachement vide).
+        let existantes = crate::schema_version::colonnes(&connection, "journal_audit")?;
+        for (colonne, definition) in COLONNES_FORMAT_2 {
+            if !existantes.iter().any(|existante| existante == colonne) {
+                connection
+                    .execute_batch(&format!("ALTER TABLE journal_audit ADD COLUMN {colonne} {definition}"))
+                    .map_err(db_error)?;
+            }
+        }
         Ok(Self { connection: Mutex::new(connection) })
     }
 
     pub fn tracer(&self, acteur: &Acteur, action: &str, objet: &str, details: &str) -> Result<(), String> {
-        self.inscrire(&acteur.identifiant, &acteur.nom, acteur.role.code(), action, objet, details)
+        self.inscrire(
+            Auteur {
+                identifiant: &acteur.identifiant,
+                nom: &acteur.nom,
+                role: acteur.role.code(),
+                reseau: &acteur.reseau,
+                coopec: &acteur.coopec,
+                agence: &acteur.agence,
+            },
+            action,
+            objet,
+            details,
+        )
     }
 
-    /// Pour les événements sans session valide (connexion refusée).
+    /// Pour les événements sans session valide (connexion refusée) :
+    /// l'auteur n'est pas authentifié, son rattachement est inconnu.
     pub fn tracer_sans_session(&self, identifiant: &str, action: &str, details: &str) -> Result<(), String> {
-        self.inscrire(identifiant, "", ROLE_NON_AUTHENTIFIE, action, "session", details)
+        let auteur = Auteur { identifiant, nom: "", role: ROLE_NON_AUTHENTIFIE, reseau: "", coopec: "", agence: "" };
+        self.inscrire(auteur, action, "session", details)
     }
 
-    fn inscrire(
-        &self,
-        identifiant: &str,
-        nom: &str,
-        role: &str,
-        action: &str,
-        objet: &str,
-        details: &str,
-    ) -> Result<(), String> {
+    fn inscrire(&self, auteur: Auteur<'_>, action: &str, objet: &str, details: &str) -> Result<(), String> {
         let mut connection = self.connection.lock().map_err(lock_error)?;
         // Lecture de la dernière empreinte et insertion dans la même
         // transaction : deux inscriptions ne peuvent pas se chaîner au même
@@ -96,10 +136,15 @@ impl JournalState {
         let horodatage = Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true);
         let entree = EntreeJournal {
             seq,
+            uuid: Some(Uuid::new_v4().to_string()),
+            format: FORMAT_COURANT,
             horodatage,
-            identifiant: identifiant.to_string(),
-            nom: nom.to_string(),
-            role: role.to_string(),
+            identifiant: auteur.identifiant.to_string(),
+            nom: auteur.nom.to_string(),
+            role: auteur.role.to_string(),
+            reseau: auteur.reseau.to_string(),
+            coopec: auteur.coopec.to_string(),
+            agence: auteur.agence.to_string(),
             action: action.to_string(),
             objet: objet.to_string(),
             details: details.to_string(),
@@ -108,11 +153,12 @@ impl JournalState {
         transaction
             .execute(
                 "INSERT INTO journal_audit (
-                    seq, horodatage, identifiant, nom, role, action, objet, details,
-                    empreinte_precedente, empreinte
-                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+                    seq, uuid, format, horodatage, identifiant, nom, role, reseau, coopec, agence,
+                    action, objet, details, empreinte_precedente, empreinte
+                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
                 params![
-                    entree.seq, entree.horodatage, entree.identifiant, entree.nom, entree.role,
+                    entree.seq, entree.uuid, entree.format, entree.horodatage, entree.identifiant,
+                    entree.nom, entree.role, entree.reseau, entree.coopec, entree.agence,
                     entree.action, entree.objet, entree.details, precedente, empreinte
                 ],
             )
@@ -125,24 +171,12 @@ impl JournalState {
         let connection = self.connection.lock().map_err(lock_error)?;
         let mut requete = connection
             .prepare(
-                "SELECT seq, horodatage, identifiant, nom, role, action, objet, details
-                 FROM journal_audit WHERE ?1 IS NULL OR objet = ?1
-                 ORDER BY seq DESC LIMIT ?2",
+                &format!("SELECT {COLONNES_ENTREE} FROM journal_audit WHERE ?1 IS NULL OR objet = ?1
+                 ORDER BY seq DESC LIMIT ?2"),
             )
             .map_err(db_error)?;
         let lignes = requete
-            .query_map(params![objet, limite.min(1000) as i64], |row| {
-                Ok(EntreeJournal {
-                    seq: row.get(0)?,
-                    horodatage: row.get(1)?,
-                    identifiant: row.get(2)?,
-                    nom: row.get(3)?,
-                    role: row.get(4)?,
-                    action: row.get(5)?,
-                    objet: row.get(6)?,
-                    details: row.get(7)?,
-                })
-            })
+            .query_map(params![objet, limite.min(1000) as i64], lire_entree)
             .map_err(db_error)?;
         lignes.collect::<Result<Vec<_>, _>>().map_err(db_error)
     }
@@ -152,9 +186,8 @@ impl JournalState {
         let connection = self.connection.lock().map_err(lock_error)?;
         let mut requete = connection
             .prepare(
-                "SELECT seq, horodatage, identifiant, nom, role, action, objet, details,
-                        empreinte_precedente, empreinte
-                 FROM journal_audit ORDER BY seq ASC",
+                &format!("SELECT {COLONNES_ENTREE}, empreinte_precedente, empreinte
+                 FROM journal_audit ORDER BY seq ASC"),
             )
             .map_err(db_error)?;
         let mut lignes = requete.query([]).map_err(db_error)?;
@@ -163,18 +196,9 @@ impl JournalState {
         let mut entrees = 0;
         while let Some(row) = lignes.next().map_err(db_error)? {
             entrees += 1;
-            let entree = EntreeJournal {
-                seq: row.get(0).map_err(db_error)?,
-                horodatage: row.get(1).map_err(db_error)?,
-                identifiant: row.get(2).map_err(db_error)?,
-                nom: row.get(3).map_err(db_error)?,
-                role: row.get(4).map_err(db_error)?,
-                action: row.get(5).map_err(db_error)?,
-                objet: row.get(6).map_err(db_error)?,
-                details: row.get(7).map_err(db_error)?,
-            };
-            let precedente: String = row.get(8).map_err(db_error)?;
-            let empreinte: String = row.get(9).map_err(db_error)?;
+            let entree = lire_entree(row).map_err(db_error)?;
+            let precedente: String = row.get(NOMBRE_COLONNES_ENTREE).map_err(db_error)?;
+            let empreinte: String = row.get(NOMBRE_COLONNES_ENTREE + 1).map_err(db_error)?;
             // Un numéro manquant signale une ligne retirée.
             if entree.seq != seq_attendu
                 || precedente != attendue_precedente
@@ -189,11 +213,43 @@ impl JournalState {
     }
 }
 
+struct Auteur<'a> {
+    identifiant: &'a str,
+    nom: &'a str,
+    role: &'a str,
+    reseau: &'a str,
+    coopec: &'a str,
+    agence: &'a str,
+}
+
+const COLONNES_ENTREE: &str =
+    "seq, uuid, format, horodatage, identifiant, nom, role, reseau, coopec, agence, action, objet, details";
+const NOMBRE_COLONNES_ENTREE: usize = 13;
+
+fn lire_entree(row: &rusqlite::Row<'_>) -> rusqlite::Result<EntreeJournal> {
+    Ok(EntreeJournal {
+        seq: row.get(0)?,
+        uuid: row.get(1)?,
+        format: row.get(2)?,
+        horodatage: row.get(3)?,
+        identifiant: row.get(4)?,
+        nom: row.get(5)?,
+        role: row.get(6)?,
+        reseau: row.get(7)?,
+        coopec: row.get(8)?,
+        agence: row.get(9)?,
+        action: row.get(10)?,
+        objet: row.get(11)?,
+        details: row.get(12)?,
+    })
+}
+
 /// Champs séparés par un octet nul, qui ne peut figurer dans aucun texte
 /// saisi : deux contenus différents ne produisent pas la même suite d'octets.
+/// Le contenu haché dépend du format de la ligne (voir [`FORMAT_COURANT`]).
 fn calculer_empreinte(precedente: &str, entree: &EntreeJournal) -> String {
     let seq = entree.seq.to_string();
-    let contenu = [
+    let mut champs: Vec<&str> = vec![
         precedente,
         &seq,
         &entree.horodatage,
@@ -203,8 +259,18 @@ fn calculer_empreinte(precedente: &str, entree: &EntreeJournal) -> String {
         &entree.action,
         &entree.objet,
         &entree.details,
-    ]
-    .join("\0");
+    ];
+    let format = entree.format.to_string();
+    if entree.format >= 2 {
+        champs.extend([
+            format.as_str(),
+            entree.uuid.as_deref().unwrap_or(""),
+            &entree.reseau,
+            &entree.coopec,
+            &entree.agence,
+        ]);
+    }
+    let contenu = champs.join("\0");
     digest(&SHA256, contenu.as_bytes())
         .as_ref()
         .iter()
@@ -226,7 +292,14 @@ mod tests {
     use crate::auth::Role;
 
     fn kossou() -> Acteur {
-        Acteur { identifiant: "conformite.dantokpa".to_string(), nom: "KOSSOU A.".to_string(), role: Role::Conformite }
+        Acteur {
+            identifiant: "conformite.dantokpa".to_string(),
+            nom: "KOSSOU A.".to_string(),
+            role: Role::Conformite,
+            reseau: "Réseau de démonstration".to_string(),
+            coopec: "Coopec Cotonou-Dantokpa".to_string(),
+            agence: "Cotonou-Dantokpa".to_string(),
+        }
     }
 
     fn journal_avec_trois_lignes() -> JournalState {
@@ -289,6 +362,67 @@ mod tests {
         let verification = journal.verifier().unwrap();
         assert!(!verification.intact);
         assert_eq!(verification.premiere_rupture, Some(3));
+    }
+
+    #[test]
+    fn chaque_ligne_porte_un_uuid_et_le_rattachement_de_son_auteur() {
+        let journal = journal_avec_trois_lignes();
+        let entrees = journal.lister(10, None).unwrap();
+        assert!(entrees.iter().all(|e| e.format == FORMAT_COURANT));
+        assert!(entrees.iter().all(|e| e.agence == "Cotonou-Dantokpa" && e.coopec == "Coopec Cotonou-Dantokpa"));
+        let uuid = entrees[0].uuid.as_deref().expect("uuid");
+        assert!(Uuid::parse_str(uuid).is_ok());
+        assert_ne!(entrees[0].uuid, entrees[1].uuid);
+    }
+
+    #[test]
+    fn modifier_le_rattachement_hors_application_casse_la_chaine() {
+        let journal = journal_avec_trois_lignes();
+        {
+            let connection = journal.connection.lock().unwrap();
+            connection.execute_batch("DROP TRIGGER journal_audit_sans_modification").unwrap();
+            connection.execute("UPDATE journal_audit SET agence = 'Autre agence' WHERE seq = 2", []).unwrap();
+        }
+        assert_eq!(journal.verifier().unwrap().premiere_rupture, Some(2));
+    }
+
+    #[test]
+    fn un_journal_au_format_1_reste_verifiable_apres_migration() {
+        // Base créée par la seule migration 015, avec une ligne au format 1.
+        let connection = Connection::open_in_memory().unwrap();
+        connection.execute_batch(SCHEMA).unwrap();
+        let ancienne = EntreeJournal {
+            seq: 1,
+            uuid: None,
+            format: 1,
+            horodatage: "2026-10-20T21:00:00.000Z".to_string(),
+            identifiant: "conformite.dantokpa".to_string(),
+            nom: "KOSSOU A.".to_string(),
+            role: "conformite".to_string(),
+            reseau: String::new(),
+            coopec: String::new(),
+            agence: String::new(),
+            action: "connexion".to_string(),
+            objet: "session".to_string(),
+            details: String::new(),
+        };
+        connection
+            .execute(
+                "INSERT INTO journal_audit (seq, horodatage, identifiant, nom, role, action, objet, details,
+                    empreinte_precedente, empreinte) VALUES (1, ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                params![
+                    ancienne.horodatage, ancienne.identifiant, ancienne.nom, ancienne.role, ancienne.action,
+                    ancienne.objet, ancienne.details, ORIGINE, calculer_empreinte(ORIGINE, &ancienne)
+                ],
+            )
+            .unwrap();
+        let journal = JournalState::preparer(connection).unwrap();
+        journal.tracer(&kossou(), "lecture_alerte", "alerte:al-011", "").unwrap();
+        let verification = journal.verifier().unwrap();
+        assert!(verification.intact, "{verification:?}");
+        assert_eq!(verification.entrees, 2);
+        let entrees = journal.lister(10, None).unwrap();
+        assert_eq!((entrees[1].format, entrees[0].format), (1, 2));
     }
 
     #[test]

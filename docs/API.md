@@ -241,7 +241,7 @@ Le chemin `%APPDATA%\com.cif.vigiecoop` est « À vérifier » (voir §4).
 ## 7. Annexe : commandes Tauri internes (pas une API réseau)
 
 Les commandes ci-dessous sont enregistrées par `tauri::generate_handler!`
-(`lib.rs:883`). Elles ne sont **pas** exposées sur le réseau : elles ne
+(`lib.rs:925`). Elles ne sont **pas** exposées sur le réseau : elles ne
 sont appelables que par le frontend de la fenêtre desktop via le pont IPC
 de Tauri (`invoke`), depuis les fichiers `desktop/src/*-api.ts`. Les noms de
 paramètres sont ceux attendus côté JavaScript : les commandes déclarées avec
@@ -261,21 +261,21 @@ données. Les champs d'auteur enregistrés (`decide_par`, `valide_par`,
 
 | Commande | Paramètres | Retour | Rôle exigé | Source |
 |---|---|---|---|---|
-| `se_connecter` | `identifiant: String`, `motDePasse: String` | `SessionView` | tout agent connecté | `lib.rs:590-607` |
-| `se_deconnecter` | aucun | `()` | tout agent connecté | `lib.rs:609-615` |
-| `session_courante` | aucun | `Option<SessionView>` | aucun (ouverture de session) | `lib.rs:617-620` |
-| `verrouiller_session` | aucun | `()` | tout agent connecté | `lib.rs:622-628` |
-| `deverrouiller_session` | `motDePasse: String` | `SessionView` | tout agent connecté | `lib.rs:630-648` |
-| `comptes_existent` | aucun | `bool` | aucun (ouverture de session) | `lib.rs:650-653` |
-| `creer_premier_compte` | `identifiant: String`, `nom: String`, `motDePasse: String` | `SessionView` | tout agent connecté | `lib.rs:655-666` |
+| `se_connecter` | `identifiant: String`, `motDePasse: String` | `SessionView` | tout agent connecté | `lib.rs:628-645` |
+| `se_deconnecter` | aucun | `()` | tout agent connecté | `lib.rs:647-653` |
+| `session_courante` | aucun | `Option<SessionView>` | aucun (ouverture de session) | `lib.rs:655-658` |
+| `verrouiller_session` | aucun | `()` | tout agent connecté | `lib.rs:660-666` |
+| `deverrouiller_session` | `motDePasse: String` | `SessionView` | tout agent connecté | `lib.rs:668-686` |
+| `comptes_existent` | aucun | `bool` | aucun (ouverture de session) | `lib.rs:688-691` |
+| `creer_premier_compte` | `identifiant: String`, `nom: String`, `reseau: String`, `coopec: String`, `agence: String`, `motDePasse: String` | `SessionView` | tout agent connecté | `lib.rs:693-708` |
 
 ### Journal d'audit (S11)
 
 | Commande | Paramètres | Retour | Rôle exigé | Source |
 |---|---|---|---|---|
-| `accuser_lecture_alerte` | `alerteId: String` | `EntreeJournal` | conformité | `lib.rs:672-686` |
-| `lister_journal` | `limite: Option<usize>`, `objet: Option<String>` | `Vec<EntreeJournal>` | conformité | `lib.rs:688-697` |
-| `verifier_journal` | aucun | `VerificationJournal` | conformité | `lib.rs:699-706` |
+| `accuser_lecture_alerte` | `alerteId: String` | `EntreeJournal` | conformité | `lib.rs:714-728` |
+| `lister_journal` | `limite: Option<usize>`, `objet: Option<String>` | `Vec<EntreeJournal>` | conformité | `lib.rs:730-739` |
+| `verifier_journal` | aucun | `VerificationJournal` | conformité | `lib.rs:741-748` |
 
 ### Réseau de relations et import
 
@@ -283,93 +283,93 @@ données. Les champs d'auteur enregistrés (`decide_par`, `valide_par`,
 |---|---|---|---|---|
 | `get_network` | `partyId: String`, `maxDepth: Option<u8>` | `NetworkGraph` | conformité | `lib.rs:50-59` |
 | `list_network_parties` | aucun | `Vec<NetworkPartySummary>` | conformité | `lib.rs:61-68` |
-| `refresh_network_projection` | aucun | `usize` | conformité | `lib.rs:70-77` |
-| `import_core_banking_file` | `kind: CoreImportKind`, `fileName: String`, `bytes: Vec<u8>` | `CoreImportResult` | conformité | `lib.rs:79-102` |
+| `refresh_network_projection` | aucun | `usize` | conformité | `lib.rs:70-80` |
+| `import_core_banking_file` | `kind: CoreImportKind`, `fileName: String`, `bytes: Vec<u8>` | `CoreImportResult` | conformité | `lib.rs:82-105` |
 
 ### Exports PDF
 
 | Commande | Paramètres | Retour | Rôle exigé | Source |
 |---|---|---|---|---|
-| `export_alert_report_pdf` | `report: AlertReportInput` | `AlertReportExport` | conformité | `lib.rs:104-116` |
-| `export_fiche_analyse_pdf` | `fiche: FicheAnalyseInput` | `FicheAnalyseExport` | conformité | `lib.rs:118-130` |
-| `export_declaration_soupcon_pdf` | `declaration: DeclarationSoupconInput` | `DeclarationSoupconExport` | conformité | `lib.rs:132-144` |
+| `export_alert_report_pdf` | `report: AlertReportInput` | `AlertReportExport` | conformité | `lib.rs:107-119` |
+| `export_fiche_analyse_pdf` | `fiche: FicheAnalyseInput` | `FicheAnalyseExport` | conformité | `lib.rs:121-133` |
+| `export_declaration_soupcon_pdf` | `declaration: DeclarationSoupconInput` | `DeclarationSoupconExport` | conformité | `lib.rs:135-147` |
 
 ### Sanctions et listes réglementaires
 
 | Commande | Paramètres | Retour | Rôle exigé | Source |
 |---|---|---|---|---|
-| `detect_sanctions_matches` | aucun | `usize` | conformité | `lib.rs:146-153` |
-| `list_sanctions_matches` | `coopecId: Option<String>` | `Vec<SanctionsMatchView>` | conformité | `lib.rs:155-163` |
-| `cribler_identite` | `saisie: IdentiteSaisie` | `Vec<SanctionsMatchView>` | tout agent connecté | `lib.rs:165-173` |
-| `decide_sanctions_match` | `id: String`, `decision: String`, `decisionMotif: String` | `()` | conformité | `lib.rs:185-215` |
-| `importer_liste_onu` | `xml: String` | `ResultatImportOnu` | conformité | `lib.rs:220-236` |
-| `get_watchlist_health` | aucun | `Vec<WatchlistHealthView>` | tout agent connecté | `lib.rs:238-245` |
+| `detect_sanctions_matches` | aucun | `usize` | conformité | `lib.rs:149-159` |
+| `list_sanctions_matches` | `coopecId: Option<String>` | `Vec<SanctionsMatchView>` | conformité | `lib.rs:161-169` |
+| `cribler_identite` | `saisie: IdentiteSaisie` | `Vec<SanctionsMatchView>` | tout agent connecté | `lib.rs:177-188` |
+| `decide_sanctions_match` | `id: String`, `decision: String`, `decisionMotif: String` | `()` | conformité | `lib.rs:203-233` |
+| `importer_liste_onu` | `xml: String` | `ResultatImportOnu` | conformité | `lib.rs:238-254` |
+| `get_watchlist_health` | aucun | `Vec<WatchlistHealthView>` | tout agent connecté | `lib.rs:256-263` |
 
 ### Rapprochement d'identités
 
 | Commande | Paramètres | Retour | Rôle exigé | Source |
 |---|---|---|---|---|
-| `rechercher_identite_doublons` | `saisie: IdentiteSaisie` | `Vec<ReconciliationView>` | tout agent connecté | `lib.rs:175-183` |
-| `detect_identity_reconciliations` | aucun | `usize` | conformité | `lib.rs:247-254` |
-| `list_identity_reconciliations` | `coopecId: Option<String>` | `Vec<ReconciliationView>` | conformité | `lib.rs:256-264` |
-| `decide_identity_reconciliation` | `id: String`, `decision: String` | `()` | conformité | `lib.rs:266-291` |
-| `consolider_identites` | aucun | `usize` | conformité | `lib.rs:421-437` |
-| `list_groupes_identite` | aucun | `Vec<GroupeIdentite>` | conformité | `lib.rs:439-446` |
-| `list_signaux_module_aval` | aucun | `Vec<SignalModuleAval>` | conformité | `lib.rs:299-309` |
+| `rechercher_identite_doublons` | `saisie: IdentiteSaisie` | `Vec<ReconciliationView>` | tout agent connecté | `lib.rs:190-201` |
+| `detect_identity_reconciliations` | aucun | `usize` | conformité | `lib.rs:265-275` |
+| `list_identity_reconciliations` | `coopecId: Option<String>` | `Vec<ReconciliationView>` | conformité | `lib.rs:277-285` |
+| `decide_identity_reconciliation` | `id: String`, `decision: String` | `()` | conformité | `lib.rs:287-312` |
+| `consolider_identites` | aucun | `usize` | conformité | `lib.rs:448-464` |
+| `list_groupes_identite` | aucun | `Vec<GroupeIdentite>` | conformité | `lib.rs:466-473` |
+| `list_signaux_module_aval` | aucun | `Vec<SignalModuleAval>` | conformité | `lib.rs:320-330` |
 
 ### Personnes politiquement exposées (PPE)
 
 | Commande | Paramètres | Retour | Rôle exigé | Source |
 |---|---|---|---|---|
-| `detect_ppe_statuts` | aucun | `usize` | conformité | `lib.rs:311-318` |
-| `list_ppe_statuts` | `coopecId: Option<String>` | `Vec<PpeStatutView>` | conformité | `lib.rs:320-328` |
-| `approuver_ppe_statut` | `id: String`, `originePatrimoine: String`, `origineFonds: String` | `()` | conformité | `lib.rs:330-347` |
-| `rejeter_ppe_statut` | `id: String`, `motif: String` | `()` | conformité | `lib.rs:349-360` |
+| `detect_ppe_statuts` | aucun | `usize` | conformité | `lib.rs:332-342` |
+| `list_ppe_statuts` | `coopecId: Option<String>` | `Vec<PpeStatutView>` | conformité | `lib.rs:344-352` |
+| `approuver_ppe_statut` | `id: String`, `originePatrimoine: String`, `origineFonds: String` | `()` | conformité | `lib.rs:354-371` |
+| `rejeter_ppe_statut` | `id: String`, `motif: String` | `()` | conformité | `lib.rs:373-384` |
 
 ### Profilage comportemental
 
 | Commande | Paramètres | Retour | Rôle exigé | Source |
 |---|---|---|---|---|
-| `detect_profils` | aucun | `usize` | conformité | `lib.rs:362-369` |
-| `list_profil_categories` | aucun | `Vec<CategorieView>` | conformité | `lib.rs:371-378` |
-| `list_profil_clients` | aucun | `Vec<ProfilClientView>` | conformité | `lib.rs:380-387` |
-| `list_profil_alertes` | aucun | `Vec<AlerteProfilView>` | conformité | `lib.rs:389-396` |
-| `get_profil_detail` | `clientId: String` | `ProfilDetail` | conformité | `lib.rs:398-410` |
-| `proposer_reevaluations` | aucun | `usize` | conformité | `lib.rs:448-455` |
-| `list_profil_reevaluations` | aucun | `Vec<ReevaluationView>` | conformité | `lib.rs:457-464` |
-| `decider_reevaluation` | `id: String`, `decision: String` | `()` | conformité | `lib.rs:466-477` |
+| `detect_profils` | aucun | `usize` | conformité | `lib.rs:386-396` |
+| `list_profil_categories` | aucun | `Vec<CategorieView>` | conformité | `lib.rs:398-405` |
+| `list_profil_clients` | aucun | `Vec<ProfilClientView>` | conformité | `lib.rs:407-414` |
+| `list_profil_alertes` | aucun | `Vec<AlerteProfilView>` | conformité | `lib.rs:416-423` |
+| `get_profil_detail` | `clientId: String` | `ProfilDetail` | conformité | `lib.rs:425-437` |
+| `proposer_reevaluations` | aucun | `usize` | conformité | `lib.rs:475-485` |
+| `list_profil_reevaluations` | aucun | `Vec<ReevaluationView>` | conformité | `lib.rs:487-494` |
+| `decider_reevaluation` | `id: String`, `decision: String` | `()` | conformité | `lib.rs:496-507` |
 
 ### Catalogue réglementaire
 
 | Commande | Paramètres | Retour | Rôle exigé | Source |
 |---|---|---|---|---|
-| `list_catalogue_regles` | aucun | `Vec<RegleCatalogue>` | tout agent connecté | `lib.rs:482-486` |
-| `list_catalogue_scenarios` | aucun | `Vec<ScenarioCatalogue>` | tout agent connecté | `lib.rs:488-492` |
-| `get_catalogue_synthese` | aucun | `SyntheseCatalogue` | tout agent connecté | `lib.rs:494-498` |
+| `list_catalogue_regles` | aucun | `Vec<RegleCatalogue>` | tout agent connecté | `lib.rs:512-516` |
+| `list_catalogue_scenarios` | aucun | `Vec<ScenarioCatalogue>` | tout agent connecté | `lib.rs:518-522` |
+| `get_catalogue_synthese` | aucun | `SyntheseCatalogue` | tout agent connecté | `lib.rs:524-528` |
 
 ### Règles locales
 
 | Commande | Paramètres | Retour | Rôle exigé | Source |
 |---|---|---|---|---|
-| `creer_regle_locale` | `entree: RegleLocaleInput` | `RegleLocaleView` | conformité | `lib.rs:500-511` |
-| `modifier_regle_locale` | `id: String`, `entree: RegleLocaleInput` | `RegleLocaleView` | conformité | `lib.rs:513-525` |
-| `changer_statut_regle_locale` | `id: String`, `statut: String` | `()` | conformité | `lib.rs:527-538` |
-| `list_regles_locales` | aucun | `Vec<RegleLocaleView>` | conformité | `lib.rs:540-547` |
-| `historique_regle_locale` | `regleId: String` | `Vec<HistoriqueRegleView>` | conformité | `lib.rs:549-557` |
-| `evaluer_regles_locales` | aucun | `usize` | conformité | `lib.rs:562-571` |
-| `list_regles_locales_alertes` | aucun | `Vec<AlerteRegleView>` | conformité | `lib.rs:573-580` |
+| `creer_regle_locale` | `entree: RegleLocaleInput` | `RegleLocaleView` | conformité | `lib.rs:530-541` |
+| `modifier_regle_locale` | `id: String`, `entree: RegleLocaleInput` | `RegleLocaleView` | conformité | `lib.rs:543-555` |
+| `changer_statut_regle_locale` | `id: String`, `statut: String` | `()` | conformité | `lib.rs:557-568` |
+| `list_regles_locales` | aucun | `Vec<RegleLocaleView>` | conformité | `lib.rs:570-577` |
+| `historique_regle_locale` | `regleId: String` | `Vec<HistoriqueRegleView>` | conformité | `lib.rs:579-587` |
+| `evaluer_regles_locales` | aucun | `usize` | conformité | `lib.rs:592-609` |
+| `list_regles_locales_alertes` | aucun | `Vec<AlerteRegleView>` | conformité | `lib.rs:611-618` |
 
 ### Assistant IA local
 
 | Commande | Paramètres | Retour | Rôle exigé | Source |
 |---|---|---|---|---|
-| `ai_health` | aucun | `AiHealth` | tout agent connecté | `lib.rs:708-715` |
-| `warm_up_ai` | aucun | `()` | tout agent connecté | `lib.rs:721-729` |
-| `get_ai_config` | aucun | `AssistantConfig` | conformité | `lib.rs:731-738` |
-| `update_ai_config` | `config: AssistantConfig` | `AssistantConfig` | conformité | `lib.rs:740-751` |
-| `start_ai_conversation` | `scope: CaseScope` | `ConversationStarted` | conformité | `lib.rs:753-771` |
-| `send_ai_message` | `conversationId: String`, `message: String` | `AssistantReply` | conformité | `lib.rs:773-785` |
-| `clear_ai_conversation` | `conversationId: String` | `()` | conformité | `lib.rs:787-795` |
+| `ai_health` | aucun | `AiHealth` | tout agent connecté | `lib.rs:750-757` |
+| `warm_up_ai` | aucun | `()` | tout agent connecté | `lib.rs:763-771` |
+| `get_ai_config` | aucun | `AssistantConfig` | conformité | `lib.rs:773-780` |
+| `update_ai_config` | `config: AssistantConfig` | `AssistantConfig` | conformité | `lib.rs:782-793` |
+| `start_ai_conversation` | `scope: CaseScope` | `ConversationStarted` | conformité | `lib.rs:795-813` |
+| `send_ai_message` | `conversationId: String`, `message: String` | `AssistantReply` | conformité | `lib.rs:815-827` |
+| `clear_ai_conversation` | `conversationId: String` | `()` | conformité | `lib.rs:829-837` |
 
 Toutes les commandes faillibles renvoient `Result<_, String>` : en cas
 d'échec, la promesse `invoke` est rejetée avec le message texte. Le détail

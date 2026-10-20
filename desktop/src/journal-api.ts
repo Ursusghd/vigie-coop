@@ -5,10 +5,16 @@ import { invoke } from "@tauri-apps/api/core";
 
 export interface EntreeJournal {
   seq: number;
+  /** Absent pour les lignes écrites avant A05 (format 1). */
+  uuid: string | null;
+  format: number;
   horodatage: string;
   identifiant: string;
   nom: string;
   role: string;
+  reseau: string;
+  coopec: string;
+  agence: string;
   action: string;
   objet: string;
   details: string;

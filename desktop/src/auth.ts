@@ -11,6 +11,16 @@ export interface Session {
   identifiant: string;
   nom: string;
   role: Role;
+  /** Rattachement du compte (A05), porté par chaque ligne du journal. */
+  reseau: string;
+  coopec: string;
+  agence: string;
+}
+
+export interface Rattachement {
+  reseau: string;
+  coopec: string;
+  agence: string;
 }
 
 const CLE_SESSION = "vigiecoop.session";
@@ -64,8 +74,13 @@ export function comptesExistent(): Promise<boolean> {
 }
 
 /** Installation sans données de démo : crée le premier agent de conformité. */
-export async function creerPremierCompte(identifiant: string, nom: string, motDePasse: string): Promise<Session> {
-  const session = await invoke<Session>("creer_premier_compte", { identifiant, nom, motDePasse });
+export async function creerPremierCompte(
+  identifiant: string,
+  nom: string,
+  rattachement: Rattachement,
+  motDePasse: string,
+): Promise<Session> {
+  const session = await invoke<Session>("creer_premier_compte", { identifiant, nom, ...rattachement, motDePasse });
   memoriser(session);
   return session;
 }

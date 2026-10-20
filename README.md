@@ -1178,7 +1178,7 @@ effectivement les listes de prolifération.
 ## 15. Tests
 
 Suite de tests Rust (`cargo test`, exécutée depuis `desktop/src-tauri`) :
-**107 tests**, dont 2 ignorés par défaut (voir ci-dessous), couvrant
+**112 tests**, dont 2 ignorés par défaut (voir ci-dessous), couvrant
 notamment l'authentification et les rôles (S03), le journal d'audit (S11), l'analyse des montants
 importés, le démarrage sans données de
 démonstration, le rapprochement de noms, la détection PPE

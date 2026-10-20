@@ -23,6 +23,12 @@ use std::time::{Duration, Instant};
 
 const SCHEMA: &str = include_str!("../migrations/014_auth_schema.sql");
 
+/// Rattachement de chaque compte (exigence CIF A05) : toute action tracée
+/// au journal porte le réseau, la Coopec et l'agence de son auteur. Colonnes
+/// ajoutées après la migration 014 : on les crée si une base existante ne
+/// les a pas encore (voir [`ajouter_colonnes_rattachement`]).
+const COLONNES_RATTACHEMENT: [&str; 3] = ["reseau", "coopec", "agence"];
+
 /// Recommandation OWASP (2023) pour PBKDF2-HMAC-SHA256.
 const ITERATIONS: u32 = 600_000;
 const LONGUEUR_SEL: usize = 16;
@@ -49,6 +55,13 @@ const COMPTES_DEMO: [(&str, &str, Role); 2] = [
     ("front.dantokpa", "AHOUANSOU Rachidatou", Role::Front),
     ("conformite.dantokpa", "KOSSOU A.", Role::Conformite),
 ];
+/// Rattachement fictif des comptes de démo ; la Coopec est celle des
+/// données de démonstration (`005_identity_matching_seed.sql`).
+const RATTACHEMENT_DEMO: Rattachement = Rattachement {
+    reseau: "Réseau de démonstration",
+    coopec: "Coopec Cotonou-Dantokpa",
+    agence: "Cotonou-Dantokpa",
+};
 const MOT_DE_PASSE_DEMO: &str = "demo";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -75,6 +88,13 @@ impl Role {
     }
 }
 
+#[derive(Debug, Clone, Copy)]
+pub struct Rattachement<'a> {
+    pub reseau: &'a str,
+    pub coopec: &'a str,
+    pub agence: &'a str,
+}
+
 /// Ce que le frontend reçoit et affiche. Il ne la renvoie jamais au backend.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -82,6 +102,9 @@ pub struct SessionView {
     pub identifiant: String,
     pub nom: String,
     pub role: Role,
+    pub reseau: String,
+    pub coopec: String,
+    pub agence: String,
 }
 
 /// L'agent authentifié, tel que le voit une commande après [`AuthState::exiger`].
@@ -90,6 +113,9 @@ pub struct Acteur {
     pub identifiant: String,
     pub nom: String,
     pub role: Role,
+    pub reseau: String,
+    pub coopec: String,
+    pub agence: String,
 }
 
 struct Session {
@@ -126,6 +152,7 @@ impl AuthState {
 
     fn initialiser(connection: Connection, donnees_demo: bool) -> Result<Self, String> {
         connection.execute_batch(SCHEMA).map_err(db_error)?;
+        ajouter_colonnes_rattachement(&connection)?;
         if donnees_demo {
             for (identifiant, nom, role) in COMPTES_DEMO {
                 let existe: bool = connection
@@ -138,9 +165,20 @@ impl AuthState {
                 // Le hachage est volontairement coûteux : on ne le refait pas
                 // à chaque démarrage pour un compte déjà présent.
                 if !existe {
-                    inserer_compte(&connection, identifiant, nom, role, MOT_DE_PASSE_DEMO)?;
+                    inserer_compte(&connection, identifiant, nom, role, RATTACHEMENT_DEMO, MOT_DE_PASSE_DEMO)?;
                 }
             }
+            // Comptes de démo créés avant l'ajout du rattachement.
+            connection
+                .execute(
+                    "UPDATE comptes SET reseau = ?1, coopec = ?2, agence = ?3
+                     WHERE identifiant IN (?4, ?5) AND agence = ''",
+                    params![
+                        RATTACHEMENT_DEMO.reseau, RATTACHEMENT_DEMO.coopec, RATTACHEMENT_DEMO.agence,
+                        COMPTES_DEMO[0].0, COMPTES_DEMO[1].0
+                    ],
+                )
+                .map_err(db_error)?;
         }
         Ok(Self {
             connection: Mutex::new(connection),
@@ -210,10 +248,14 @@ impl AuthState {
             return Err("Action non autorisée pour votre rôle".to_string());
         }
         session.derniere_activite = Instant::now();
+        let vue = &session.vue;
         Ok(Acteur {
-            identifiant: session.vue.identifiant.clone(),
-            nom: session.vue.nom.clone(),
-            role: session.vue.role,
+            identifiant: vue.identifiant.clone(),
+            nom: vue.nom.clone(),
+            role: vue.role,
+            reseau: vue.reseau.clone(),
+            coopec: vue.coopec.clone(),
+            agence: vue.agence.clone(),
         })
     }
 
@@ -239,12 +281,21 @@ impl AuthState {
         &self,
         identifiant: &str,
         nom: &str,
+        rattachement: Rattachement<'_>,
         mot_de_passe: &str,
     ) -> Result<SessionView, String> {
         let identifiant = identifiant.trim().to_lowercase();
         let nom = nom.trim();
+        let rattachement = Rattachement {
+            reseau: rattachement.reseau.trim(),
+            coopec: rattachement.coopec.trim(),
+            agence: rattachement.agence.trim(),
+        };
         if identifiant.is_empty() || nom.is_empty() {
             return Err("Identifiant et nom sont obligatoires".to_string());
+        }
+        if rattachement.reseau.is_empty() || rattachement.coopec.is_empty() || rattachement.agence.is_empty() {
+            return Err("Réseau, Coopec et agence sont obligatoires".to_string());
         }
         if mot_de_passe.chars().count() < LONGUEUR_MIN_MOT_DE_PASSE {
             return Err(format!(
@@ -259,25 +310,34 @@ impl AuthState {
             if deja {
                 return Err("Un compte existe déjà sur ce poste".to_string());
             }
-            inserer_compte(&connection, &identifiant, nom, Role::Conformite, mot_de_passe)?;
+            inserer_compte(&connection, &identifiant, nom, Role::Conformite, rattachement, mot_de_passe)?;
         }
         self.se_connecter(&identifiant, mot_de_passe)
     }
 
     fn lire_compte(&self, identifiant: &str) -> Result<Option<(SessionView, String)>, String> {
         let connection = self.connection.lock().map_err(lock_error)?;
-        let ligne: Option<(String, String, String)> = connection
+        type Ligne = (String, String, String, String, String, String);
+        let ligne: Option<Ligne> = connection
             .query_row(
-                "SELECT nom, role, empreinte FROM comptes WHERE identifiant = ?1 AND actif = 1",
+                "SELECT nom, role, empreinte, reseau, coopec, agence
+                 FROM comptes WHERE identifiant = ?1 AND actif = 1",
                 params![identifiant],
-                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?, row.get(5)?)),
             )
             .optional()
             .map_err(db_error)?;
         ligne
-            .map(|(nom, role, empreinte)| {
+            .map(|(nom, role, empreinte, reseau, coopec, agence)| {
                 Ok((
-                    SessionView { identifiant: identifiant.to_string(), nom, role: Role::depuis_base(&role)? },
+                    SessionView {
+                        identifiant: identifiant.to_string(),
+                        nom,
+                        role: Role::depuis_base(&role)?,
+                        reseau,
+                        coopec,
+                        agence,
+                    },
                     empreinte,
                 ))
             })
@@ -332,14 +392,33 @@ fn inserer_compte(
     identifiant: &str,
     nom: &str,
     role: Role,
+    rattachement: Rattachement<'_>,
     mot_de_passe: &str,
 ) -> Result<(), String> {
     connection
         .execute(
-            "INSERT INTO comptes (identifiant, nom, role, empreinte) VALUES (?1, ?2, ?3, ?4)",
-            params![identifiant, nom, role.code(), calculer_empreinte(mot_de_passe)?],
+            "INSERT INTO comptes (identifiant, nom, role, empreinte, reseau, coopec, agence)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![
+                identifiant, nom, role.code(), calculer_empreinte(mot_de_passe)?,
+                rattachement.reseau, rattachement.coopec, rattachement.agence
+            ],
         )
         .map_err(db_error)?;
+    Ok(())
+}
+
+/// Idempotent : n'ajoute que les colonnes absentes, ce qui migre une base
+/// créée par la seule migration 014 sans toucher aux comptes existants.
+fn ajouter_colonnes_rattachement(connection: &Connection) -> Result<(), String> {
+    let existantes = crate::schema_version::colonnes(connection, "comptes")?;
+    for colonne in COLONNES_RATTACHEMENT {
+        if !existantes.iter().any(|existante| existante == colonne) {
+            connection
+                .execute_batch(&format!("ALTER TABLE comptes ADD COLUMN {colonne} TEXT NOT NULL DEFAULT ''"))
+                .map_err(db_error)?;
+        }
+    }
     Ok(())
 }
 
@@ -393,6 +472,35 @@ fn lock_error<T>(_: T) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn rattachement_test() -> Rattachement<'static> {
+        Rattachement { reseau: "Réseau test", coopec: "Coopec test", agence: "Agence test" }
+    }
+
+    #[test]
+    fn lacteur_porte_le_rattachement_de_son_compte() {
+        let etat = etat_demo();
+        etat.se_connecter("conformite.dantokpa", "demo").unwrap();
+        let acteur = etat.exiger_conformite().unwrap();
+        assert_eq!(acteur.reseau, RATTACHEMENT_DEMO.reseau);
+        assert_eq!(acteur.coopec, RATTACHEMENT_DEMO.coopec);
+        assert_eq!(acteur.agence, RATTACHEMENT_DEMO.agence);
+    }
+
+    #[test]
+    fn une_base_creee_avant_le_rattachement_est_migree_sans_perdre_ses_comptes() {
+        let connection = Connection::open_in_memory().unwrap();
+        connection.execute_batch(SCHEMA).unwrap();
+        connection
+            .execute(
+                "INSERT INTO comptes (identifiant, nom, role, empreinte) VALUES (?1, ?2, 'conformite', ?3)",
+                params!["conformite.dantokpa", "KOSSOU A.", calculer_empreinte("demo").unwrap()],
+            )
+            .unwrap();
+        let etat = AuthState::initialiser(connection, true).unwrap();
+        let session = etat.se_connecter("conformite.dantokpa", "demo").unwrap();
+        assert_eq!(session.agence, RATTACHEMENT_DEMO.agence);
+    }
 
     fn etat_demo() -> AuthState {
         AuthState::in_memory(true).expect("base des comptes en mémoire")
@@ -485,15 +593,19 @@ mod tests {
         let etat = AuthState::in_memory(false).unwrap();
         assert!(!etat.comptes_existent().unwrap());
         assert!(etat.se_connecter("conformite.dantokpa", "demo").is_err());
-        assert!(etat.creer_premier_compte("agent", "AGENT Test", "court").is_err());
+        assert!(etat.creer_premier_compte("agent", "AGENT Test", rattachement_test(), "court").is_err());
+        assert!(etat
+            .creer_premier_compte("agent", "AGENT Test", Rattachement { reseau: "", coopec: "C", agence: "A" }, "un mot de passe long")
+            .is_err());
         let session = etat
-            .creer_premier_compte("Agent", "AGENT Test", "un mot de passe long")
+            .creer_premier_compte("Agent", "AGENT Test", rattachement_test(), "un mot de passe long")
             .expect("premier compte");
+        assert_eq!(session.agence, "Agence test");
         assert_eq!(session.identifiant, "agent");
         assert_eq!(session.role, Role::Conformite);
         assert!(etat.comptes_existent().unwrap());
         assert!(etat
-            .creer_premier_compte("autre", "AUTRE", "un autre mot de passe")
+            .creer_premier_compte("autre", "AUTRE", rattachement_test(), "un autre mot de passe")
             .is_err());
     }
 

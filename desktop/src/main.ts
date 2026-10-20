@@ -85,6 +85,10 @@ const NOM_ROLE: Record<Role, string> = {
   conformite: "Conformité",
 };
 
+function echapperHtml(texte: string): string {
+  return texte.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
+}
+
 function afficherLogin() {
   const app = document.getElementById("app")!;
   app.innerHTML = `<div id="login-root"></div>`;
@@ -114,8 +118,8 @@ function buildShell(session: Session): HTMLElement {
           <div class="sidebar__divider"></div>
           <button class="sidebar__link" id="deconnexion">Se déconnecter</button>
           <div class="sidebar__user">
-            <div class="sidebar__user-name">${session.nom}</div>
-            <div class="sidebar__user-role">${NOM_ROLE[session.role]}</div>
+            <div class="sidebar__user-name">${echapperHtml(session.nom)}</div>
+            <div class="sidebar__user-role">${NOM_ROLE[session.role]}${session.agence ? ` · ${echapperHtml(session.agence)}` : ""}</div>
           </div>
         </nav>
         <main class="content" id="content"></main>

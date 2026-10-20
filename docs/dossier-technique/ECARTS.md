@@ -57,3 +57,14 @@ discours, soit inscrite au plan d'action.
 3. S04 : TLS, écoute en boucle locale, chiffrement et sauvegarde des bases (corrige E11).
 4. S13 : réaligner le scénario de démo sur ce que les moteurs produisent réellement (E2, E3).
 5. S01, S05, S12 : CI, installateur, OpenAPI, corrections du README (E9, E10).
+
+## 4. Exigences d'architecture A01 à A10 (suivi partiel)
+
+Seules les exigences d'architecture déjà traitées par un sprint figurent
+ici ; les autres n'ont pas encore été évaluées ligne à ligne.
+
+| Exigence | État constaté dans le code | Écart restant |
+|---|---|---|
+| **A05 Traçabilité par origine** | Chaque compte porte un réseau, une Coopec et une agence (`auth.rs`, colonnes ajoutées à `comptes` par migration idempotente). Chaque ligne du journal (`journal.rs`, format 2) recopie ce rattachement et entre dans l'empreinte SHA-256. Sont journalisées : les recherches (criblage d'une identité, recherche de doublons, rattachées à la personne recherchée), les vérifications (chaque lancement de détection, avec le nombre d'alertes produites), les accusés de lecture d'alerte et les décisions | Un seul réseau et une seule Coopec en démonstration (rattachement fictif). Le rattachement n'est pas un référentiel : texte saisi à la création du compte, sans table des réseaux et des agences (A01). Les lignes antérieures au rattachement (format 1) restent sans origine |
+| **A08 Hygiène technique** (en partie) | Les nouvelles lignes du journal ont un identifiant UUID v4 ; le numéro `seq` ne sert qu'à l'ordre du chaînage. Dates affichées au format JJ/MM/AAAA dans l'écran Journal | Les autres tables gardent leurs identifiants existants ; audit complet non fait |
+| **A09 Versions livrables** (en partie) | Installateur Windows NSIS produit par GitHub Actions à chaque push sur `integration/**` (`.github/workflows/installateur-windows.yml`) | Pas de version taguée ni de Release ; installateur non signé ; pas d'APK mobile |

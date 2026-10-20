@@ -13,6 +13,10 @@ const ID_VOILE = "voile-verrouillage";
 let minuteur: number | undefined;
 let verrouille = false;
 
+function echapper(texte: string): string {
+  return texte.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
+}
+
 function afficherVoile(session: Session) {
   if (document.getElementById(ID_VOILE)) return;
   verrouille = true;
@@ -29,7 +33,7 @@ function afficherVoile(session: Session) {
         conservé.
       </p>
       <div class="verrouillage__identite">
-        <span class="sidebar__user-name">${session.nom}</span>
+        <span class="sidebar__user-name">${echapper(session.nom)}</span>
         <span class="sidebar__user-role">${session.role === "front" ? "Front officer" : "Conformité"}</span>
       </div>
       <label class="login__label" for="mdp-verrou">Mot de passe</label>
