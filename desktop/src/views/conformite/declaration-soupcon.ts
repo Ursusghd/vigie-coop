@@ -634,7 +634,7 @@ export function renderDeclarationSoupcon(container: HTMLElement) {
       exportEnCours = true;
       dessiner();
       try {
-        const resultat = await exporterDeclarationSoupconPdf(session, d!);
+        const resultat = await exporterDeclarationSoupconPdf(d!);
         message = { texte: `Déclaration exportée en PDF : ${resultat.path}`, erreur: false };
       } catch (erreur) {
         message = { texte: erreur instanceof Error ? erreur.message : String(erreur), erreur: true };

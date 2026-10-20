@@ -361,7 +361,7 @@ export function renderFicheAnalyse(container: HTMLElement) {
       exportEnCours = true;
       dessiner();
       try {
-        const resultat = await exporterFicheAnalysePdf(session, fiche!);
+        const resultat = await exporterFicheAnalysePdf(fiche!);
         message = { texte: `Fiche exportée en PDF : ${resultat.path}`, erreur: false };
       } catch (erreur) {
         message = { texte: erreur instanceof Error ? erreur.message : String(erreur), erreur: true };

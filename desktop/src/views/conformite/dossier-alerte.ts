@@ -178,7 +178,7 @@ export function renderDossierAlerte(container: HTMLElement) {
       bouton.textContent = "Export...";
       try {
         const note = container.querySelector<HTMLTextAreaElement>("#note")?.value.trim() || null;
-        const exportPdf = await exporterRapportAlertePdf(session, {
+        const exportPdf = await exporterRapportAlertePdf({
           alerteId: alerte!.id,
           client: alerte!.client,
           categorie: alerte!.categorie.replace("_", " "),

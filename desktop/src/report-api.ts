@@ -1,5 +1,4 @@
 import { invoke } from "@tauri-apps/api/core";
-import type { Session } from "./auth";
 
 export interface AlertTransactionReport {
   id: string;
@@ -32,12 +31,6 @@ export interface AlertReportExport {
   fileName: string;
 }
 
-export function exporterRapportAlertePdf(
-  session: Session,
-  report: AlertReportInput
-): Promise<AlertReportExport> {
-  return invoke<AlertReportExport>("export_alert_report_pdf", {
-    actor: { nom: session.nom, role: session.role },
-    report,
-  });
+export function exporterRapportAlertePdf(report: AlertReportInput): Promise<AlertReportExport> {
+  return invoke<AlertReportExport>("export_alert_report_pdf", { report });
 }

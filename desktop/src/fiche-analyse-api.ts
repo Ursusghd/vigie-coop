@@ -1,5 +1,4 @@
 import { invoke } from "@tauri-apps/api/core";
-import type { Session } from "./auth";
 
 // Fiche d'Analyse de Soupçon LBC/FT — reproduit le formulaire papier
 // FECECAM-BENIN (DGRC / Service Conformité et LBC/FT). Pré-remplie depuis le
@@ -49,9 +48,8 @@ export interface FicheAnalyseExport {
   fileName: string;
 }
 
-export function exporterFicheAnalysePdf(session: Session, fiche: FicheAnalyseInput): Promise<FicheAnalyseExport> {
+export function exporterFicheAnalysePdf(fiche: FicheAnalyseInput): Promise<FicheAnalyseExport> {
   return invoke<FicheAnalyseExport>("export_fiche_analyse_pdf", {
-    actor: { nom: session.nom, role: session.role },
     fiche,
   });
 }

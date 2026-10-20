@@ -1,29 +1,34 @@
-// Authentification minimale pour la démo : deux comptes fixes, un par rôle.
-// À remplacer par une vérification contre la base locale une fois le backend branché.
+import { invoke } from "@tauri-apps/api/core";
+
+// Authentification déléguée au backend Rust (src-tauri/src/auth.rs, S03) :
+// comptes et empreintes de mot de passe en base, session tenue par Rust.
+// Le frontend ne garde qu'une copie de la session pour l'affichage ; il ne
+// l'envoie jamais aux commandes, qui lisent l'agent connecté côté Rust.
 
 export type Role = "front" | "conformite";
 
 export interface Session {
+  identifiant: string;
   nom: string;
   role: Role;
 }
 
-const COMPTES: Record<string, { motDePasse: string; nom: string; role: Role }> = {
-  "front.dantokpa": { motDePasse: "demo", nom: "AHOUANSOU Rachidatou", role: "front" },
-  "conformite.dantokpa": { motDePasse: "demo", nom: "KOSSOU A.", role: "conformite" },
-};
-
 const CLE_SESSION = "vigiecoop.session";
 
-export function seConnecter(identifiant: string, motDePasse: string): Session | null {
-  const compte = COMPTES[identifiant.trim().toLowerCase()];
-  if (!compte || compte.motDePasse !== motDePasse) return null;
+function memoriser(session: Session | null) {
+  if (session) sessionStorage.setItem(CLE_SESSION, JSON.stringify(session));
+  else sessionStorage.removeItem(CLE_SESSION);
+}
 
-  const session: Session = { nom: compte.nom, role: compte.role };
-  sessionStorage.setItem(CLE_SESSION, JSON.stringify(session));
+/** Rejette avec le message de Rust (identifiants incorrects, trop de
+ * tentatives...) si la connexion est refusée. */
+export async function seConnecter(identifiant: string, motDePasse: string): Promise<Session> {
+  const session = await invoke<Session>("se_connecter", { identifiant, motDePasse });
+  memoriser(session);
   return session;
 }
 
+/** Copie d'affichage de la session, tenue à jour par `synchroniserSession`. */
 export function sessionActive(): Session | null {
   try {
     const brut = sessionStorage.getItem(CLE_SESSION);
@@ -33,6 +38,34 @@ export function sessionActive(): Session | null {
   }
 }
 
-export function seDeconnecter() {
-  sessionStorage.removeItem(CLE_SESSION);
+/** Au démarrage, la session qui fait foi est celle de Rust, pas le stockage
+ * du navigateur. */
+export async function synchroniserSession(): Promise<Session | null> {
+  const session = await invoke<Session | null>("session_courante").catch(() => null);
+  memoriser(session);
+  return session;
+}
+
+export async function seDeconnecter() {
+  memoriser(null);
+  await invoke("se_deconnecter").catch(() => undefined);
+}
+
+export async function verrouillerSession() {
+  await invoke("verrouiller_session").catch(() => undefined);
+}
+
+export function deverrouillerSession(motDePasse: string): Promise<Session> {
+  return invoke<Session>("deverrouiller_session", { motDePasse });
+}
+
+export function comptesExistent(): Promise<boolean> {
+  return invoke<boolean>("comptes_existent");
+}
+
+/** Installation sans données de démo : crée le premier agent de conformité. */
+export async function creerPremierCompte(identifiant: string, nom: string, motDePasse: string): Promise<Session> {
+  const session = await invoke<Session>("creer_premier_compte", { identifiant, nom, motDePasse });
+  memoriser(session);
+  return session;
 }

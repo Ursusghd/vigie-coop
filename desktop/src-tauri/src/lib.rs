@@ -1,5 +1,6 @@
 ﻿mod api;
 mod assistant;
+mod auth;
 mod catalogue;
 mod declaration_soupcon;
 mod demo_mode;
@@ -17,6 +18,7 @@ use assistant::{
     AiHealth, AssistantActor, AssistantConfig, AssistantReply, AssistantState, CaseScope,
     ConversationStarted,
 };
+use auth::{AuthState, SessionView};
 use catalogue::{RegleCatalogue, ScenarioCatalogue, SyntheseCatalogue};
 use declaration_soupcon::{
     DeclarationSoupconExport, DeclarationSoupconInput, ReportActor as DeclarationSoupconActor,
@@ -45,103 +47,130 @@ use tauri::{AppHandle, Manager, State};
 
 #[tauri::command(rename_all = "camelCase")]
 fn get_network(
+    auth: State<'_, AuthState>,
     state: State<'_, NetworkState>,
     party_id: String,
     max_depth: Option<u8>,
 ) -> Result<NetworkGraph, String> {
+    auth.exiger_conformite()?;
     state.graph(&party_id, max_depth.unwrap_or(2))
 }
 
 #[tauri::command]
 fn list_network_parties(
+    auth: State<'_, AuthState>,
     state: State<'_, NetworkState>,
 ) -> Result<Vec<NetworkPartySummary>, String> {
+    auth.exiger_conformite()?;
     state.parties()
 }
 
 #[tauri::command]
-fn refresh_network_projection(state: State<'_, NetworkState>) -> Result<usize, String> {
+fn refresh_network_projection(
+    auth: State<'_, AuthState>,
+    state: State<'_, NetworkState>,
+) -> Result<usize, String> {
+    auth.exiger_conformite()?;
     state.refresh()
 }
 
 #[tauri::command(rename_all = "camelCase")]
 fn import_core_banking_file(
+    auth: State<'_, AuthState>,
     state: State<'_, NetworkState>,
-    actor: CoreImportActor,
     kind: CoreImportKind,
     file_name: String,
     bytes: Vec<u8>,
 ) -> Result<CoreImportResult, String> {
+    let acteur = auth.exiger_conformite()?;
+    let actor = CoreImportActor { nom: acteur.nom, role: acteur.role.code().to_string() };
     state.import_core_file(&actor, kind, &file_name, &bytes)
 }
 
 #[tauri::command(rename_all = "camelCase")]
 fn export_alert_report_pdf(
     app: AppHandle,
-    actor: ReportActor,
+    auth: State<'_, AuthState>,
     report: AlertReportInput,
 ) -> Result<AlertReportExport, String> {
+    let acteur = auth.exiger_conformite()?;
+    let actor = ReportActor { nom: acteur.nom, role: acteur.role.code().to_string() };
     reports::export_alert_report_pdf(&app, &actor, &report)
 }
 
 #[tauri::command(rename_all = "camelCase")]
 fn export_fiche_analyse_pdf(
     app: AppHandle,
-    actor: FicheAnalyseActor,
+    auth: State<'_, AuthState>,
     fiche: FicheAnalyseInput,
 ) -> Result<FicheAnalyseExport, String> {
+    let acteur = auth.exiger_conformite()?;
+    let actor = FicheAnalyseActor { nom: acteur.nom, role: acteur.role.code().to_string() };
     fiche_analyse::export_fiche_analyse_pdf(&app, &actor, &fiche)
 }
 
 #[tauri::command(rename_all = "camelCase")]
 fn export_declaration_soupcon_pdf(
     app: AppHandle,
-    actor: DeclarationSoupconActor,
+    auth: State<'_, AuthState>,
     declaration: DeclarationSoupconInput,
 ) -> Result<DeclarationSoupconExport, String> {
+    let acteur = auth.exiger_conformite()?;
+    let actor = DeclarationSoupconActor { nom: acteur.nom, role: acteur.role.code().to_string() };
     declaration_soupcon::export_declaration_soupcon_pdf(&app, &actor, &declaration)
 }
 
 #[tauri::command]
-fn detect_sanctions_matches(state: State<'_, Arc<IdentityState>>) -> Result<usize, String> {
+fn detect_sanctions_matches(
+    auth: State<'_, AuthState>,
+    state: State<'_, Arc<IdentityState>>,
+) -> Result<usize, String> {
+    auth.exiger_conformite()?;
     state.detect_sanctions_matches()
 }
 
 #[tauri::command(rename_all = "camelCase")]
 fn list_sanctions_matches(
+    auth: State<'_, AuthState>,
     state: State<'_, Arc<IdentityState>>,
     coopec_id: Option<String>,
 ) -> Result<Vec<SanctionsMatchView>, String> {
+    auth.exiger_conformite()?;
     state.list_sanctions_matches(coopec_id.as_deref())
 }
 
 #[tauri::command(rename_all = "camelCase")]
 fn cribler_identite(
+    auth: State<'_, AuthState>,
     state: State<'_, Arc<IdentityState>>,
     saisie: IdentiteSaisie,
 ) -> Result<Vec<SanctionsMatchView>, String> {
+    auth.exiger_connecte()?;
     state.cribler_identite(&saisie)
 }
 
 #[tauri::command(rename_all = "camelCase")]
 fn rechercher_identite_doublons(
+    auth: State<'_, AuthState>,
     state: State<'_, Arc<IdentityState>>,
     saisie: IdentiteSaisie,
 ) -> Result<Vec<ReconciliationView>, String> {
+    auth.exiger_connecte()?;
     state.rechercher_identite_doublons(&saisie)
 }
 
 #[tauri::command(rename_all = "camelCase")]
 fn decide_sanctions_match(
+    auth: State<'_, AuthState>,
     identity: State<'_, Arc<IdentityState>>,
     ppe: State<'_, PpeState>,
     id: String,
     decision: String,
-    decide_par: String,
     decision_motif: String,
 ) -> Result<(), String> {
+    let acteur = auth.exiger_conformite()?;
     let context = identity.sanctions_decision_context(&id)?;
-    identity.decide_sanctions_match(&id, &decision, &decide_par, &decision_motif)?;
+    identity.decide_sanctions_match(&id, &decision, &acteur.nom, &decision_motif)?;
     if decision == "confirmee" && context.type_liste == "ppe" {
         ppe.enregistrer_correspondance_liste(
             &context.client_identity_id,
@@ -160,45 +189,52 @@ fn decide_sanctions_match(
 /// touche au référentiel de criblage.
 #[tauri::command(rename_all = "camelCase")]
 fn importer_liste_onu(
+    auth: State<'_, AuthState>,
     state: State<'_, Arc<IdentityState>>,
-    actor: ReportActor,
     xml: String,
 ) -> Result<ResultatImportOnu, String> {
-    if actor.role != "conformite" {
-        return Err("Import réservé aux agents de conformité".to_string());
-    }
+    auth.exiger_conformite()?;
     state.importer_liste_onu(&xml)
 }
 
 #[tauri::command]
 fn get_watchlist_health(
+    auth: State<'_, AuthState>,
     state: State<'_, Arc<IdentityState>>,
 ) -> Result<Vec<WatchlistHealthView>, String> {
+    auth.exiger_connecte()?;
     state.watchlist_health()
 }
 
 #[tauri::command]
-fn detect_identity_reconciliations(state: State<'_, Arc<IdentityState>>) -> Result<usize, String> {
+fn detect_identity_reconciliations(
+    auth: State<'_, AuthState>,
+    state: State<'_, Arc<IdentityState>>,
+) -> Result<usize, String> {
+    auth.exiger_conformite()?;
     state.detect_identity_reconciliations()
 }
 
 #[tauri::command(rename_all = "camelCase")]
 fn list_identity_reconciliations(
+    auth: State<'_, AuthState>,
     state: State<'_, Arc<IdentityState>>,
     coopec_id: Option<String>,
 ) -> Result<Vec<ReconciliationView>, String> {
+    auth.exiger_conformite()?;
     state.list_identity_reconciliations(coopec_id.as_deref())
 }
 
 #[tauri::command(rename_all = "camelCase")]
 fn decide_identity_reconciliation(
+    auth: State<'_, AuthState>,
     state: State<'_, Arc<IdentityState>>,
     profilage: State<'_, Arc<ProfilageState>>,
     id: String,
     decision: String,
-    decide_par: String,
 ) -> Result<(), String> {
-    state.decide_identity_reconciliation(&id, &decision, &decide_par)?;
+    let acteur = auth.exiger_conformite()?;
+    state.decide_identity_reconciliation(&id, &decision, &acteur.nom)?;
     // Une fusion confirmée change immédiatement la façon dont les seuils et
     // les cumuls sont calculés : les comptes de cette personne ne doivent
     // plus être jugés séparément à partir de cet instant, sans attendre une
@@ -222,73 +258,101 @@ fn decide_identity_reconciliation(
 /// prête pour un futur transport (export, appel HTTP...).
 #[tauri::command(rename_all = "camelCase")]
 fn list_signaux_module_aval(
+    auth: State<'_, AuthState>,
     identity: State<'_, Arc<IdentityState>>,
     ppe: State<'_, PpeState>,
 ) -> Result<Vec<SignalModuleAval>, String> {
+    auth.exiger_conformite()?;
     let mut signaux = identity.signaux_module_aval()?;
     signaux.extend(ppe.signaux_module_aval()?);
     Ok(signaux)
 }
 
 #[tauri::command]
-fn detect_ppe_statuts(state: State<'_, PpeState>) -> Result<usize, String> {
+fn detect_ppe_statuts(
+    auth: State<'_, AuthState>,
+    state: State<'_, PpeState>,
+) -> Result<usize, String> {
+    auth.exiger_conformite()?;
     state.detect()
 }
 
 #[tauri::command(rename_all = "camelCase")]
 fn list_ppe_statuts(
+    auth: State<'_, AuthState>,
     state: State<'_, PpeState>,
     coopec_id: Option<String>,
 ) -> Result<Vec<PpeStatutView>, String> {
+    auth.exiger_conformite()?;
     state.list(coopec_id.as_deref())
 }
 
 #[tauri::command(rename_all = "camelCase")]
 fn approuver_ppe_statut(
+    auth: State<'_, AuthState>,
     state: State<'_, PpeState>,
     id: String,
-    valide_par: String,
     origine_patrimoine: String,
     origine_fonds: String,
 ) -> Result<(), String> {
-    state.approuver(&id, &valide_par, &origine_patrimoine, &origine_fonds)
+    let acteur = auth.exiger_conformite()?;
+    state.approuver(&id, &acteur.nom, &origine_patrimoine, &origine_fonds)
 }
 
 #[tauri::command(rename_all = "camelCase")]
 fn rejeter_ppe_statut(
+    auth: State<'_, AuthState>,
     state: State<'_, PpeState>,
     id: String,
-    valide_par: String,
     motif: String,
 ) -> Result<(), String> {
-    state.rejeter(&id, &valide_par, &motif)
+    let acteur = auth.exiger_conformite()?;
+    state.rejeter(&id, &acteur.nom, &motif)
 }
 
 #[tauri::command]
-fn detect_profils(state: State<'_, Arc<ProfilageState>>) -> Result<usize, String> {
+fn detect_profils(
+    auth: State<'_, AuthState>,
+    state: State<'_, Arc<ProfilageState>>,
+) -> Result<usize, String> {
+    auth.exiger_conformite()?;
     state.detecter_tout()
 }
 
 #[tauri::command]
-fn list_profil_categories(state: State<'_, Arc<ProfilageState>>) -> Result<Vec<CategorieView>, String> {
+fn list_profil_categories(
+    auth: State<'_, AuthState>,
+    state: State<'_, Arc<ProfilageState>>,
+) -> Result<Vec<CategorieView>, String> {
+    auth.exiger_conformite()?;
     state.categories()
 }
 
 #[tauri::command]
-fn list_profil_clients(state: State<'_, Arc<ProfilageState>>) -> Result<Vec<ProfilClientView>, String> {
+fn list_profil_clients(
+    auth: State<'_, AuthState>,
+    state: State<'_, Arc<ProfilageState>>,
+) -> Result<Vec<ProfilClientView>, String> {
+    auth.exiger_conformite()?;
     state.clients()
 }
 
 #[tauri::command]
-fn list_profil_alertes(state: State<'_, Arc<ProfilageState>>) -> Result<Vec<AlerteProfilView>, String> {
+fn list_profil_alertes(
+    auth: State<'_, AuthState>,
+    state: State<'_, Arc<ProfilageState>>,
+) -> Result<Vec<AlerteProfilView>, String> {
+    auth.exiger_conformite()?;
     state.alertes()
 }
 
 #[tauri::command(rename_all = "camelCase")]
 fn get_profil_detail(
+    auth: State<'_, AuthState>,
     state: State<'_, Arc<ProfilageState>>,
     client_id: String,
 ) -> Result<ProfilDetail, String> {
+    auth.exiger_conformite()?;
     state.detail(&client_id)
 }
 
@@ -303,9 +367,11 @@ fn get_profil_detail(
 /// deux ne lit la base de l'autre.
 #[tauri::command]
 fn consolider_identites(
+    auth: State<'_, AuthState>,
     identity: State<'_, Arc<IdentityState>>,
     profilage: State<'_, Arc<ProfilageState>>,
 ) -> Result<usize, String> {
+    auth.exiger_conformite()?;
     let groupes: Vec<(String, Vec<String>)> = identity
         .groupes_identite()?
         .into_iter()
@@ -315,87 +381,112 @@ fn consolider_identites(
 }
 
 #[tauri::command]
-fn list_groupes_identite(state: State<'_, Arc<IdentityState>>) -> Result<Vec<GroupeIdentite>, String> {
+fn list_groupes_identite(
+    auth: State<'_, AuthState>,
+    state: State<'_, Arc<IdentityState>>,
+) -> Result<Vec<GroupeIdentite>, String> {
+    auth.exiger_conformite()?;
     state.groupes_identite()
 }
 
 #[tauri::command]
-fn proposer_reevaluations(state: State<'_, Arc<ProfilageState>>) -> Result<usize, String> {
+fn proposer_reevaluations(
+    auth: State<'_, AuthState>,
+    state: State<'_, Arc<ProfilageState>>,
+) -> Result<usize, String> {
+    auth.exiger_conformite()?;
     state.proposer_reevaluations()
 }
 
 #[tauri::command]
-fn list_profil_reevaluations(state: State<'_, Arc<ProfilageState>>) -> Result<Vec<ReevaluationView>, String> {
+fn list_profil_reevaluations(
+    auth: State<'_, AuthState>,
+    state: State<'_, Arc<ProfilageState>>,
+) -> Result<Vec<ReevaluationView>, String> {
+    auth.exiger_conformite()?;
     state.reevaluations()
 }
 
 #[tauri::command(rename_all = "camelCase")]
 fn decider_reevaluation(
+    auth: State<'_, AuthState>,
     state: State<'_, Arc<ProfilageState>>,
     id: String,
     decision: String,
-    valide_par: String,
 ) -> Result<(), String> {
-    state.decider_reevaluation(&id, &decision, &valide_par)
+    let acteur = auth.exiger_conformite()?;
+    state.decider_reevaluation(&id, &decision, &acteur.nom)
 }
 
 /// Catalogue des règles de détection : ce que le moteur sait détecter, avec
 /// pour chaque règle son statut réel et la nature de son fondement
 /// (obligation légale citée, ou simple indicateur de risque).
 #[tauri::command]
-fn list_catalogue_regles() -> Vec<RegleCatalogue> {
-    catalogue::REGLES.to_vec()
+fn list_catalogue_regles(auth: State<'_, AuthState>) -> Result<Vec<RegleCatalogue>, String> {
+    auth.exiger_connecte()?;
+    Ok(catalogue::REGLES.to_vec())
 }
 
 #[tauri::command]
-fn list_catalogue_scenarios() -> Vec<ScenarioCatalogue> {
-    catalogue::SCENARIOS.to_vec()
+fn list_catalogue_scenarios(auth: State<'_, AuthState>) -> Result<Vec<ScenarioCatalogue>, String> {
+    auth.exiger_connecte()?;
+    Ok(catalogue::SCENARIOS.to_vec())
 }
 
 #[tauri::command]
-fn get_catalogue_synthese() -> SyntheseCatalogue {
-    catalogue::synthese()
+fn get_catalogue_synthese(auth: State<'_, AuthState>) -> Result<SyntheseCatalogue, String> {
+    auth.exiger_connecte()?;
+    Ok(catalogue::synthese())
 }
 
 #[tauri::command(rename_all = "camelCase")]
 fn creer_regle_locale(
+    auth: State<'_, AuthState>,
     state: State<'_, Arc<ReglesState>>,
     entree: RegleLocaleInput,
-    acteur: String,
 ) -> Result<RegleLocaleView, String> {
+    let acteur = auth.exiger_conformite()?.nom;
     state.creer(entree, &acteur)
 }
 
 #[tauri::command(rename_all = "camelCase")]
 fn modifier_regle_locale(
+    auth: State<'_, AuthState>,
     state: State<'_, Arc<ReglesState>>,
     id: String,
     entree: RegleLocaleInput,
-    acteur: String,
 ) -> Result<RegleLocaleView, String> {
+    let acteur = auth.exiger_conformite()?.nom;
     state.modifier(&id, entree, &acteur)
 }
 
 #[tauri::command(rename_all = "camelCase")]
 fn changer_statut_regle_locale(
+    auth: State<'_, AuthState>,
     state: State<'_, Arc<ReglesState>>,
     id: String,
     statut: String,
-    acteur: String,
 ) -> Result<(), String> {
+    let acteur = auth.exiger_conformite()?.nom;
     state.changer_statut(&id, &statut, &acteur)
 }
 
 #[tauri::command]
-fn list_regles_locales(state: State<'_, Arc<ReglesState>>) -> Result<Vec<RegleLocaleView>, String> {
+fn list_regles_locales(
+    auth: State<'_, AuthState>,
+    state: State<'_, Arc<ReglesState>>,
+) -> Result<Vec<RegleLocaleView>, String> {
+    auth.exiger_conformite()?;
     state.lister()
 }
 
 #[tauri::command(rename_all = "camelCase")]
 fn historique_regle_locale(
+    auth: State<'_, AuthState>,
     state: State<'_, Arc<ReglesState>>,
     regle_id: String,
 ) -> Result<Vec<HistoriqueRegleView>, String> {
+    auth.exiger_conformite()?;
     state.historique(&regle_id)
 }
 
@@ -404,20 +495,85 @@ fn historique_regle_locale(
 /// c'est cette commande, pas l'un ou l'autre module, qui les relie.
 #[tauri::command]
 fn evaluer_regles_locales(
+    auth: State<'_, AuthState>,
     profilage: State<'_, Arc<ProfilageState>>,
     regles: State<'_, Arc<ReglesState>>,
 ) -> Result<usize, String> {
+    auth.exiger_conformite()?;
     let transactions = profilage.toutes_transactions()?;
     regles.evaluer(&transactions)
 }
 
 #[tauri::command]
-fn list_regles_locales_alertes(state: State<'_, Arc<ReglesState>>) -> Result<Vec<AlerteRegleView>, String> {
+fn list_regles_locales_alertes(
+    auth: State<'_, AuthState>,
+    state: State<'_, Arc<ReglesState>>,
+) -> Result<Vec<AlerteRegleView>, String> {
+    auth.exiger_conformite()?;
     state.alertes()
 }
 
+fn acteur_assistant(auth: &AuthState) -> Result<AssistantActor, String> {
+    let acteur = auth.exiger_conformite()?;
+    Ok(AssistantActor { name: acteur.nom, role: acteur.role.code().to_string() })
+}
+
+// --- Session de l'agent (S03) -----------------------------------------------
+// Seules commandes accessibles sans session : elles servent à en ouvrir une.
+
+#[tauri::command(rename_all = "camelCase")]
+fn se_connecter(
+    auth: State<'_, AuthState>,
+    identifiant: String,
+    mot_de_passe: String,
+) -> Result<SessionView, String> {
+    auth.se_connecter(&identifiant, &mot_de_passe)
+}
+
 #[tauri::command]
-async fn ai_health(state: State<'_, AssistantState>) -> Result<AiHealth, String> {
+fn se_deconnecter(auth: State<'_, AuthState>) -> Result<(), String> {
+    auth.se_deconnecter()
+}
+
+#[tauri::command]
+fn session_courante(auth: State<'_, AuthState>) -> Result<Option<SessionView>, String> {
+    auth.session_courante()
+}
+
+#[tauri::command]
+fn verrouiller_session(auth: State<'_, AuthState>) -> Result<(), String> {
+    auth.verrouiller()
+}
+
+#[tauri::command(rename_all = "camelCase")]
+fn deverrouiller_session(
+    auth: State<'_, AuthState>,
+    mot_de_passe: String,
+) -> Result<SessionView, String> {
+    auth.deverrouiller(&mot_de_passe)
+}
+
+#[tauri::command]
+fn comptes_existent(auth: State<'_, AuthState>) -> Result<bool, String> {
+    auth.comptes_existent()
+}
+
+#[tauri::command(rename_all = "camelCase")]
+fn creer_premier_compte(
+    auth: State<'_, AuthState>,
+    identifiant: String,
+    nom: String,
+    mot_de_passe: String,
+) -> Result<SessionView, String> {
+    auth.creer_premier_compte(&identifiant, &nom, &mot_de_passe)
+}
+
+#[tauri::command]
+async fn ai_health(
+    auth: State<'_, AuthState>,
+    state: State<'_, AssistantState>,
+) -> Result<AiHealth, String> {
+    auth.exiger_connecte()?;
     Ok(state.health().await)
 }
 
@@ -426,45 +582,53 @@ async fn ai_health(state: State<'_, AssistantState>) -> Result<AiHealth, String>
 /// Toujours `Ok` : un échec de préchargement n'est pas une erreur pour
 /// l'agent, seule une conversation réelle en produit une.
 #[tauri::command]
-async fn warm_up_ai(state: State<'_, AssistantState>) -> Result<(), String> {
+async fn warm_up_ai(
+    auth: State<'_, AuthState>,
+    state: State<'_, AssistantState>,
+) -> Result<(), String> {
+    auth.exiger_connecte()?;
     state.warm_up().await;
     Ok(())
 }
 
 #[tauri::command]
-fn get_ai_config(state: State<'_, AssistantState>) -> Result<AssistantConfig, String> {
+fn get_ai_config(
+    auth: State<'_, AuthState>,
+    state: State<'_, AssistantState>,
+) -> Result<AssistantConfig, String> {
+    auth.exiger_conformite()?;
     state.config()
 }
 
 #[tauri::command(rename_all = "camelCase")]
 fn update_ai_config(
+    auth: State<'_, AuthState>,
     state: State<'_, AssistantState>,
-    actor: AssistantActor,
     config: AssistantConfig,
 ) -> Result<AssistantConfig, String> {
-    if actor.role != "conformite" {
-        return Err("Configuration réservée aux agents de conformité".to_string());
-    }
+    auth.exiger_conformite()?;
     state.update_config(config)
 }
 
 #[tauri::command(rename_all = "camelCase")]
 fn start_ai_conversation(
+    auth: State<'_, AuthState>,
     state: State<'_, AssistantState>,
-    actor: AssistantActor,
     scope: CaseScope,
 ) -> Result<ConversationStarted, String> {
+    let actor = acteur_assistant(&auth)?;
     state.start_conversation(&actor, scope)
 }
 
 #[tauri::command(rename_all = "camelCase")]
 async fn send_ai_message(
+    auth: State<'_, AuthState>,
     assistant: State<'_, AssistantState>,
     network: State<'_, NetworkState>,
-    actor: AssistantActor,
     conversation_id: String,
     message: String,
 ) -> Result<AssistantReply, String> {
+    let actor = acteur_assistant(&auth)?;
     assistant
         .send_message(&network, &actor, &conversation_id, &message)
         .await
@@ -472,10 +636,11 @@ async fn send_ai_message(
 
 #[tauri::command(rename_all = "camelCase")]
 fn clear_ai_conversation(
+    auth: State<'_, AuthState>,
     state: State<'_, AssistantState>,
-    actor: AssistantActor,
     conversation_id: String,
 ) -> Result<(), String> {
+    let actor = acteur_assistant(&auth)?;
     state.clear_conversation(&actor, &conversation_id)
 }
 
@@ -495,6 +660,10 @@ pub fn run() {
             if !donnees_demo {
                 eprintln!("Données de démonstration désactivées (VIGIE_DONNEES_DEMO)");
             }
+            let auth_state = AuthState::open(&app_data_dir.join("vigie-coop-auth.sqlite"), donnees_demo)
+                .map_err(|error| format!("Initialisation des comptes impossible : {error}"))?;
+            app.manage(auth_state);
+
             let database_path = app_data_dir.join("vigie-coop-network.sqlite");
             let network_state = NetworkState::open(&database_path, donnees_demo)
                 .map_err(|error| format!("Initialisation du réseau impossible : {error}"))?;
@@ -558,6 +727,13 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            se_connecter,
+            se_deconnecter,
+            session_courante,
+            verrouiller_session,
+            deverrouiller_session,
+            comptes_existent,
+            creer_premier_compte,
             get_network,
             list_network_parties,
             refresh_network_projection,

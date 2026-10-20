@@ -1,5 +1,4 @@
 import { invoke } from "@tauri-apps/api/core";
-import type { Session } from "./auth";
 
 export interface AiHealth {
   status: string;
@@ -93,9 +92,6 @@ export interface NetworkPartySummary {
   nationalIdentifier: string;
 }
 
-function actor(session: Session) {
-  return { name: session.nom, role: session.role };
-}
 
 export function getAiHealth(): Promise<AiHealth> {
   return invoke("ai_health");
@@ -110,24 +106,20 @@ export function getAiConfig(): Promise<AssistantConfig> {
   return invoke("get_ai_config");
 }
 
-export function updateAiConfig(session: Session, config: AssistantConfig): Promise<AssistantConfig> {
-  return invoke("update_ai_config", { actor: actor(session), config });
+export function updateAiConfig(config: AssistantConfig): Promise<AssistantConfig> {
+  return invoke("update_ai_config", { config });
 }
 
-export function startAiConversation(session: Session, scope: CaseScope): Promise<ConversationStarted> {
-  return invoke("start_ai_conversation", { actor: actor(session), scope });
+export function startAiConversation(scope: CaseScope): Promise<ConversationStarted> {
+  return invoke("start_ai_conversation", { scope });
 }
 
-export function sendAiMessage(
-  session: Session,
-  conversationId: string,
-  message: string,
-): Promise<AssistantReply> {
-  return invoke("send_ai_message", { actor: actor(session), conversationId, message });
+export function sendAiMessage(conversationId: string, message: string): Promise<AssistantReply> {
+  return invoke("send_ai_message", { conversationId, message });
 }
 
-export function clearAiConversation(session: Session, conversationId: string): Promise<void> {
-  return invoke("clear_ai_conversation", { actor: actor(session), conversationId });
+export function clearAiConversation(conversationId: string): Promise<void> {
+  return invoke("clear_ai_conversation", { conversationId });
 }
 
 export function listNetworkParties(): Promise<NetworkPartySummary[]> {

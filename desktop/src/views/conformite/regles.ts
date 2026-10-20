@@ -366,10 +366,10 @@ export function renderRegles(container: HTMLElement) {
       lireFormulaire();
       try {
         if (regleEnEdition) {
-          await modifierRegle(session, regleEnEdition, brouillon);
+          await modifierRegle(regleEnEdition, brouillon);
           message = { texte: "Nouvelle version enregistrée. L'ancienne reste consultable dans l'historique.", erreur: false };
         } else {
-          await creerRegle(session, brouillon);
+          await creerRegle(brouillon);
           message = { texte: "Règle enregistrée. Elle produira des alertes à la prochaine évaluation.", erreur: false };
         }
         regleEnEdition = null;
@@ -427,7 +427,7 @@ export function renderRegles(container: HTMLElement) {
 
         if (bouton.dataset.action === "statut") {
           try {
-            await changerStatutRegle(session, id, regle.statut === "active" ? "suspendue" : "active");
+            await changerStatutRegle(id, regle.statut === "active" ? "suspendue" : "active");
             await charger();
           } catch (erreur) {
             message = { texte: `${erreur}`, erreur: true };

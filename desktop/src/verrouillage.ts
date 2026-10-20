@@ -1,9 +1,11 @@
-import { sessionActive, seConnecter, type Session } from "./auth";
+import { deverrouillerSession, sessionActive, verrouillerSession, type Session } from "./auth";
 
 // Verrouillage après inactivité. Un poste de conformité laissé ouvert expose
 // des motifs de soupçon à quiconque passe devant, ce que l'article 25 interdit
 // précisément de laisser filtrer. Le travail en cours n'est jamais détruit :
-// l'écran se superpose, il ne recharge rien.
+// l'écran se superpose, il ne recharge rien. Le verrou est aussi posé côté
+// Rust : tant qu'il n'est pas levé par le bon mot de passe, toute commande
+// est refusée, même si le voile était retiré de la page.
 
 const DELAI_INACTIVITE_MS = 5 * 60 * 1000;
 const ID_VOILE = "voile-verrouillage";
@@ -11,13 +13,10 @@ const ID_VOILE = "voile-verrouillage";
 let minuteur: number | undefined;
 let verrouille = false;
 
-function identifiantDe(session: Session): string {
-  return session.role === "front" ? "front.dantokpa" : "conformite.dantokpa";
-}
-
 function afficherVoile(session: Session) {
   if (document.getElementById(ID_VOILE)) return;
   verrouille = true;
+  void verrouillerSession();
 
   const voile = document.createElement("div");
   voile.id = ID_VOILE;
@@ -44,14 +43,17 @@ function afficherVoile(session: Session) {
   const champ = voile.querySelector<HTMLInputElement>("#mdp-verrou")!;
   champ.focus();
 
-  voile.querySelector<HTMLFormElement>("#form-deverrouillage")!.addEventListener("submit", (e) => {
+  voile.querySelector<HTMLFormElement>("#form-deverrouillage")!.addEventListener("submit", async (e) => {
     e.preventDefault();
-    if (seConnecter(identifiantDe(session), champ.value)) {
+    try {
+      await deverrouillerSession(champ.value);
       voile.remove();
       verrouille = false;
       armer();
-    } else {
-      voile.querySelector<HTMLElement>("#erreur-verrou")!.hidden = false;
+    } catch (erreur) {
+      const zone = voile.querySelector<HTMLElement>("#erreur-verrou")!;
+      zone.textContent = String(erreur);
+      zone.hidden = false;
       champ.select();
     }
   });

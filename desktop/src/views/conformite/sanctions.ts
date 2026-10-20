@@ -1,4 +1,3 @@
-import { sessionActive } from "../../auth";
 import {
   approuverPpe,
   criblerIdentite,
@@ -251,7 +250,6 @@ export function renderSanctions(container: HTMLElement) {
   let erreurCriblage = "";
   let messageImport = "";
   const saisieCriblage: Record<string, string> = {};
-  const acteur = sessionActive()?.nom ?? "Agent de conformité";
 
   function dessiner() {
     const enAttente = correspondances.filter((item) => item.decision === null);
@@ -303,10 +301,7 @@ export function renderSanctions(container: HTMLElement) {
       messageImport = `Lecture de ${fichier.name}...`;
       dessiner();
       try {
-        const resultat: ResultatImportOnu = await importerListeOnu(
-          { nom: acteur, role: sessionActive()?.role ?? "conformite" },
-          fichier,
-        );
+        const resultat: ResultatImportOnu = await importerListeOnu(fichier);
         messageImport = `Liste ${resultat.version} chargée : ${resultat.personnes} personnes, ${resultat.entites} entités, ${resultat.nomsIndexes} noms et alias indexés.`;
         await charger();
       } catch (cause) {
@@ -332,7 +327,7 @@ export function renderSanctions(container: HTMLElement) {
       }
       if (!item) return;
       try {
-        await deciderCorrespondance(item.id, decision, acteur, motif);
+        await deciderCorrespondance(item.id, decision, motif);
         await charger(false);
       } catch (cause) {
         if (zoneErreur) {
@@ -396,7 +391,7 @@ export function renderSanctions(container: HTMLElement) {
           return;
         }
         try {
-          await approuverPpe(id, acteur, patrimoine, fonds);
+          await approuverPpe(id, patrimoine, fonds);
           await charger(false);
         } catch (cause) {
           if (zoneErreur) {
@@ -415,7 +410,7 @@ export function renderSanctions(container: HTMLElement) {
           return;
         }
         try {
-          await rejeterPpe(id, acteur, motif);
+          await rejeterPpe(id, motif);
           await charger(false);
         } catch (cause) {
           if (zoneErreur) {

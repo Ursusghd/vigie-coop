@@ -138,7 +138,7 @@ export function renderImports(container: HTMLElement) {
         const stateEl = container.querySelector<HTMLElement>(`#import-state-${kind}`)!;
         stateEl.innerHTML = `<div class="import-progress">Import de ${file.name}...</div>`;
         try {
-          const result = await importerFichierCore(session, kind, file);
+          const result = await importerFichierCore(kind, file);
           states[kind] = renderResult(result);
         } catch (error) {
           states[kind] = `<div class="form-error">${error instanceof Error ? error.message : String(error)}</div>`;

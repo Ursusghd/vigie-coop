@@ -1,4 +1,3 @@
-import { sessionActive } from "../../auth";
 import {
   deciderRapprochement,
   detecterRapprochements,
@@ -104,7 +103,6 @@ export function renderRapprochements(container: HTMLElement) {
   let rechercheEnCours = false;
   let erreurRecherche = "";
   const saisieRecherche: Record<string, string> = {};
-  const acteur = sessionActive()?.nom ?? "Agent de conformité";
 
   function dessiner() {
     const enAttente = rapprochements.filter(
@@ -184,7 +182,7 @@ export function renderRapprochements(container: HTMLElement) {
         const action = bouton.dataset.action as "fusion" | "distinctes" | "reporte";
         if (!id) return;
         try {
-          await deciderRapprochement(id, action, acteur);
+          await deciderRapprochement(id, action);
           await charger(false);
         } catch (cause) {
           erreur = String(cause);

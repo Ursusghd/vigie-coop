@@ -1,5 +1,4 @@
 import { invoke } from "@tauri-apps/api/core";
-import type { Session } from "./auth";
 
 // Règles locales définies par la Coopec elle-même (voir src-tauri/src/regles.rs).
 // Rappel du garde-fou côté métier : une règle locale ne bloque jamais rien,
@@ -65,24 +64,16 @@ export interface AlerteRegle {
   statut: "ouverte" | "traitee";
 }
 
-export function creerRegle(session: Session, entree: RegleLocaleInput): Promise<RegleLocale> {
-  return invoke<RegleLocale>("creer_regle_locale", { entree, acteur: session.nom });
+export function creerRegle(entree: RegleLocaleInput): Promise<RegleLocale> {
+  return invoke<RegleLocale>("creer_regle_locale", { entree });
 }
 
-export function modifierRegle(
-  session: Session,
-  id: string,
-  entree: RegleLocaleInput
-): Promise<RegleLocale> {
-  return invoke<RegleLocale>("modifier_regle_locale", { id, entree, acteur: session.nom });
+export function modifierRegle(id: string, entree: RegleLocaleInput): Promise<RegleLocale> {
+  return invoke<RegleLocale>("modifier_regle_locale", { id, entree });
 }
 
-export function changerStatutRegle(
-  session: Session,
-  id: string,
-  statut: "active" | "suspendue"
-): Promise<void> {
-  return invoke<void>("changer_statut_regle_locale", { id, statut, acteur: session.nom });
+export function changerStatutRegle(id: string, statut: "active" | "suspendue"): Promise<void> {
+  return invoke<void>("changer_statut_regle_locale", { id, statut });
 }
 
 export function listerRegles(): Promise<RegleLocale[]> {

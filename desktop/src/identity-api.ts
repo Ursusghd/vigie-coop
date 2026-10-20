@@ -104,10 +104,9 @@ export async function listerCorrespondances(): Promise<SanctionsMatch[]> {
 export async function deciderCorrespondance(
   id: string,
   decision: "confirmee" | "ecartee",
-  decidePar: string,
   decisionMotif: string,
 ): Promise<void> {
-  return invoke("decide_sanctions_match", { id, decision, decidePar, decisionMotif });
+  return invoke("decide_sanctions_match", { id, decision, decisionMotif });
 }
 
 export async function etatSources(): Promise<WatchlistHealth[]> {
@@ -126,15 +125,9 @@ export interface ResultatImportOnu {
  * le fichier XML officiel (scsanctions.un.org). Les entrées absentes du
  * nouveau fichier sont désactivées, jamais effacées : les décisions déjà
  * prises continuent de renvoyer à l'inscription qui les a motivées. */
-export async function importerListeOnu(
-  session: { nom: string; role: string },
-  fichier: File,
-): Promise<ResultatImportOnu> {
+export async function importerListeOnu(fichier: File): Promise<ResultatImportOnu> {
   const xml = await fichier.text();
-  return invoke<ResultatImportOnu>("importer_liste_onu", {
-    actor: { nom: session.nom, role: session.role },
-    xml,
-  });
+  return invoke<ResultatImportOnu>("importer_liste_onu", { xml });
 }
 
 export async function detecterPpe(): Promise<number> {
@@ -147,20 +140,18 @@ export async function listerPpe(): Promise<PpeStatut[]> {
 
 export async function approuverPpe(
   id: string,
-  validePar: string,
   originePatrimoine: string,
   origineFonds: string,
 ): Promise<void> {
   return invoke("approuver_ppe_statut", {
     id,
-    validePar,
     originePatrimoine,
     origineFonds,
   });
 }
 
-export async function rejeterPpe(id: string, validePar: string, motif: string): Promise<void> {
-  return invoke("rejeter_ppe_statut", { id, validePar, motif });
+export async function rejeterPpe(id: string, motif: string): Promise<void> {
+  return invoke("rejeter_ppe_statut", { id, motif });
 }
 
 export async function detecterRapprochements(): Promise<number> {
@@ -174,9 +165,8 @@ export async function listerRapprochements(): Promise<Reconciliation[]> {
 export async function deciderRapprochement(
   id: string,
   decision: "fusion" | "distinctes" | "reporte",
-  decidePar: string,
 ): Promise<void> {
-  return invoke("decide_identity_reconciliation", { id, decision, decidePar });
+  return invoke("decide_identity_reconciliation", { id, decision });
 }
 
 /** Recherche ponctuelle d'un doublon potentiel dans la base, pour une

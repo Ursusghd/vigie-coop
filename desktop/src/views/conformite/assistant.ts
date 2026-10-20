@@ -47,7 +47,6 @@ export function renderAssistant(container: HTMLElement) {
     container.innerHTML = `<div class="empty"><div class="empty__title">Accès réservé aux agents de conformité</div></div>`;
     return;
   }
-  const complianceSession = session;
 
   let health: AiHealth | null = null;
   let networkParties: NetworkPartySummary[] = [];
@@ -157,11 +156,11 @@ export function renderAssistant(container: HTMLElement) {
     const client = selectedClient();
     if (!client) return;
     if (conversationId) {
-      await clearAiConversation(complianceSession, conversationId).catch(() => undefined);
+      await clearAiConversation(conversationId).catch(() => undefined);
     }
     try {
       const scope = buildScope(client, networkParties);
-      const started = await startAiConversation(complianceSession, scope);
+      const started = await startAiConversation(scope);
       conversationId = started.conversationId;
       messages = [];
       notice = "";
@@ -181,7 +180,7 @@ export function renderAssistant(container: HTMLElement) {
     loading = true;
     render();
     try {
-      const reply = await sendAiMessage(complianceSession, conversationId, message);
+      const reply = await sendAiMessage(conversationId, message);
       messages.push({
         role: "assistant",
         content: reply.status === "ready_on_fallback" ? `${reply.content}\n\n(Répondu par le modèle secondaire ${reply.model}, le modèle principal n'était pas disponible.)` : reply.content,

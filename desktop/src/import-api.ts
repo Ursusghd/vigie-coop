@@ -1,5 +1,4 @@
 import { invoke } from "@tauri-apps/api/core";
-import type { Session } from "./auth";
 
 export type CoreImportKind = "accounts" | "transactions";
 
@@ -22,14 +21,12 @@ export interface CoreImportResult {
 }
 
 export async function importerFichierCore(
-  session: Session,
   kind: CoreImportKind,
   file: File
 ): Promise<CoreImportResult> {
   const buffer = await file.arrayBuffer();
   const bytes = Array.from(new Uint8Array(buffer));
   return invoke<CoreImportResult>("import_core_banking_file", {
-    actor: { nom: session.nom, role: session.role },
     kind,
     fileName: file.name,
     bytes,

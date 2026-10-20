@@ -900,6 +900,7 @@ dependencies = [
  "csv",
  "printpdf",
  "reqwest 0.12.28",
+ "ring",
  "roxmltree",
  "rusqlite",
  "serde",

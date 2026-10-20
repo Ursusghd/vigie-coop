@@ -41,7 +41,7 @@ import { renderCatalogue } from "./views/conformite/catalogue";
 import { renderAssistant } from "./views/conformite/assistant";
 import { renderLogin } from "./views/login";
 import { alertes, dossiers } from "./data/mock";
-import { sessionActive, seDeconnecter, type Role, type Session } from "./auth";
+import { seDeconnecter, synchroniserSession, type Role, type Session } from "./auth";
 import { surveillerInactivite, arreterSurveillance } from "./verrouillage";
 import logoUrl from "./assets/icon-source.svg";
 import { etatSources } from "./identity-api";
@@ -86,7 +86,7 @@ const NOM_ROLE: Record<Role, string> = {
 function afficherLogin() {
   const app = document.getElementById("app")!;
   app.innerHTML = `<div id="login-root"></div>`;
-  renderLogin(app.querySelector("#login-root")!, (session) => {
+  void renderLogin(app.querySelector("#login-root")!, (session) => {
     afficherApplication(session);
   });
 }
@@ -125,8 +125,7 @@ function buildShell(session: Session): HTMLElement {
 
   app.querySelector("#deconnexion")?.addEventListener("click", () => {
     arreterSurveillance();
-    seDeconnecter();
-    afficherLogin();
+    void seDeconnecter().then(afficherLogin);
   });
 
   return app;
@@ -220,8 +219,8 @@ function afficherApplication(session: Session) {
   surveillerInactivite();
 }
 
-function bootstrap() {
-  const session = sessionActive();
+async function bootstrap() {
+  const session = await synchroniserSession();
   if (session) {
     afficherApplication(session);
   } else {
@@ -229,4 +228,4 @@ function bootstrap() {
   }
 }
 
-window.addEventListener("DOMContentLoaded", bootstrap);
+window.addEventListener("DOMContentLoaded", () => void bootstrap());

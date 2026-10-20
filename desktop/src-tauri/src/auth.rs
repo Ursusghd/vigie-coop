@@ -1,0 +1,501 @@
+use base64::engine::general_purpose::STANDARD as BASE64;
+use base64::Engine;
+use ring::pbkdf2;
+use ring::rand::{SecureRandom, SystemRandom};
+use rusqlite::{params, Connection, OptionalExtension};
+use serde::Serialize;
+use std::collections::HashMap;
+use std::num::NonZeroU32;
+use std::path::Path;
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
+// Authentification et rôles côté backend (exigence CIF S03). Avant ce
+// module, le frontend vérifiait lui-même les mots de passe puis envoyait
+// `{ nom, role }` à chaque commande, et Rust le croyait sur parole.
+// Désormais :
+// - les comptes et les empreintes de mot de passe vivent dans
+//   `vigie-coop-auth.sqlite` (migration 014) ;
+// - la session est tenue ici, en mémoire du processus, jamais fournie par
+//   le frontend ;
+// - chaque commande sensible appelle [`AuthState::exiger`], qui renvoie
+//   l'acteur authentifié : c'est son nom qui est tracé, pas un paramètre.
+
+const SCHEMA: &str = include_str!("../migrations/014_auth_schema.sql");
+
+/// Recommandation OWASP (2023) pour PBKDF2-HMAC-SHA256.
+const ITERATIONS: u32 = 600_000;
+const LONGUEUR_SEL: usize = 16;
+const LONGUEUR_EMPREINTE: usize = 32;
+static ALGORITHME: pbkdf2::Algorithm = pbkdf2::PBKDF2_HMAC_SHA256;
+
+/// Au-delà, le compte est refusé pendant [`DUREE_BLOCAGE`], même avec le
+/// bon mot de passe : freine l'essai systématique de mots de passe.
+const ECHECS_AVANT_BLOCAGE: u32 = 5;
+const DUREE_BLOCAGE: Duration = Duration::from_secs(60);
+
+/// Filet de sécurité du backend : le frontend verrouille l'écran après cinq
+/// minutes sans activité (`verrouillage.ts`) ; si ce verrouillage n'a pas
+/// lieu, la session expire tout de même ici après trente minutes sans
+/// aucune commande.
+const EXPIRATION_INACTIVITE: Duration = Duration::from_secs(30 * 60);
+
+const LONGUEUR_MIN_MOT_DE_PASSE: usize = 12;
+
+/// Comptes de démonstration, créés uniquement si les données de démo sont
+/// actives (`VIGIE_DONNEES_DEMO`, README §16). Mot de passe documenté dans
+/// `desktop/IDENTIFIANTS_DEMO.md`.
+const COMPTES_DEMO: [(&str, &str, Role); 2] = [
+    ("front.dantokpa", "AHOUANSOU Rachidatou", Role::Front),
+    ("conformite.dantokpa", "KOSSOU A.", Role::Conformite),
+];
+const MOT_DE_PASSE_DEMO: &str = "demo";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Role {
+    Front,
+    Conformite,
+}
+
+impl Role {
+    fn depuis_base(valeur: &str) -> Result<Self, String> {
+        match valeur {
+            "front" => Ok(Role::Front),
+            "conformite" => Ok(Role::Conformite),
+            autre => Err(format!("Rôle inconnu en base : {autre}")),
+        }
+    }
+
+    pub fn code(self) -> &'static str {
+        match self {
+            Role::Front => "front",
+            Role::Conformite => "conformite",
+        }
+    }
+}
+
+/// Ce que le frontend reçoit et affiche. Il ne la renvoie jamais au backend.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionView {
+    pub identifiant: String,
+    pub nom: String,
+    pub role: Role,
+}
+
+/// L'agent authentifié, tel que le voit une commande après [`AuthState::exiger`].
+#[derive(Debug, Clone)]
+pub struct Acteur {
+    pub nom: String,
+    pub role: Role,
+}
+
+struct Session {
+    vue: SessionView,
+    derniere_activite: Instant,
+    verrouillee: bool,
+}
+
+struct Echecs {
+    nombre: u32,
+    bloque_jusqu_a: Option<Instant>,
+}
+
+pub struct AuthState {
+    connection: Mutex<Connection>,
+    session: Mutex<Option<Session>>,
+    echecs: Mutex<HashMap<String, Echecs>>,
+}
+
+const ERREUR_IDENTIFIANTS: &str = "Identifiant ou mot de passe incorrect";
+const ERREUR_SANS_SESSION: &str = "Session expirée : reconnectez-vous";
+const ERREUR_VERROUILLEE: &str = "Session verrouillée : saisissez votre mot de passe";
+
+impl AuthState {
+    pub fn open(path: &Path, donnees_demo: bool) -> Result<Self, String> {
+        let connection = Connection::open(path).map_err(db_error)?;
+        Self::initialiser(connection, donnees_demo)
+    }
+
+    #[cfg(test)]
+    fn in_memory(donnees_demo: bool) -> Result<Self, String> {
+        Self::initialiser(Connection::open_in_memory().map_err(db_error)?, donnees_demo)
+    }
+
+    fn initialiser(connection: Connection, donnees_demo: bool) -> Result<Self, String> {
+        connection.execute_batch(SCHEMA).map_err(db_error)?;
+        if donnees_demo {
+            for (identifiant, nom, role) in COMPTES_DEMO {
+                let existe: bool = connection
+                    .query_row(
+                        "SELECT EXISTS(SELECT 1 FROM comptes WHERE identifiant = ?1)",
+                        params![identifiant],
+                        |row| row.get(0),
+                    )
+                    .map_err(db_error)?;
+                // Le hachage est volontairement coûteux : on ne le refait pas
+                // à chaque démarrage pour un compte déjà présent.
+                if !existe {
+                    inserer_compte(&connection, identifiant, nom, role, MOT_DE_PASSE_DEMO)?;
+                }
+            }
+        }
+        Ok(Self {
+            connection: Mutex::new(connection),
+            session: Mutex::new(None),
+            echecs: Mutex::new(HashMap::new()),
+        })
+    }
+
+    pub fn se_connecter(&self, identifiant: &str, mot_de_passe: &str) -> Result<SessionView, String> {
+        let identifiant = identifiant.trim().to_lowercase();
+        self.verifier_mot_de_passe(&identifiant, mot_de_passe)?;
+        let vue = self.lire_compte(&identifiant)?.ok_or(ERREUR_IDENTIFIANTS)?.0;
+        *self.session.lock().map_err(lock_error)? = Some(Session {
+            vue: vue.clone(),
+            derniere_activite: Instant::now(),
+            verrouillee: false,
+        });
+        Ok(vue)
+    }
+
+    pub fn se_deconnecter(&self) -> Result<(), String> {
+        *self.session.lock().map_err(lock_error)? = None;
+        Ok(())
+    }
+
+    /// Session ouverte, verrouillée ou non. Permet au frontend de se
+    /// resynchroniser au démarrage au lieu de croire son propre stockage.
+    pub fn session_courante(&self) -> Result<Option<SessionView>, String> {
+        let mut garde = self.session.lock().map_err(lock_error)?;
+        expirer_si_inactive(&mut garde);
+        Ok(garde.as_ref().map(|session| session.vue.clone()))
+    }
+
+    pub fn verrouiller(&self) -> Result<(), String> {
+        if let Some(session) = self.session.lock().map_err(lock_error)?.as_mut() {
+            session.verrouillee = true;
+        }
+        Ok(())
+    }
+
+    pub fn deverrouiller(&self, mot_de_passe: &str) -> Result<SessionView, String> {
+        let identifiant = {
+            let mut garde = self.session.lock().map_err(lock_error)?;
+            expirer_si_inactive(&mut garde);
+            garde.as_ref().ok_or(ERREUR_SANS_SESSION)?.vue.identifiant.clone()
+        };
+        // Vérification hors du verrou de session : le hachage prend du temps.
+        self.verifier_mot_de_passe(&identifiant, mot_de_passe)?;
+        let mut garde = self.session.lock().map_err(lock_error)?;
+        let session = garde.as_mut().ok_or(ERREUR_SANS_SESSION)?;
+        session.verrouillee = false;
+        session.derniere_activite = Instant::now();
+        Ok(session.vue.clone())
+    }
+
+    /// Point de contrôle unique des commandes : renvoie l'agent connecté si
+    /// la session est ouverte, non verrouillée, et si son rôle figure parmi
+    /// `roles`. Toute autre situation est une erreur.
+    pub fn exiger(&self, roles: &[Role]) -> Result<Acteur, String> {
+        let mut garde = self.session.lock().map_err(lock_error)?;
+        expirer_si_inactive(&mut garde);
+        let session = garde.as_mut().ok_or(ERREUR_SANS_SESSION)?;
+        if session.verrouillee {
+            return Err(ERREUR_VERROUILLEE.to_string());
+        }
+        if !roles.contains(&session.vue.role) {
+            return Err("Action non autorisée pour votre rôle".to_string());
+        }
+        session.derniere_activite = Instant::now();
+        Ok(Acteur { nom: session.vue.nom.clone(), role: session.vue.role })
+    }
+
+    pub fn exiger_conformite(&self) -> Result<Acteur, String> {
+        self.exiger(&[Role::Conformite])
+    }
+
+    pub fn exiger_connecte(&self) -> Result<Acteur, String> {
+        self.exiger(&[Role::Front, Role::Conformite])
+    }
+
+    pub fn comptes_existent(&self) -> Result<bool, String> {
+        let connection = self.connection.lock().map_err(lock_error)?;
+        connection
+            .query_row("SELECT EXISTS(SELECT 1 FROM comptes WHERE actif = 1)", [], |row| row.get(0))
+            .map_err(db_error)
+    }
+
+    /// Installation sans données de démo : la base de comptes est vide et
+    /// personne ne peut se connecter. Cette commande crée le premier agent
+    /// de conformité, et seulement tant qu'aucun compte n'existe.
+    pub fn creer_premier_compte(
+        &self,
+        identifiant: &str,
+        nom: &str,
+        mot_de_passe: &str,
+    ) -> Result<SessionView, String> {
+        let identifiant = identifiant.trim().to_lowercase();
+        let nom = nom.trim();
+        if identifiant.is_empty() || nom.is_empty() {
+            return Err("Identifiant et nom sont obligatoires".to_string());
+        }
+        if mot_de_passe.chars().count() < LONGUEUR_MIN_MOT_DE_PASSE {
+            return Err(format!(
+                "Le mot de passe doit compter au moins {LONGUEUR_MIN_MOT_DE_PASSE} caractères"
+            ));
+        }
+        {
+            let connection = self.connection.lock().map_err(lock_error)?;
+            let deja: bool = connection
+                .query_row("SELECT EXISTS(SELECT 1 FROM comptes)", [], |row| row.get(0))
+                .map_err(db_error)?;
+            if deja {
+                return Err("Un compte existe déjà sur ce poste".to_string());
+            }
+            inserer_compte(&connection, &identifiant, nom, Role::Conformite, mot_de_passe)?;
+        }
+        self.se_connecter(&identifiant, mot_de_passe)
+    }
+
+    fn lire_compte(&self, identifiant: &str) -> Result<Option<(SessionView, String)>, String> {
+        let connection = self.connection.lock().map_err(lock_error)?;
+        let ligne: Option<(String, String, String)> = connection
+            .query_row(
+                "SELECT nom, role, empreinte FROM comptes WHERE identifiant = ?1 AND actif = 1",
+                params![identifiant],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .optional()
+            .map_err(db_error)?;
+        ligne
+            .map(|(nom, role, empreinte)| {
+                Ok((
+                    SessionView { identifiant: identifiant.to_string(), nom, role: Role::depuis_base(&role)? },
+                    empreinte,
+                ))
+            })
+            .transpose()
+    }
+
+    fn verifier_mot_de_passe(&self, identifiant: &str, mot_de_passe: &str) -> Result<(), String> {
+        {
+            let echecs = self.echecs.lock().map_err(lock_error)?;
+            if let Some(Echecs { bloque_jusqu_a: Some(fin), .. }) = echecs.get(identifiant) {
+                if Instant::now() < *fin {
+                    return Err("Trop de tentatives : réessayez dans une minute".to_string());
+                }
+            }
+        }
+        let valide = match self.lire_compte(identifiant)? {
+            Some((_, empreinte)) => verifier_empreinte(&empreinte, mot_de_passe),
+            // Même coût qu'un vrai compte : la durée de réponse ne révèle
+            // pas si l'identifiant existe.
+            None => {
+                let _ = calculer_empreinte(mot_de_passe);
+                false
+            }
+        };
+        let mut echecs = self.echecs.lock().map_err(lock_error)?;
+        if valide {
+            echecs.remove(identifiant);
+            return Ok(());
+        }
+        let entree = echecs
+            .entry(identifiant.to_string())
+            .or_insert(Echecs { nombre: 0, bloque_jusqu_a: None });
+        if entree.bloque_jusqu_a.is_some_and(|fin| Instant::now() >= fin) {
+            *entree = Echecs { nombre: 0, bloque_jusqu_a: None };
+        }
+        entree.nombre += 1;
+        if entree.nombre >= ECHECS_AVANT_BLOCAGE {
+            entree.bloque_jusqu_a = Some(Instant::now() + DUREE_BLOCAGE);
+        }
+        Err(ERREUR_IDENTIFIANTS.to_string())
+    }
+}
+
+fn expirer_si_inactive(session: &mut Option<Session>) {
+    if session.as_ref().is_some_and(|s| s.derniere_activite.elapsed() > EXPIRATION_INACTIVITE) {
+        *session = None;
+    }
+}
+
+fn inserer_compte(
+    connection: &Connection,
+    identifiant: &str,
+    nom: &str,
+    role: Role,
+    mot_de_passe: &str,
+) -> Result<(), String> {
+    connection
+        .execute(
+            "INSERT INTO comptes (identifiant, nom, role, empreinte) VALUES (?1, ?2, ?3, ?4)",
+            params![identifiant, nom, role.code(), calculer_empreinte(mot_de_passe)?],
+        )
+        .map_err(db_error)?;
+    Ok(())
+}
+
+fn calculer_empreinte(mot_de_passe: &str) -> Result<String, String> {
+    let mut sel = [0u8; LONGUEUR_SEL];
+    SystemRandom::new()
+        .fill(&mut sel)
+        .map_err(|_| "Générateur aléatoire indisponible".to_string())?;
+    let mut empreinte = [0u8; LONGUEUR_EMPREINTE];
+    pbkdf2::derive(ALGORITHME, iterations(ITERATIONS), &sel, mot_de_passe.as_bytes(), &mut empreinte);
+    Ok(format!(
+        "pbkdf2-sha256${ITERATIONS}${}${}",
+        BASE64.encode(sel),
+        BASE64.encode(empreinte)
+    ))
+}
+
+/// Comparaison en temps constant (assurée par `ring`). Une empreinte mal
+/// formée ne valide jamais.
+fn verifier_empreinte(stockee: &str, mot_de_passe: &str) -> bool {
+    let morceaux: Vec<&str> = stockee.split('$').collect();
+    let [schema, nombre, sel, empreinte] = morceaux.as_slice() else {
+        return false;
+    };
+    if *schema != "pbkdf2-sha256" {
+        return false;
+    }
+    let (Ok(nombre), Ok(sel), Ok(empreinte)) =
+        (nombre.parse::<u32>(), BASE64.decode(sel), BASE64.decode(empreinte))
+    else {
+        return false;
+    };
+    if nombre == 0 {
+        return false;
+    }
+    pbkdf2::verify(ALGORITHME, iterations(nombre), &sel, mot_de_passe.as_bytes(), &empreinte).is_ok()
+}
+
+fn iterations(nombre: u32) -> NonZeroU32 {
+    NonZeroU32::new(nombre).unwrap_or(NonZeroU32::MIN)
+}
+
+fn db_error(error: rusqlite::Error) -> String {
+    format!("Base des comptes : {error}")
+}
+
+fn lock_error<T>(_: T) -> String {
+    "Le module d'authentification est indisponible".to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn etat_demo() -> AuthState {
+        AuthState::in_memory(true).expect("base des comptes en mémoire")
+    }
+
+    #[test]
+    fn le_mot_de_passe_nest_jamais_stocke_en_clair() {
+        let etat = etat_demo();
+        let connection = etat.connection.lock().unwrap();
+        let empreinte: String = connection
+            .query_row("SELECT empreinte FROM comptes WHERE identifiant = 'conformite.dantokpa'", [], |r| r.get(0))
+            .unwrap();
+        assert!(empreinte.starts_with("pbkdf2-sha256$600000$"));
+        assert!(!empreinte.contains(MOT_DE_PASSE_DEMO));
+    }
+
+    #[test]
+    fn la_connexion_renvoie_le_role_lu_en_base() {
+        let etat = etat_demo();
+        let session = etat.se_connecter(" Conformite.Dantokpa ", "demo").expect("connexion");
+        assert_eq!(session.role, Role::Conformite);
+        assert_eq!(session.nom, "KOSSOU A.");
+    }
+
+    #[test]
+    fn un_mauvais_mot_de_passe_ou_un_compte_inconnu_sont_refuses_pareil() {
+        let etat = etat_demo();
+        let mauvais = etat.se_connecter("conformite.dantokpa", "faux").unwrap_err();
+        let inconnu = etat.se_connecter("personne", "demo").unwrap_err();
+        assert_eq!(mauvais, inconnu);
+        assert!(etat.exiger_connecte().is_err());
+    }
+
+    #[test]
+    fn sans_session_toute_commande_est_refusee() {
+        let etat = etat_demo();
+        assert_eq!(etat.exiger_conformite().unwrap_err(), ERREUR_SANS_SESSION);
+    }
+
+    #[test]
+    fn le_front_officer_ne_peut_pas_agir_comme_la_conformite() {
+        let etat = etat_demo();
+        etat.se_connecter("front.dantokpa", "demo").unwrap();
+        assert!(etat.exiger_connecte().is_ok());
+        assert!(etat.exiger_conformite().is_err());
+    }
+
+    #[test]
+    fn lacteur_trace_est_celui_de_la_session() {
+        let etat = etat_demo();
+        etat.se_connecter("conformite.dantokpa", "demo").unwrap();
+        let acteur = etat.exiger_conformite().unwrap();
+        assert_eq!(acteur.nom, "KOSSOU A.");
+        assert_eq!(acteur.role, Role::Conformite);
+    }
+
+    #[test]
+    fn une_session_verrouillee_bloque_les_commandes_jusquau_bon_mot_de_passe() {
+        let etat = etat_demo();
+        etat.se_connecter("conformite.dantokpa", "demo").unwrap();
+        etat.verrouiller().unwrap();
+        assert_eq!(etat.exiger_conformite().unwrap_err(), ERREUR_VERROUILLEE);
+        assert!(etat.deverrouiller("faux").is_err());
+        assert!(etat.exiger_conformite().is_err());
+        etat.deverrouiller("demo").unwrap();
+        assert!(etat.exiger_conformite().is_ok());
+    }
+
+    #[test]
+    fn la_deconnexion_ferme_la_session() {
+        let etat = etat_demo();
+        etat.se_connecter("conformite.dantokpa", "demo").unwrap();
+        etat.se_deconnecter().unwrap();
+        assert!(etat.session_courante().unwrap().is_none());
+        assert!(etat.exiger_conformite().is_err());
+    }
+
+    #[test]
+    fn cinq_echecs_bloquent_le_compte_meme_avec_le_bon_mot_de_passe() {
+        let etat = etat_demo();
+        for _ in 0..ECHECS_AVANT_BLOCAGE {
+            assert!(etat.se_connecter("conformite.dantokpa", "faux").is_err());
+        }
+        let erreur = etat.se_connecter("conformite.dantokpa", "demo").unwrap_err();
+        assert!(erreur.contains("Trop de tentatives"), "{erreur}");
+    }
+
+    #[test]
+    fn sans_demo_aucun_compte_puis_un_seul_premier_compte() {
+        let etat = AuthState::in_memory(false).unwrap();
+        assert!(!etat.comptes_existent().unwrap());
+        assert!(etat.se_connecter("conformite.dantokpa", "demo").is_err());
+        assert!(etat.creer_premier_compte("agent", "AGENT Test", "court").is_err());
+        let session = etat
+            .creer_premier_compte("Agent", "AGENT Test", "un mot de passe long")
+            .expect("premier compte");
+        assert_eq!(session.identifiant, "agent");
+        assert_eq!(session.role, Role::Conformite);
+        assert!(etat.comptes_existent().unwrap());
+        assert!(etat
+            .creer_premier_compte("autre", "AUTRE", "un autre mot de passe")
+            .is_err());
+    }
+
+    #[test]
+    fn une_empreinte_mal_formee_ne_valide_jamais() {
+        for stockee in ["", "demo", "pbkdf2-sha256$0$AAAA$AAAA", "md5$1$AAAA$AAAA", "pbkdf2-sha256$x$y$z"] {
+            assert!(!verifier_empreinte(stockee, "demo"), "{stockee:?}");
+        }
+    }
+}

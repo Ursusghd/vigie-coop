@@ -1,5 +1,4 @@
 import { invoke } from "@tauri-apps/api/core";
-import type { Session } from "./auth";
 
 // Déclaration de Soupçon — reproduit le formulaire officiel CENTIF-BENIN
 // (article 79 de la loi n°2018-17 du 25 juillet 2018). Proposée en projet
@@ -194,11 +193,7 @@ export interface DeclarationSoupconExport {
 }
 
 export function exporterDeclarationSoupconPdf(
-  session: Session,
   declaration: DeclarationSoupconInput
 ): Promise<DeclarationSoupconExport> {
-  return invoke<DeclarationSoupconExport>("export_declaration_soupcon_pdf", {
-    actor: { nom: session.nom, role: session.role },
-    declaration,
-  });
+  return invoke<DeclarationSoupconExport>("export_declaration_soupcon_pdf", { declaration });
 }
