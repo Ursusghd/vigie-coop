@@ -669,7 +669,7 @@
   justify-content: space-between;
   gap: var(--space-4);
   padding: var(--space-4) 0 0;
-  background: linear-gradient(180deg, rgba(251, 252, 253, 0), var(--surface) 35%);
+  background: linear-gradient(180deg, var(--surface-fondu), var(--surface) 35%);
 }
 
 @media (max-width: 1180px) {
@@ -2139,7 +2139,7 @@ button.metric-panel:hover {
 }
 
 .filter.is-active .filter__compte {
-  background: rgba(255, 255, 255, 0.22);
+  background: var(--voile-clair-pastille);
   color: var(--white);
 }
 
@@ -2376,8 +2376,8 @@ button.metric-panel:hover {
 }
 
 .source-health--alerte {
-  border-color: var(--danger-200, #fecaca);
-  border-left-color: var(--danger-600, #dc2626);
+  border-color: var(--danger-200);
+  border-left-color: var(--danger-600);
 }
 
 .source-health strong,
@@ -2397,7 +2397,7 @@ button.metric-panel:hover {
 }
 
 .source-health--alerte .source-health__status {
-  color: var(--danger-700, #b91c1c) !important;
+  color: var(--danger-700) !important;
 }
 
 .screening-tabs {
@@ -2532,9 +2532,9 @@ button.metric-panel:hover {
 .form-error {
   flex-basis: 100%;
   padding: var(--space-2) var(--space-3);
-  border-left: 3px solid var(--danger-600, #dc2626);
-  background: var(--danger-50, #fef2f2);
-  color: var(--danger-800, #991b1b);
+  border-left: 3px solid var(--danger-600);
+  background: var(--danger-50);
+  color: var(--danger-800);
   font-size: var(--text-sm);
 }
 
@@ -2840,7 +2840,7 @@ button.metric-panel:hover {
   display: flex;
   align-items: center;
   justify-content: center;
-  background: rgba(6, 26, 58, 0.55);
+  background: var(--voile-modal);
   backdrop-filter: blur(3px);
   animation: verrou-apparaitre 180ms ease both;
 }
@@ -2877,7 +2877,7 @@ button.metric-panel:hover {
   border-radius: var(--radius-sm);
 }
 
-.statusbar__item--alerte { color: #ffd9a8; font-weight: var(--weight-semibold); }
+.statusbar__item--alerte { color: var(--statusbar-alerte); font-weight: var(--weight-semibold); }
 
 @keyframes verrou-apparaitre { from { opacity: 0; } to { opacity: 1; } }
 
@@ -3194,7 +3194,7 @@ button.metric-panel:hover {
 }
 
 .assistant-message--user .assistant-message__content code {
-  background: rgba(255, 255, 255, 0.18);
+  background: var(--voile-clair-separateur);
   color: var(--white);
 }
 

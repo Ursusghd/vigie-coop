@@ -37,7 +37,7 @@
   border-radius: 50%;
   flex-shrink: 0;
 }
-.statusbar__dot--ok { background: #3fb27f; }
+.statusbar__dot--ok { background: var(--statusbar-ok); }
 .statusbar__dot--off { background: var(--accent-200); }
 .statusbar__dot--warn { background: var(--accent-600); }
 
@@ -116,7 +116,7 @@
 }
 
 .sidebar__link:hover {
-  background: rgba(255, 255, 255, 0.08);
+  background: var(--voile-clair-survol);
   color: var(--white);
 }
 
@@ -146,7 +146,7 @@
 
 .sidebar__divider {
   height: 1px;
-  background: rgba(255, 255, 255, 0.18);
+  background: var(--voile-clair-separateur);
   margin: var(--space-4) var(--space-2);
 }
 
@@ -156,7 +156,7 @@
 
 .sidebar__user {
   padding: var(--space-3) var(--space-2) var(--space-1);
-  border-top: 1px solid rgba(255, 255, 255, 0.18);
+  border-top: 1px solid var(--voile-clair-separateur);
 }
 
 .sidebar__user-name {
@@ -234,7 +234,7 @@
     gap: var(--space-3);
     padding: var(--space-2) var(--space-3);
     border-right: 0;
-    border-bottom: 1px solid rgba(255, 255, 255, 0.18);
+    border-bottom: 1px solid var(--voile-clair-separateur);
   }
 
   .sidebar__brand { padding: 0; }
