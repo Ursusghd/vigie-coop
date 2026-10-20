@@ -8,6 +8,7 @@ mod fiche_analyse;
 mod identity;
 mod journal;
 mod network;
+mod passerelle_profilage;
 mod ppe;
 mod profilage;
 mod regles;
@@ -79,26 +80,64 @@ fn refresh_network_projection(
     Ok(nombre)
 }
 
+/// Import d'un fichier du core banking. Après l'écriture dans la base
+/// réseau, le lot est versé au profilage (passerelle_profilage.rs), dont la
+/// détection est relancée, puis les règles locales sont réévaluées : un
+/// import réel produit ainsi les mêmes alertes que les données de
+/// démonstration (exigence CIF S06). Les modules restent indépendants, c'est
+/// cette commande qui les relie.
 #[tauri::command(rename_all = "camelCase")]
 fn import_core_banking_file(
     auth: State<'_, AuthState>,
     journal: State<'_, JournalState>,
     state: State<'_, NetworkState>,
+    profilage: State<'_, Arc<ProfilageState>>,
+    regles: State<'_, Arc<ReglesState>>,
     kind: CoreImportKind,
     file_name: String,
     bytes: Vec<u8>,
 ) -> Result<CoreImportResult, String> {
     let acteur = auth.exiger_conformite()?;
     let actor = CoreImportActor { nom: acteur.nom.clone(), role: acteur.role.code().to_string() };
-    let resultat = state.import_core_file(&actor, kind, &file_name, &bytes)?;
+    let mut resultat = state.import_core_file(&actor, kind, &file_name, &bytes)?;
+    let bilan = match passerelle_profilage::alimenter_profilage(&resultat.lot, &profilage, &regles) {
+        Ok(bilan) => bilan,
+        Err(erreur) => {
+            // Le lot réseau est déjà validé : la trace doit le dire, et
+            // l'agent doit savoir que le profilage n'a pas suivi. Réimporter
+            // le même fichier est sans risque (import idempotent).
+            journal.tracer(
+                &acteur,
+                "import_core_banking",
+                &format!("lot:{}", resultat.batch_id),
+                &format!(
+                    "{} ({}) : {} lignes, {} insérées, {} mises à jour, {} rejetées ; profilage en échec : {erreur}",
+                    resultat.file_name, resultat.file_type, resultat.total_rows,
+                    resultat.inserted_rows, resultat.updated_rows, resultat.rejected_rows
+                ),
+            )?;
+            return Err(format!(
+                "Lot {} enregistré dans la base réseau, mais le profilage n'a pas pu être alimenté : {erreur}",
+                resultat.batch_id
+            ));
+        }
+    };
+    resultat.profilage_transactions_transmises = bilan.transactions_transmises;
+    resultat.profilage_transactions_ecartees = bilan.transactions_ecartees;
+    resultat.alertes_profilage = bilan.alertes_profilage;
+    resultat.alertes_regles_locales = bilan.alertes_regles_locales;
     journal.tracer(
         &acteur,
         "import_core_banking",
         &format!("lot:{}", resultat.batch_id),
         &format!(
-            "{} ({}) : {} lignes, {} insérées, {} mises à jour, {} rejetées",
+            "{} ({}) : {} lignes, {} insérées, {} mises à jour, {} rejetées ; profilage : \
+             {} opérations transmises, {} écartées, {} nouvelles alertes de profil, \
+             {} nouvelles alertes de règles locales",
             resultat.file_name, resultat.file_type, resultat.total_rows,
-            resultat.inserted_rows, resultat.updated_rows, resultat.rejected_rows
+            resultat.inserted_rows, resultat.updated_rows, resultat.rejected_rows,
+            bilan.transactions_transmises, bilan.transactions_ecartees,
+            bilan.alertes_profilage, bilan.alertes_regles_locales
         ),
     )?;
     Ok(resultat)

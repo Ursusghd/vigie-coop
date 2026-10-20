@@ -20,6 +20,7 @@ const SLOTS: ImportSlot[] = [
       "nom_client / titulaire",
       "type_personne",
       "date_ouverture",
+      "ville, profession, activite, revenu_mensuel (facultatifs)",
     ],
   },
   {
@@ -33,6 +34,7 @@ const SLOTS: ImportSlot[] = [
       "montant",
       "date_operation",
       "devise",
+      "type_operation, canal, ville, pays_contrepartie (facultatifs)",
     ],
   },
 ];
@@ -45,6 +47,12 @@ function renderResult(result: CoreImportResult): string {
       <div><span>Mises à jour</span><strong>${result.updatedRows}</strong></div>
       <div><span>Rejetées</span><strong>${result.rejectedRows}</strong></div>
       <div><span>Liens réseau</span><strong>${result.projectionEdgeCount}</strong></div>
+    </div>
+    <div class="import-result">
+      <div><span>Transmises au profilage</span><strong>${result.profilageTransactionsTransmises}</strong></div>
+      <div><span>Écartées du profilage</span><strong>${result.profilageTransactionsEcartees}</strong></div>
+      <div><span>Nouvelles alertes de profil</span><strong>${result.alertesProfilage}</strong></div>
+      <div><span>Nouvelles alertes de règles locales</span><strong>${result.alertesReglesLocales}</strong></div>
     </div>
     ${
       result.errors.length === 0
@@ -110,7 +118,7 @@ export function renderImports(container: HTMLElement) {
         <div class="content__title">
           <span class="content__eyebrow">Alimentation locale</span>
           <h1>Import core banking</h1>
-          <p class="content__subtitle">Pour les structures sans API, Vigie Coop accepte des fichiers batch. Les contrôles et graphes sont recalculés après import local.</p>
+          <p class="content__subtitle">Pour les structures sans API, Vigie Coop accepte des fichiers batch. Après chaque import, le graphe réseau est recalculé, les opérations sont versées au profilage comportemental, dont la détection est relancée, puis les règles locales sont réévaluées.</p>
         </div>
       </div>
 
@@ -130,6 +138,7 @@ export function renderImports(container: HTMLElement) {
             <div><strong>CSV</strong><span>Séparateur virgule ou point-virgule détecté automatiquement.</span></div>
             <div><strong>Excel</strong><span>Première feuille utilisée, première ligne considérée comme en-tête.</span></div>
             <div><strong>Réseau</strong><span>Les transactions importées alimentent les liens E1, E2 et E3.</span></div>
+            <div><strong>Profilage</strong><span>Un dossier par compte. Dépôt rattaché au compte crédité, retrait et virement au compte débité ; sans type_operation, l'opération est lue comme un virement. Les alertes apparaissent dans Profilage et Alertes.</span></div>
             <div><strong>Temps réel</strong><span>Sans API core banking, les traitements démarrent dès que le fichier est reçu.</span></div>
           </div>
         </div>

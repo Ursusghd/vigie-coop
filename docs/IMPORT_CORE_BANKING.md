@@ -14,6 +14,8 @@ Fichiers d'exemple fournis (données entièrement **fictives**) :
 | `docs/exemples/comptes.csv` | 11 comptes (8 personnes physiques, 2 personnes morales, un titulaire avec 2 comptes, un compte fermé) |
 | `docs/exemples/transactions.csv` | 12 transactions entre ces comptes (dont une annulée) |
 | `docs/exemples/transactions_avec_erreurs.csv` | 4 lignes volontairement invalides (voir § 7) |
+| `docs/exemples/medji_comptes.csv` | 1 compte (MEDJI Constant, `CF-914900`), avec les colonnes facultatives du profilage (ville, profession, activité, revenu mensuel) |
+| `docs/exemples/medji_transactions.csv` | 25 opérations de MEDJI Constant : 15 mois d'historique, puis sept dépôts en espèces le 18/09/2026 (voir § 6.1) |
 
 ---
 
@@ -25,7 +27,9 @@ Fichiers d'exemple fournis (données entièrement **fictives**) :
 4. Lecture du fichier (`parse_import_file`, network.rs:495) → tableau `en-têtes + lignes`.
 5. Traitement ligne par ligne dans **une seule transaction SQLite** (network.rs:421-424), puis enregistrement du lot dans `core_import_batches` et des rejets dans `core_import_errors` (network.rs:436-468).
 6. Recalcul de la projection réseau (liens A, B, E) après validation (network.rs:471, `rebuild_projection`).
-7. Retour à l'écran : lignes lues, créées, mises à jour, rejetées, nombre de liens réseau, et au plus **30** erreurs détaillées (network.rs:474-478 ; imports.ts:39-66).
+7. **Passerelle vers le profilage** (`desktop/src-tauri/src/passerelle_profilage.rs`, appelée par la commande `import_core_banking_file` dans `lib.rs`) : les lignes acceptées du lot sont versées dans la base de profilage (`ProfilageState::ingerer_import`), la détection de profil est relancée (`detecter_tout`), puis les règles locales sont réévaluées sur toutes les transactions du profilage (voir § 9).
+8. Retour à l'écran : lignes lues, créées, mises à jour, rejetées, nombre de liens réseau, au plus **30** erreurs détaillées, puis opérations transmises au profilage, opérations écartées, nouvelles alertes de profil et nouvelles alertes de règles locales (`imports.ts`, `renderResult`).
+9. Journal d'audit : une entrée `import_core_banking` par lot (objet `lot:<batch_id>`), qui reprend ces compteurs. Si le profilage échoue alors que le lot réseau est validé, l'entrée le dit et l'écran affiche une erreur ; réimporter le même fichier est sans risque (§ 5.2).
 
 ## 2. Format de fichier
 
@@ -75,6 +79,15 @@ Fonction : `import_accounts` (network.rs:644-749).
 | `opened_at` | `date_ouverture`, `ouverture` (network.rs:685-688) | Non | Texte (date) | **Aucune validation** : la valeur est stockée telle quelle. Vide → date du jour UTC `AAAA-MM-JJ` (network.rs:889-895). Format recommandé : `AAAA-MM-JJ`. | Tout texte | `2023-03-14` |
 | `status` | `statut` (network.rs:689) | Non | Texte | Normalisé puis sous-chaîne (network.rs:871-878) | Contient `clos` ou `ferme` (ex. `Fermé`, `clos`, `closed`) → `closed`. **Tout le reste** (vide, `actif`, `inactif`, `bloqué`, **`Clôturé`**) → `active`. | `actif`, `fermé` |
 
+Colonnes **facultatives**, lues uniquement pour le profilage comportemental (la base réseau ne les conserve pas) :
+
+| Nom canonique | Alias acceptés | Usage dans le profilage | Exemple |
+|---|---|---|---|
+| `city` | `ville`, `ville_domicile`, `localite` | Ville de domicile du dossier ; ville par défaut des opérations sans ville | `Cotonou` |
+| `profession` | `metier` | Informatif (fiche du dossier) | `Vendeur ambulant` |
+| `activity` | `activite`, `secteur_activite` | Informatif | `Vente de recharges téléphoniques` |
+| `monthly_income` | `revenu_mensuel`, `revenu_mensuel_declare`, `revenu` | Revenu mensuel déclaré, en FCFA entiers (même lecture que les montants, § 4.2). Sert à la catégorie de rattachement. Illisible → ligne rejetée `Revenu mensuel invalide : …` | `95000` |
+
 > Attention : `Clôturé` est normalisé en `cloture`, qui ne contient pas `clos` → le compte est enregistré **actif**. Utiliser `fermé` ou `closed`.
 > L'écran (imports.ts:16-22) n'affiche pas la colonne `status`, qui est pourtant lue.
 
@@ -104,6 +117,17 @@ Fonction : `import_transactions` (network.rs:751-856). Les contrôles d'une lign
 | `currency` | `devise` (network.rs:780) | Non | Texte | **Aucune validation** ; vide → `XOF` (network.rs:802-809) | Tout texte (`XOF` recommandé) | `XOF` |
 | `occurred_at` | `date_operation`, `date_transaction`, `date` (network.rs:781-784) | **Oui** — `Champ obligatoire absent : date_operation` | Texte (date-heure) | **Aucune validation à l'import** : stocké tel quel (network.rs:801). **Format requis en pratique : `AAAA-MM-JJ HH:MM:SS`** (voir § 4.4). | — | `2026-10-01 09:15:00` |
 | `status` | `statut` (network.rs:785) | Non | Texte | Normalisé puis sous-chaîne (network.rs:880-887) | Contient `annul` ou `revers` (ex. `annulée`, `reversed`) → `reversed`. **Tout le reste** (vide, `posted`, `validée`, `rejetée`…) → `posted`. | `posted`, `reversed` |
+
+Colonnes **facultatives**, lues uniquement pour le profilage comportemental (la base réseau ne les conserve pas). Elles sont contrôlées **avant** la création d'office des comptes inconnus : une ligne rejetée ne crée aucun compte.
+
+| Nom canonique | Alias acceptés | Valeurs | Absente ou vide | Valeur non reconnue |
+|---|---|---|---|---|
+| `operation_type` | `type_operation`, `nature_operation`, `type_op` | contient `depot` ou `versement` → dépôt ; `retrait` → retrait ; `virement` ou `transfert` → virement (accents ignorés : `dépôt espèces` est lu) | virement | ligne rejetée : `Type d'opération inconnu : …` |
+| `channel` | `canal` | contient `guichet` ou `agence` → guichet ; `mobile` → mobile ; `agent` ou `collecte` → agent | guichet | ligne rejetée : `Canal inconnu : …` |
+| `city` | `ville`, `lieu_operation` | texte libre | ville de domicile du dossier, sinon `Non renseignée` | — |
+| `counterparty_country` | `pays_contrepartie`, `pays_beneficiaire` | nom du pays (comparé aux listes GAFI sans tenir compte des accents ni de la casse) | aucun pays | — |
+
+Un dépôt ou un retrait en espèces n'a pas de second compte : **renseigner le compte du client à la fois en source et en destination** (c'est ce que fait `medji_transactions.csv`). Une telle ligne ne crée aucun lien réseau (E1 exclut les transferts d'un titulaire vers lui-même ; E2 et E3 exigent deux titulaires distincts).
 
 ### 4.2 Montants (`parse_amount`, network.rs:897-913)
 
@@ -201,7 +225,17 @@ Pour Excel, une cellule de type date est convertie par `to_string()` (network.rs
 
    Ces liens découlent de la lecture de `003_refresh_network_edges.sql:161-226` ; le compteur « Liens réseau » inclut aussi les liens des données de démonstration — **À vérifier par exécution**.
 
-Les numéros (`CF-9000xx`), NPI (`99900000xx`) et RCCM (`RCCM-FICTIF-000x`) ont été choisis pour ne pas entrer en collision avec les données de démonstration (`002_demo_seed.sql`, comptes `CP-…`, NPI `NPI-…`).
+### 6.1 Démonstration du profilage avec le vrai moteur : MEDJI Constant
+
+1. Importer `docs/exemples/medji_comptes.csv` dans « Nouveaux comptes ». Attendu : 1 ligne lue, 1 créée ; profilage : 0 opération transmise, 0 alerte (le dossier `imp-CF-914900` est créé et rattaché à la catégorie « Commerce, collecte quotidienne », la plus proche du revenu déclaré de 95 000 FCFA).
+2. Importer `docs/exemples/medji_transactions.csv` dans « Transactions de la journée ». Attendu : 25 lignes lues, 25 créées ; profilage : **25 opérations transmises, 0 écartée, 6 nouvelles alertes de profil** ; règles locales : selon les règles actives.
+3. Ouvrir **Profilage** : MEDJI Constant apparaît avec une baseline établie (17 opérations de mai 2025 à juillet 2026, seuil d'opération Q3 + 3 × IQR = 140 000 + 3 × 75 000 = 365 000 FCFA). Les alertes `depassement_cumul_jour` portent sur les dépôts du 18/09/2026 : aucun dépôt pris isolément (160 000 à 295 000 FCFA) ne dépasse 365 000 FCFA, mais le cumul du jour franchit ce seuil dès le deuxième dépôt (425 000 FCFA) et atteint 1 595 000 FCFA au septième.
+
+Pourquoi ce cas déclenche : le compte est ouvert le 10/02/2025, donc mai 2025 à juillet 2026 forment les mois 4 à 18 (fenêtre de baseline) et août-septembre 2026 les mois 19-20 (fenêtre évaluée) ; les montants de l'historique sont dispersés (IQR de 75 000 FCFA, non nul), sinon le moteur désactive la règle. Ce que ce jeu ne reproduit **pas** de l'alerte scénarisée `al-011` de l'écran Alertes (`desktop/src/data/mock.ts`) : les mandataires (le canevas ne les importe pas, § 8), et donc le motif « dépôts de mandataires distincts ». Le moteur produit une alerte comportementale de cumul journalier, pas une alerte « compte mule ».
+
+Test automatisé correspondant : `passerelle_profilage::tests::import_medji_produit_une_alerte_de_profil_par_le_moteur`, qui charge ces deux fichiers, les passe par le même chemin que la commande (import réseau → ingestion → détection → règles locales) sur des bases vides et vérifie les six alertes, puis qu'une réimportation n'en ajoute aucune.
+
+Les numéros (`CF-9000xx`, `CF-914900`), NPI (`99900000xx`) et RCCM (`RCCM-FICTIF-000x`) ont été choisis pour ne pas entrer en collision avec les données de démonstration (`002_demo_seed.sql`, comptes `CP-…`, NPI `NPI-…`).
 
 ## 7. Fichier d'erreurs volontaires
 
@@ -230,17 +264,45 @@ Résultat attendu : 4 lignes lues, 0 créée, 0 mise à jour, 4 rejetées, lot a
 8. **Pas de suppression ni de clôture implicite** : un compte absent d'un nouvel export n'est pas fermé.
 9. **Pas de contrôle source ≠ destination** ni de contrôle sur l'état du compte (un compte fermé peut recevoir une transaction importée).
 10. **Taille** : le fichier entier est chargé en mémoire et transmis en tableau JSON d'octets (import-api.ts:29-30) ; aucune limite n'est codée. Performance sur de gros fichiers — **À vérifier**.
-11. **Champs absents du canevas** : pas de canal, type d'opération (dépôt/retrait/virement), ville, mandataires, bénéficiaires effectifs ni dirigeants ; les tables `mandates` et `corporate_roles` (schema:28-63) ne sont alimentées par aucun import.
+11. **Champs absents du canevas** : mandataires, bénéficiaires effectifs et dirigeants ; les tables `mandates` et `corporate_roles` (schema:28-63) ne sont alimentées par aucun import. Le canal, le type d'opération, la ville et le pays de la contrepartie sont désormais des colonnes facultatives (§ 4.1), lues pour le profilage seulement.
 
 ---
 
-## 9. Limite actuelle importante : les transactions importées n'alimentent ni le profilage ni les règles locales
+## 9. Alimentation du profilage et des règles locales
 
-Constat à la lecture du code :
+Depuis le sprint 2 (exigence S06), chaque import réussi alimente aussi le profilage comportemental et les règles locales. Les modules restent indépendants : le module réseau ne connaît pas le profilage, le profilage ne lit pas la base réseau. La seule couture est `passerelle_profilage.rs`, appelée par la commande `import_core_banking_file`.
 
-- L'import écrit **uniquement** dans la base réseau `vigie-coop-network.sqlite` (lib.rs:491-494), tables `parties`, `accounts`, `transactions`, `core_import_*`, puis recalcule `network_edges` (network.rs:471).
-- Le moteur de profilage utilise une **base SQLite séparée**, `vigie-coop-profilage.sqlite` (lib.rs:506-512), dont le commentaire d'en-tête précise : « Base entièrement séparée des autres modules (identity, ppe, network) » (profilage.rs:38-40). Ses tables `profil_clients`, `profil_transactions`, etc. (`migrations/009_profilage_schema.sql`) n'ont pas les mêmes colonnes (`client_id`, `horodatage`, `canal`, `type_operation`, `ville`, `mois_relatif`).
-- La seule écriture dans `profil_transactions` trouvée dans le code est le **jeu de démonstration** `desktop/src-tauri/src/profilage/demo.rs:78`. Aucun appel de `network.rs` vers le profilage, et aucune passerelle `transactions` → `profil_transactions`.
-- La commande `evaluer_regles_locales` (lib.rs:401-411) évalue les règles locales sur `profilage.toutes_transactions()` (profilage.rs:1097-1120), qui lit `profil_transactions` : **les transactions importées ne sont donc pas évaluées par les règles locales**.
+### 9.1 Traduction d'un lot
 
-Conclusion : à ce jour, un fichier de transactions importé alimente **seulement le graphe réseau** (liens E1, E2, E3). Il ne déclenche ni profilage comportemental, ni alerte de profil, ni règle locale. Le texte de l'écran « Les contrôles et graphes sont recalculés après import local » (imports.ts:105) est donc vrai pour les graphes, mais trompeur pour les « contrôles ». Pour satisfaire pleinement S06/A06 en démonstration, il faudrait soit une passerelle vers `profil_transactions` (en complétant les champs manquants : canal, type d'opération, ville), soit reformuler ce texte. Constat fait par lecture statique ; il n'a pas été vérifié par exécution.
+| Donnée importée | Dans le profilage |
+|---|---|
+| Un compte (fichier de comptes, ou compte cité par une opération) | Un **dossier** `imp-<numéro de compte>` dans `profil_clients`, comme les deux dossiers de KOUASSI dans la démonstration. Nom : les mots en capitales en tête (`MEDJI`), prénoms : le reste (`Constant`) ; personne morale : raison sociale entière. L'identifiant du titulaire (NPI, pièce, RCCM) est enregistré pour le rapprochement d'identité, sauf pour un « Titulaire inconnu ». |
+| Date d'ouverture | `AAAA-MM-JJ` ou `JJ/MM/AAAA` ; illisible ou vide : date du jour. Détermine le mois relatif de chaque opération (baseline = mois 4 à 18, évaluation = mois 19 et suivants). Recalculé pour tout le dossier à chaque import : une date d'ouverture corrigée plus tard déplace aussi les opérations déjà reçues. |
+| Opération `depot` | Rattachée au compte **crédité** (destination), sans contrepartie. |
+| Opération `retrait` | Rattachée au compte **débité** (source), sans contrepartie. |
+| Opération `virement`, ou type absent | Rattachée au compte **débité** ; le compte crédité devient la contrepartie (bénéficiaire). Le versant crédit n'est pas profilé. |
+| Statut `reversed`, ou devise autre que `XOF`/`FCFA` | Non transmise (« écartée »). |
+| Date d'opération | Doit être ISO (`AAAA-MM-JJ HH:MM:SS`, `AAAA-MM-JJTHH:MM:SS`, sans secondes, ou date seule = minuit). Sinon l'opération est écartée du profilage (elle reste dans la base réseau). |
+| Montant | Entier FCFA issu de `parse_amount`, converti tel quel. |
+
+Une simple contrepartie (le compte d'un tiers qui reçoit un virement) n'ouvre pas de dossier. Un import de comptes crée un dossier pour chaque compte du fichier, même sans opération.
+
+### 9.2 Catégorie de rattachement
+
+- Revenu mensuel déclaré présent : catégorie de référence dont le montant médian est le plus proche (règle existante `categoriser_par_inscription`, la même que pour DIALLO dans la démonstration) ; un revenu importé plus tard remplace la catégorie.
+- Revenu absent : catégorie **provisoire** par type de personne, faute d'autre critère dans le canevas : personne physique → « Artisanat, volume modeste » (`cat-artisanat`), personne morale → « Commerce, volume moyen » (`cat-commerce-moyen`).
+- La catégorie n'entre dans aucun calcul de seuil : c'est un repère d'affichage tant que la baseline propre du client n'existe pas. **Règle à faire valider par la conformité.**
+
+### 9.3 Après l'ingestion
+
+1. `detecter_tout` recalcule baselines et alertes de **tous** les dossiers (démonstration comprise). Les seuils légaux absolus (espèces 20 M FCFA, juridictions GAFI) s'appliquent désormais dès la première opération, même sans baseline : un dossier tout juste importé n'y échappe plus.
+2. Les règles locales actives sont évaluées sur toutes les transactions du profilage.
+3. L'écran affiche le nombre de **nouvelles** alertes (différence avant/après) ; les alertes ont des identifiants déterministes, une réimportation n'en duplique aucune.
+
+### 9.4 Limites connues
+
+- **Doublons à la réimportation** : aucun (clé = numéro de compte pour les dossiers, référence pour les opérations ; mise à jour en place). En revanche une opération passée à `reversed` dans un export ultérieur n'est **pas retirée** du profilage, et une alerte déjà levée sur elle reste ouverte : à traiter par l'agent.
+- **Consolidation** : deux comptes d'un même titulaire restent deux dossiers jusqu'à ce qu'un agent confirme le rapprochement (`consolider_identites`) ; l'import ne fusionne jamais seul.
+- **Versant crédit des virements** : non profilé (un client qui reçoit de nombreux virements n'a pas de baseline sur ces entrées).
+- **Performance** : chaque import relance la détection complète et l'évaluation de toutes les règles sur toutes les transactions. Adapté au volume d'une Coopec ; non mesuré au delà de quelques milliers d'opérations.
+- Les mandataires ne sont pas importés (§ 8) : les scénarios « compte mule » qui en dépendent restent hors de portée de l'import.

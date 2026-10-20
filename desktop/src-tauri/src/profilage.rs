@@ -541,7 +541,11 @@ fn evaluer_transactions(transactions: &[TransactionLue], baseline: &Baseline) ->
 }
 
 fn detecter_reglementaire(connection: &Connection, client_id: &str) -> Result<Vec<AlerteDetectee>, String> {
-    let transactions = fetch_transactions(connection, client_id, 1, i64::MAX)?;
+    // Toute la profondeur du dossier, y compris une opération datée avant
+    // l'ouverture déclarée (mois relatif <= 0) : un compte importé sans sa
+    // fiche d'ouverture reçoit la date du jour, et un seuil légal absolu ne
+    // doit pas devenir aveugle à cause d'une date d'ouverture approximative.
+    let transactions = fetch_transactions(connection, client_id, i64::MIN, i64::MAX)?;
     let mut alertes = Vec::new();
     let mut cumuls_especes_jour: std::collections::HashMap<String, f64> = std::collections::HashMap::new();
 
@@ -589,7 +593,11 @@ fn detecter_reglementaire(connection: &Connection, client_id: &str) -> Result<Ve
 /// mois. Ne bloque jamais rien : elle déclenche la vigilance renforcée de
 /// l'article 29, à l'agent de statuer.
 fn detecter_juridictions_risque(connection: &Connection, client_id: &str) -> Result<Vec<AlerteDetectee>, String> {
-    let transactions = fetch_transactions(connection, client_id, 1, i64::MAX)?;
+    // Toute la profondeur du dossier, y compris une opération datée avant
+    // l'ouverture déclarée (mois relatif <= 0) : un compte importé sans sa
+    // fiche d'ouverture reçoit la date du jour, et un seuil légal absolu ne
+    // doit pas devenir aveugle à cause d'une date d'ouverture approximative.
+    let transactions = fetch_transactions(connection, client_id, i64::MIN, i64::MAX)?;
     let mut alertes = Vec::new();
 
     for t in &transactions {
@@ -1092,6 +1100,36 @@ impl ProfilageState {
         Ok(consolides)
     }
 
+    /// Verse dans le profilage les dossiers et opérations reçus d'un import
+    /// core banking. Idempotent : clé = identifiant du dossier pour les
+    /// clients, identifiant de l'opération pour les transactions ; réimporter
+    /// le même lot met à jour sans dupliquer. Tout ou rien (une transaction
+    /// SQLite) ; les lignes inexploitables sont écartées et listées dans le
+    /// bilan, sans faire échouer le reste. Ne relance PAS la détection : à
+    /// l'appelant d'appeler `detecter_tout`, comme après `appliquer_groupes`.
+    pub fn ingerer_import(
+        &self,
+        clients: &[ClientImporte],
+        transactions: &[TransactionImportee],
+    ) -> Result<BilanIngestion, String> {
+        let mut connection = self.connection.lock().map_err(lock_error)?;
+        let transaction = connection.transaction().map_err(db_error)?;
+        let bilan = ingerer_import_inner(&transaction, clients, transactions)?;
+        transaction.commit().map_err(db_error)?;
+        Ok(bilan)
+    }
+
+    /// Nombre d'alertes de profil enregistrées, toutes périodes confondues :
+    /// la différence avant/après un import donne les alertes qu'il a fait
+    /// naître (`detecter_tout` recompte aussi celles déjà connues).
+    pub fn nombre_alertes(&self) -> Result<usize, String> {
+        let connection = self.connection.lock().map_err(lock_error)?;
+        connection
+            .query_row("SELECT COUNT(*) FROM profil_alertes", [], |row| row.get::<_, i64>(0))
+            .map(|n| n as usize)
+            .map_err(db_error)
+    }
+
     /// Expose les transactions brutes pour un moteur externe (module de
     /// règles locales) sans lui donner accès à la base de profilage. Garde
     /// ce module et le module de règles indépendants l'un de l'autre :
@@ -1120,6 +1158,290 @@ impl ProfilageState {
             .map_err(db_error)?;
         Ok(rows)
     }
+}
+
+// --- Ingestion d'un import core banking ---------------------------------------
+//
+// Jusqu'ici, seules les données de démonstration (profilage/demo.rs)
+// alimentaient `profil_clients` et `profil_transactions` : un import réel ne
+// produisait donc aucune alerte de profil (exigence CIF S06). Les structures
+// ci-dessous sont volontairement neutres : ce module ne connaît pas le module
+// réseau, qui reçoit les fichiers. C'est la passerelle appelée par la
+// commande Tauri (passerelle_profilage.rs) qui traduit l'un vers l'autre,
+// comme `appliquer_groupes` pour le module identité.
+
+/// Catégorie provisoire d'un client importé sans revenu déclaré. Le seul
+/// critère disponible dans le canevas d'import est le type de personne :
+/// une personne morale est rattachée au commerce établi, une personne
+/// physique à l'activité de volume modeste. Choix documenté et provisoire
+/// (docs/IMPORT_CORE_BANKING.md) : la catégorie n'entre dans aucun calcul de
+/// seuil, elle sert de repère tant que la baseline propre du client n'existe
+/// pas, et cède la place au revenu déclaré dès qu'il est importé.
+const CATEGORIE_DEFAUT_PERSONNE_PHYSIQUE: &str = "cat-artisanat";
+const CATEGORIE_DEFAUT_PERSONNE_MORALE: &str = "cat-commerce-moyen";
+
+/// Un dossier (un compte et son titulaire) tel que reçu d'un import.
+#[derive(Debug, Clone)]
+pub struct ClientImporte {
+    /// Identifiant du dossier de profilage, stable d'un import à l'autre.
+    pub id: String,
+    pub nom: String,
+    pub prenoms: String,
+    /// Date d'ouverture du compte. Formats lus : AAAA-MM-JJ (éventuellement
+    /// suivi d'une heure) ou JJ/MM/AAAA. Illisible ou vide : date du jour.
+    pub date_ouverture_compte: String,
+    pub ville_domicile: Option<String>,
+    pub profession: Option<String>,
+    pub activite: Option<String>,
+    pub revenu_mensuel_declare: Option<f64>,
+    /// NPI, numéro de pièce ou RCCM : sert au rattachement par
+    /// `appliquer_groupes`, qui compare cette clé au NPI comme au numéro de
+    /// pièce.
+    pub identifiant_fort: Option<String>,
+    pub compte_numero: String,
+    pub personne_morale: bool,
+}
+
+/// Une opération rattachée à un dossier importé.
+#[derive(Debug, Clone)]
+pub struct TransactionImportee {
+    pub id: String,
+    pub client_id: String,
+    /// Formats lus : AAAA-MM-JJ HH:MM:SS, AAAA-MM-JJTHH:MM:SS, sans les
+    /// secondes, ou date seule (minuit). Toute autre forme est écartée.
+    pub horodatage: String,
+    /// 'guichet' | 'mobile' | 'agent'
+    pub canal: String,
+    /// 'depot' | 'retrait' | 'virement'
+    pub type_operation: String,
+    /// Montant entier en FCFA, converti en `f64` comme le reste du moteur.
+    pub montant: f64,
+    /// `None` : ville de domicile du dossier, à défaut « Non renseignée ».
+    pub ville: Option<String>,
+    pub compte_contrepartie: Option<String>,
+    pub pays_contrepartie: Option<String>,
+}
+
+#[derive(Debug, Default, Clone)]
+pub struct BilanIngestion {
+    pub clients_crees: usize,
+    pub clients_mis_a_jour: usize,
+    /// Opérations écrites (créées ou mises à jour) dans `profil_transactions`.
+    pub transactions_transmises: usize,
+    /// Opérations refusées par le profilage, avec le motif.
+    pub transactions_ecartees: Vec<(String, String)>,
+}
+
+/// Date AAAA-MM-JJ validée, depuis AAAA-MM-JJ[...] ou JJ/MM/AAAA.
+fn normaliser_date(valeur: &str) -> Option<String> {
+    let valeur = valeur.trim();
+    let (annee, mois, jour) = if valeur.len() >= 10 && valeur.as_bytes()[4] == b'-' && valeur.as_bytes()[7] == b'-' {
+        (valeur.get(0..4)?, valeur.get(5..7)?, valeur.get(8..10)?)
+    } else if valeur.len() >= 10 && valeur.as_bytes()[2] == b'/' && valeur.as_bytes()[5] == b'/' {
+        (valeur.get(6..10)?, valeur.get(3..5)?, valeur.get(0..2)?)
+    } else {
+        return None;
+    };
+    let annee: i32 = annee.parse().ok()?;
+    let mois: u32 = mois.parse().ok()?;
+    let jour: u32 = jour.parse().ok()?;
+    chrono::NaiveDate::from_ymd_opt(annee, mois, jour)?;
+    Some(format!("{annee:04}-{mois:02}-{jour:02}"))
+}
+
+/// Horodatage AAAA-MM-JJTHH:MM:SS validé : c'est le format que découpe le
+/// moteur (`TransactionLue::heure_decimale`), qui ne doit jamais recevoir
+/// une chaîne plus courte.
+fn normaliser_horodatage(valeur: &str) -> Option<String> {
+    let valeur = valeur.trim();
+    if valeur.len() < 10 || valeur.as_bytes()[4] != b'-' {
+        return None;
+    }
+    let date = normaliser_date(valeur.get(0..10)?)?;
+    let reste = valeur.get(10..)?.trim_start_matches(['T', ' ']);
+    if reste.is_empty() {
+        return Some(format!("{date}T00:00:00"));
+    }
+    let mut morceaux = reste.get(0..reste.len().min(8))?.split(':');
+    let heure: u32 = morceaux.next()?.parse().ok()?;
+    let minute: u32 = morceaux.next()?.parse().ok()?;
+    let seconde: u32 = morceaux.next().map(|s| s.parse().ok()).unwrap_or(Some(0))?;
+    if heure > 23 || minute > 59 || seconde > 59 {
+        return None;
+    }
+    Some(format!("{date}T{heure:02}:{minute:02}:{seconde:02}"))
+}
+
+fn texte_ou_rien(valeur: &Option<String>) -> Option<&str> {
+    valeur.as_deref().map(str::trim).filter(|v| !v.is_empty())
+}
+
+fn ingerer_import_inner(
+    connection: &Connection,
+    clients: &[ClientImporte],
+    transactions: &[TransactionImportee],
+) -> Result<BilanIngestion, String> {
+    let mut bilan = BilanIngestion::default();
+    let aujourdhui = chrono::Utc::now().date_naive().to_string();
+    let mut dossiers_touches: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+
+    for client in clients {
+        let date_ouverture =
+            normaliser_date(&client.date_ouverture_compte).unwrap_or_else(|| aujourdhui.clone());
+        let categorie = match client.revenu_mensuel_declare {
+            Some(revenu) => categoriser_par_inscription(connection, Some(revenu))?,
+            None => Some(
+                if client.personne_morale {
+                    CATEGORIE_DEFAUT_PERSONNE_MORALE
+                } else {
+                    CATEGORIE_DEFAUT_PERSONNE_PHYSIQUE
+                }
+                .to_string(),
+            ),
+        };
+        let existait: bool = connection
+            .query_row("SELECT EXISTS(SELECT 1 FROM profil_clients WHERE id = ?1)", [&client.id], |row| row.get(0))
+            .map_err(db_error)?;
+        // Les champs facultatifs absents d'un import ne doivent pas effacer
+        // ceux reçus par un import précédent (un fichier de transactions ne
+        // porte ni ville ni profession) : COALESCE garde l'existant.
+        connection
+            .execute(
+                "INSERT INTO profil_clients
+                    (id, nom, prenoms, date_ouverture_compte, ville_domicile, profession, activite,
+                     revenu_mensuel_declare, categorie_id, npi, compte_numero, date_derniere_maj)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, CURRENT_TIMESTAMP)
+                 ON CONFLICT(id) DO UPDATE SET
+                    nom = excluded.nom,
+                    prenoms = excluded.prenoms,
+                    date_ouverture_compte = excluded.date_ouverture_compte,
+                    ville_domicile = COALESCE(excluded.ville_domicile, profil_clients.ville_domicile),
+                    profession = COALESCE(excluded.profession, profil_clients.profession),
+                    activite = COALESCE(excluded.activite, profil_clients.activite),
+                    revenu_mensuel_declare = COALESCE(excluded.revenu_mensuel_declare, profil_clients.revenu_mensuel_declare),
+                    categorie_id = CASE
+                        WHEN excluded.revenu_mensuel_declare IS NOT NULL THEN excluded.categorie_id
+                        ELSE COALESCE(profil_clients.categorie_id, excluded.categorie_id)
+                    END,
+                    npi = COALESCE(excluded.npi, profil_clients.npi),
+                    compte_numero = excluded.compte_numero,
+                    date_derniere_maj = CURRENT_TIMESTAMP",
+                params![
+                    client.id,
+                    client.nom.trim(),
+                    client.prenoms.trim(),
+                    date_ouverture,
+                    texte_ou_rien(&client.ville_domicile),
+                    texte_ou_rien(&client.profession),
+                    texte_ou_rien(&client.activite),
+                    client.revenu_mensuel_declare,
+                    categorie,
+                    texte_ou_rien(&client.identifiant_fort),
+                    client.compte_numero,
+                ],
+            )
+            .map_err(db_error)?;
+        if existait {
+            bilan.clients_mis_a_jour += 1;
+        } else {
+            bilan.clients_crees += 1;
+        }
+        dossiers_touches.insert(client.id.clone());
+    }
+
+    for transaction in transactions {
+        let refus = |motif: String| (transaction.id.clone(), motif);
+        let Some(horodatage) = normaliser_horodatage(&transaction.horodatage) else {
+            bilan.transactions_ecartees.push(refus(format!(
+                "date d'opération illisible pour le profilage : {} (attendu AAAA-MM-JJ HH:MM:SS)",
+                transaction.horodatage
+            )));
+            continue;
+        };
+        if !matches!(transaction.type_operation.as_str(), "depot" | "retrait" | "virement") {
+            bilan.transactions_ecartees.push(refus(format!(
+                "type d'opération inconnu : {}",
+                transaction.type_operation
+            )));
+            continue;
+        }
+        if !(transaction.montant.is_finite() && transaction.montant > 0.0) {
+            bilan.transactions_ecartees.push(refus("montant non strictement positif".to_string()));
+            continue;
+        }
+        let dossier_connu: bool = connection
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM profil_clients WHERE id = ?1)",
+                [&transaction.client_id],
+                |row| row.get(0),
+            )
+            .map_err(db_error)?;
+        if !dossier_connu {
+            bilan.transactions_ecartees.push(refus(format!(
+                "dossier de profilage inconnu : {}",
+                transaction.client_id
+            )));
+            continue;
+        }
+        // Le mois relatif est recalculé plus bas pour tout le dossier : 0
+        // n'est qu'une valeur d'attente.
+        connection
+            .execute(
+                "INSERT INTO profil_transactions
+                    (id, client_id, horodatage, canal, type_operation, montant, ville, mois_relatif,
+                     compte_contrepartie, pays_contrepartie)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6,
+                         COALESCE(?7, (SELECT ville_domicile FROM profil_clients WHERE id = ?2), 'Non renseignée'),
+                         0, ?8, ?9)
+                 ON CONFLICT(id) DO UPDATE SET
+                    client_id = excluded.client_id,
+                    horodatage = excluded.horodatage,
+                    canal = excluded.canal,
+                    type_operation = excluded.type_operation,
+                    montant = excluded.montant,
+                    ville = excluded.ville,
+                    compte_contrepartie = excluded.compte_contrepartie,
+                    pays_contrepartie = excluded.pays_contrepartie",
+                params![
+                    transaction.id,
+                    transaction.client_id,
+                    horodatage,
+                    transaction.canal,
+                    transaction.type_operation,
+                    transaction.montant,
+                    texte_ou_rien(&transaction.ville),
+                    texte_ou_rien(&transaction.compte_contrepartie),
+                    texte_ou_rien(&transaction.pays_contrepartie),
+                ],
+            )
+            .map_err(db_error)?;
+        bilan.transactions_transmises += 1;
+        dossiers_touches.insert(transaction.client_id.clone());
+    }
+
+    // Mois relatif recalculé sur tout le dossier, pas seulement sur les
+    // lignes de ce lot : une date d'ouverture corrigée par un import de
+    // comptes ultérieur doit déplacer aussi les opérations déjà reçues entre
+    // fenêtre de baseline et fenêtre de test. Même formule que demo.rs.
+    for dossier in &dossiers_touches {
+        connection
+            .execute(
+                "UPDATE profil_transactions
+                    SET mois_relatif = (
+                        SELECT (CAST(substr(profil_transactions.horodatage, 1, 4) AS INTEGER)
+                                - CAST(substr(c.date_ouverture_compte, 1, 4) AS INTEGER)) * 12
+                             + (CAST(substr(profil_transactions.horodatage, 6, 2) AS INTEGER)
+                                - CAST(substr(c.date_ouverture_compte, 6, 2) AS INTEGER)) + 1
+                          FROM profil_clients c
+                         WHERE c.id = profil_transactions.client_id
+                    )
+                  WHERE client_id = ?1",
+                [dossier],
+            )
+            .map_err(db_error)?;
+    }
+
+    Ok(bilan)
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -1554,6 +1876,26 @@ fn detecter_tout_inner(connection: &Connection) -> Result<usize, String> {
             MOIS_FIN_BASELINE,
         )?);
 
+        // Seuils légaux absolus : ils s'appliquent dès la première opération,
+        // avec ou sans baseline. Évalués AVANT le test de baseline, sinon un
+        // client tout juste importé, sans historique, échapperait au seuil
+        // espèces et aux juridictions à risque.
+        for alerte in detecter_reglementaire(connection, client_id)? {
+            enregistrer_alerte(
+                connection,
+                client_id,
+                &alerte,
+                "reglementaire",
+                Some("Décision n°003/28-03-2024/CM/UMOA, art. 4"),
+            )?;
+            signales += 1;
+        }
+
+        for alerte in detecter_juridictions_risque(connection, client_id)? {
+            enregistrer_alerte(connection, client_id, &alerte, "reglementaire", Some("Loi 2024-01, art. 29"))?;
+            signales += 1;
+        }
+
         if train.is_empty() {
             // Aucune baseline exploitable : client trop récent. Il reste (ou
             // devient) catégorisé sur les seules informations d'inscription.
@@ -1598,21 +1940,6 @@ fn detecter_tout_inner(connection: &Connection) -> Result<usize, String> {
             }
         }
 
-        for alerte in detecter_reglementaire(connection, client_id)? {
-            enregistrer_alerte(
-                connection,
-                client_id,
-                &alerte,
-                "reglementaire",
-                Some("Décision n°003/28-03-2024/CM/UMOA, art. 4"),
-            )?;
-            signales += 1;
-        }
-
-        for alerte in detecter_juridictions_risque(connection, client_id)? {
-            enregistrer_alerte(connection, client_id, &alerte, "reglementaire", Some("Loi 2024-01, art. 29"))?;
-            signales += 1;
-        }
     }
 
     // Cumul journalier par personne : c'est cette passe qui ferme le

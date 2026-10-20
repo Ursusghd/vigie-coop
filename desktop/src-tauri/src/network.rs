@@ -133,6 +133,70 @@ pub struct CoreImportResult {
     pub rejected_rows: usize,
     pub projection_edge_count: usize,
     pub errors: Vec<CoreImportErrorView>,
+    /// Opérations versées au profilage comportemental par la passerelle
+    /// (passerelle_profilage.rs). Renseigné par la commande Tauri, 0 ici :
+    /// ce module ne connaît pas le profilage.
+    pub profilage_transactions_transmises: usize,
+    /// Opérations du lot non versées au profilage (annulées, date ou type
+    /// illisibles).
+    pub profilage_transactions_ecartees: usize,
+    /// Alertes de profil apparues après la détection relancée sur le lot.
+    pub alertes_profilage: usize,
+    /// Alertes de règles locales apparues après l'évaluation relancée.
+    pub alertes_regles_locales: usize,
+    /// Lignes acceptées du lot, relues pour la passerelle vers le profilage.
+    /// Jamais sérialisé vers l'écran.
+    #[serde(skip)]
+    pub lot: LotImporte,
+}
+
+/// Compte et titulaire tels qu'enregistrés par un import, avec les champs
+/// facultatifs du canevas que la base réseau ne conserve pas (ville,
+/// profession, activité, revenu) : ils ne servent qu'au profilage.
+#[derive(Debug, Clone, Default)]
+pub struct CompteImporte {
+    pub numero: String,
+    pub identifiant_titulaire: String,
+    pub nom_titulaire: String,
+    /// 'natural_person' | 'legal_entity'
+    pub type_personne: String,
+    pub date_ouverture: String,
+    /// Vrai pour un compte créé d'office par `ensure_account` (titulaire
+    /// « Titulaire inconnu ») : aucun fichier de comptes ne l'a décrit.
+    pub titulaire_inconnu: bool,
+    pub ville: Option<String>,
+    pub profession: Option<String>,
+    pub activite: Option<String>,
+    pub revenu_mensuel: Option<i64>,
+}
+
+/// Opération acceptée par un import de transactions.
+#[derive(Debug, Clone, Default)]
+pub struct OperationImportee {
+    pub reference: String,
+    pub compte_source: String,
+    pub compte_destination: String,
+    /// Entier en unités de la devise (FCFA), voir `parse_amount`.
+    pub montant: i64,
+    pub devise: String,
+    /// Tel que lu dans le fichier : non validé par ce module (§ 4.4 du canevas).
+    pub date_operation: String,
+    /// 'posted' | 'reversed'
+    pub statut: String,
+    /// 'depot' | 'retrait' | 'virement', `None` si la colonne est absente.
+    pub type_operation: Option<String>,
+    /// 'guichet' | 'mobile' | 'agent', `None` si la colonne est absente.
+    pub canal: Option<String>,
+    pub ville: Option<String>,
+    pub pays_contrepartie: Option<String>,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct LotImporte {
+    /// Import de comptes : les comptes du fichier. Import de transactions :
+    /// les comptes cités par les opérations acceptées, relus en base.
+    pub comptes: Vec<CompteImporte>,
+    pub operations: Vec<OperationImportee>,
 }
 
 pub struct NetworkState {
@@ -406,6 +470,7 @@ struct ImportCounters {
     inserted_rows: usize,
     updated_rows: usize,
     errors: Vec<CoreImportErrorView>,
+    lot: LotImporte,
 }
 
 fn import_core_file(
@@ -472,6 +537,11 @@ fn import_core_file(
     }
     transaction.commit().map_err(db_error)?;
 
+    let mut lot = std::mem::take(&mut counters.lot);
+    if matches!(kind, CoreImportKind::Transactions) {
+        lot.comptes = comptes_des_operations(connection, &lot.operations)?;
+    }
+
     let projection_edge_count = rebuild_projection(connection)?;
     let rejected_rows = counters.errors.len();
     let errors = if counters.errors.len() > 30 {
@@ -491,7 +561,55 @@ fn import_core_file(
         rejected_rows,
         projection_edge_count,
         errors,
+        profilage_transactions_transmises: 0,
+        profilage_transactions_ecartees: 0,
+        alertes_profilage: 0,
+        alertes_regles_locales: 0,
+        lot,
     })
+}
+
+/// Comptes cités par les opérations d'un lot, avec leur titulaire, relus en
+/// base après validation de l'import.
+fn comptes_des_operations(
+    connection: &Connection,
+    operations: &[OperationImportee],
+) -> Result<Vec<CompteImporte>, String> {
+    let mut numeros: Vec<&str> = operations
+        .iter()
+        .flat_map(|o| [o.compte_source.as_str(), o.compte_destination.as_str()])
+        .collect();
+    numeros.sort_unstable();
+    numeros.dedup();
+
+    let mut statement = connection
+        .prepare(
+            "SELECT a.account_number, p.national_identifier, p.display_name, p.party_type, a.opened_at
+               FROM accounts a
+               JOIN parties p ON p.id = a.owner_party_id
+              WHERE a.account_number = ?1",
+        )
+        .map_err(db_error)?;
+    let mut comptes = Vec::with_capacity(numeros.len());
+    for numero in numeros {
+        let compte = statement
+            .query_row([numero], |row| {
+                let identifiant: String = row.get(1)?;
+                Ok(CompteImporte {
+                    numero: row.get(0)?,
+                    titulaire_inconnu: identifiant.starts_with("UNKNOWN-"),
+                    identifiant_titulaire: identifiant,
+                    nom_titulaire: row.get(2)?,
+                    type_personne: row.get(3)?,
+                    date_ouverture: row.get(4)?,
+                    ..CompteImporte::default()
+                })
+            })
+            .optional()
+            .map_err(db_error)?;
+        comptes.extend(compte);
+    }
+    Ok(comptes)
 }
 
 fn parse_import_file(file_name: &str, bytes: &[u8]) -> Result<ParsedSheet, String> {
@@ -689,12 +807,22 @@ fn import_accounts(connection: &Connection, sheet: &ParsedSheet) -> Result<Impor
         &["opened_at", "date_ouverture", "ouverture"],
     );
     let status_idx = header_index(&sheet.headers, &["status", "statut"]);
+    // Colonnes facultatives, lues pour le seul profilage comportemental (la
+    // base réseau ne les conserve pas) : voir docs/IMPORT_CORE_BANKING.md § 3.
+    let city_idx = header_index(&sheet.headers, &["city", "ville", "ville_domicile", "localite"]);
+    let profession_idx = header_index(&sheet.headers, &["profession", "metier"]);
+    let activity_idx = header_index(&sheet.headers, &["activity", "activite", "secteur_activite"]);
+    let income_idx = header_index(
+        &sheet.headers,
+        &["monthly_income", "revenu_mensuel", "revenu_mensuel_declare", "revenu"],
+    );
 
     let mut counters = ImportCounters {
         total_rows: sheet.rows.len(),
         inserted_rows: 0,
         updated_rows: 0,
         errors: Vec::new(),
+        lot: LotImporte::default(),
     };
 
     for (offset, row) in sheet.rows.iter().enumerate() {
@@ -707,6 +835,27 @@ fn import_accounts(connection: &Connection, sheet: &ParsedSheet) -> Result<Impor
             let party_type = normalize_party_type(row_value(row, party_type_idx));
             let opened_at = normalized_date_or_today(row_value(row, opened_at_idx));
             let status = normalize_account_status(row_value(row, status_idx));
+            let monthly_income = match row_value(row, income_idx) {
+                "" => None,
+                value => Some(
+                    parse_amount(value).map_err(|_| format!("Revenu mensuel invalide : {value}"))?,
+                ),
+            };
+            let optional = |index: Option<usize>| {
+                Some(row_value(row, index).to_string()).filter(|value| !value.is_empty())
+            };
+            let compte = CompteImporte {
+                numero: account_number.clone(),
+                identifiant_titulaire: owner_identifier.clone(),
+                nom_titulaire: owner_name.clone(),
+                type_personne: party_type.to_string(),
+                date_ouverture: opened_at.clone(),
+                titulaire_inconnu: false,
+                ville: optional(city_idx),
+                profession: optional(profession_idx),
+                activite: optional(activity_idx),
+                revenu_mensuel: monthly_income,
+            };
             let party_id = stable_id("imp_party", &owner_identifier);
             let account_id = stable_id("imp_acc", &account_number);
             let existed = account_exists(connection, &account_number)?;
@@ -733,12 +882,18 @@ fn import_accounts(connection: &Connection, sheet: &ParsedSheet) -> Result<Impor
                     params![account_id, account_number, party_id, status, opened_at],
                 )
                 .map_err(db_error)?;
-            Ok::<bool, String>(existed)
+            Ok::<(bool, CompteImporte), String>((existed, compte))
         })();
 
         match result {
-            Ok(true) => counters.updated_rows += 1,
-            Ok(false) => counters.inserted_rows += 1,
+            Ok((existed, compte)) => {
+                if existed {
+                    counters.updated_rows += 1;
+                } else {
+                    counters.inserted_rows += 1;
+                }
+                counters.lot.comptes.push(compte);
+            }
             Err(message) => counters.errors.push(CoreImportErrorView {
                 row_number,
                 message,
@@ -785,12 +940,25 @@ fn import_transactions(
         &["occurred_at", "date_operation", "date_transaction", "date"],
     );
     let status_idx = header_index(&sheet.headers, &["status", "statut"]);
+    // Colonnes facultatives, lues pour le seul profilage comportemental (la
+    // base réseau ne les conserve pas) : voir docs/IMPORT_CORE_BANKING.md § 4.
+    let operation_type_idx = header_index(
+        &sheet.headers,
+        &["operation_type", "type_operation", "nature_operation", "type_op"],
+    );
+    let channel_idx = header_index(&sheet.headers, &["channel", "canal"]);
+    let city_idx = header_index(&sheet.headers, &["city", "ville", "lieu_operation"]);
+    let country_idx = header_index(
+        &sheet.headers,
+        &["counterparty_country", "pays_contrepartie", "pays_beneficiaire"],
+    );
 
     let mut counters = ImportCounters {
         total_rows: sheet.rows.len(),
         inserted_rows: 0,
         updated_rows: 0,
         errors: Vec::new(),
+        lot: LotImporte::default(),
     };
 
     for (offset, row) in sheet.rows.iter().enumerate() {
@@ -810,6 +978,26 @@ fn import_transactions(
                 }
             };
             let status = normalize_transaction_status(row_value(row, status_idx));
+            // Contrôlés avant `ensure_account` : une ligne rejetée ne doit
+            // créer aucun compte d'office.
+            let operation_type = normalize_operation_type(row_value(row, operation_type_idx))?;
+            let channel = normalize_channel(row_value(row, channel_idx))?;
+            let optional = |index: Option<usize>| {
+                Some(row_value(row, index).to_string()).filter(|value| !value.is_empty())
+            };
+            let operation = OperationImportee {
+                reference: reference.clone(),
+                compte_source: source_account.clone(),
+                compte_destination: destination_account.clone(),
+                montant: amount,
+                devise: currency.to_string(),
+                date_operation: occurred_at.clone(),
+                statut: status.to_string(),
+                type_operation: operation_type.map(str::to_string),
+                canal: channel.map(str::to_string),
+                ville: optional(city_idx),
+                pays_contrepartie: optional(country_idx),
+            };
             let source_account_id = ensure_account(connection, &source_account)?;
             let destination_account_id = ensure_account(connection, &destination_account)?;
             let transaction_id = stable_id("imp_tx", &reference);
@@ -840,12 +1028,18 @@ fn import_transactions(
                     ],
                 )
                 .map_err(db_error)?;
-            Ok::<bool, String>(existed)
+            Ok::<(bool, OperationImportee), String>((existed, operation))
         })();
 
         match result {
-            Ok(true) => counters.updated_rows += 1,
-            Ok(false) => counters.inserted_rows += 1,
+            Ok((existed, operation)) => {
+                if existed {
+                    counters.updated_rows += 1;
+                } else {
+                    counters.inserted_rows += 1;
+                }
+                counters.lot.operations.push(operation);
+            }
             Err(message) => counters.errors.push(CoreImportErrorView {
                 row_number,
                 message,
@@ -867,6 +1061,43 @@ fn normalize_party_type(value: &str) -> &'static str {
         "legal_entity"
     } else {
         "natural_person"
+    }
+}
+
+/// Type d'opération pour le profilage. Colonne absente ou vide : `None`
+/// (la passerelle retient alors un virement, seul sens connu du canevas
+/// historique). Valeur non reconnue : la ligne est rejetée plutôt que
+/// devinée, car un dépôt lu comme un virement échapperait au seuil espèces.
+fn normalize_operation_type(value: &str) -> Result<Option<&'static str>, String> {
+    let normalized = normalize_header(value);
+    if normalized.is_empty() {
+        Ok(None)
+    } else if normalized.contains("depot") || normalized.contains("versement") {
+        Ok(Some("depot"))
+    } else if normalized.contains("retrait") {
+        Ok(Some("retrait"))
+    } else if normalized.contains("virement") || normalized.contains("transfert") {
+        Ok(Some("virement"))
+    } else {
+        Err(format!(
+            "Type d'opération inconnu : {value} (attendu depot, retrait ou virement)"
+        ))
+    }
+}
+
+/// Canal de l'opération pour le profilage, même logique que le type.
+fn normalize_channel(value: &str) -> Result<Option<&'static str>, String> {
+    let normalized = normalize_header(value);
+    if normalized.is_empty() {
+        Ok(None)
+    } else if normalized.contains("guichet") || normalized.contains("agence") {
+        Ok(Some("guichet"))
+    } else if normalized.contains("mobile") {
+        Ok(Some("mobile"))
+    } else if normalized.contains("agent") || normalized.contains("collecte") {
+        Ok(Some("agent"))
+    } else {
+        Err(format!("Canal inconnu : {value} (attendu guichet, mobile ou agent)"))
     }
 }
 
