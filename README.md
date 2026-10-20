@@ -1096,10 +1096,11 @@ apparaît que si le téléphone est sur le Wi-Fi du poste au moment considéré
 - Ré-authentification obligatoire côté mobile avant d'ouvrir le détail
   d'une alerte (elle nomme un client) et avant toute disposition à effet
   réel.
-- Conservation et traçabilité : chaque décision (lecture, prise en charge,
-  disposition, réévaluation de seuil, fusion d'identité) est horodatée et
-  attribuée à un acteur nommé, **par appareil** (§10) : pas de vue
-  consolidée entre desktop et mobile aujourd'hui.
+- Traçabilité : sur le desktop, connexions, accusés de lecture, décisions,
+  imports et exports sont inscrits au journal d'audit en ajout seul
+  (`desktop/src-tauri/src/journal.rs`, écran « Journal d'audit »), au nom
+  de l'agent de la session, avec un chaînage SHA-256 vérifiable. Les
+  actions faites sur le mobile ne sont pas encore remontées (§10).
 - Export PDF réservé au rôle conformité, vérifié côté Rust, pas seulement
   côté interface.
 - **API réseau (§3)**, limitée aux sanctions, protégée par un jeton
@@ -1177,8 +1178,8 @@ effectivement les listes de prolifération.
 ## 15. Tests
 
 Suite de tests Rust (`cargo test`, exécutée depuis `desktop/src-tauri`) :
-**101 tests**, dont 2 ignorés par défaut (voir ci-dessous), couvrant
-notamment l'authentification et les rôles (S03), l'analyse des montants
+**107 tests**, dont 2 ignorés par défaut (voir ci-dessous), couvrant
+notamment l'authentification et les rôles (S03), le journal d'audit (S11), l'analyse des montants
 importés, le démarrage sans données de
 démonstration, le rapprochement de noms, la détection PPE
 et la propagation familiale, le profilage comportemental (baselines,

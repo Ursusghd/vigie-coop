@@ -87,6 +87,7 @@ pub struct SessionView {
 /// L'agent authentifié, tel que le voit une commande après [`AuthState::exiger`].
 #[derive(Debug, Clone)]
 pub struct Acteur {
+    pub identifiant: String,
     pub nom: String,
     pub role: Role,
 }
@@ -209,7 +210,11 @@ impl AuthState {
             return Err("Action non autorisée pour votre rôle".to_string());
         }
         session.derniere_activite = Instant::now();
-        Ok(Acteur { nom: session.vue.nom.clone(), role: session.vue.role })
+        Ok(Acteur {
+            identifiant: session.vue.identifiant.clone(),
+            nom: session.vue.nom.clone(),
+            role: session.vue.role,
+        })
     }
 
     pub fn exiger_conformite(&self) -> Result<Acteur, String> {

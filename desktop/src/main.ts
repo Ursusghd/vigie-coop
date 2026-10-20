@@ -34,6 +34,7 @@ import { renderDeclaration } from "./views/conformite/declaration";
 import { renderSanctions } from "./views/conformite/sanctions";
 import { renderRapprochements } from "./views/conformite/rapprochements";
 import { renderRapports } from "./views/conformite/rapports";
+import { renderJournal } from "./views/conformite/journal";
 import { renderImports } from "./views/conformite/imports";
 import { renderProfilage } from "./views/conformite/profilage";
 import { renderRegles } from "./views/conformite/regles";
@@ -70,6 +71,7 @@ const NAV_PAR_ROLE: Record<Role, NavItem[]> = {
     { path: "/regles", label: "Règles Coopec" },
     { path: "/imports", label: "Import données" },
     { path: "/rapports", label: "Rapports" },
+    { path: "/journal", label: "Journal d'audit" },
   ],
 };
 
@@ -204,6 +206,7 @@ function afficherApplication(session: Session) {
   registerRoute("/catalogue", renderCatalogue);
   registerRoute("/assistant", renderAssistant);
   registerRoute("/rapports", renderRapports);
+  registerRoute("/journal", renderJournal);
 
   // Routes front officer
   registerRoute("/front/tableau-bord", renderTableauBord);

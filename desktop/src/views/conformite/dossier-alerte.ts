@@ -1,4 +1,5 @@
 import { alertes } from "../../data/mock";
+import { accuserLectureAlerte } from "../../journal-api";
 import { clientParAlerteId, type Client, type Transaction } from "../../data/clients";
 import { alerteCourante, selectionnerClient } from "../../selection";
 import { navigate } from "../../router";
@@ -31,10 +32,24 @@ export function renderDossierAlerte(container: HTMLElement) {
 
   // Accusé de lecture : l'ouverture du dossier vaut prise de connaissance.
   // C'est ce qui rend la diligence démontrable au titre de l'article 19.
+  // Inscrit par le backend au journal d'audit (S11), au nom de l'agent de
+  // la session ; l'affichage suit ce que le journal a réellement retenu.
   if (!alerte.luePar) {
-    const maintenant = new Date().toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" });
-    alerte.luePar = `KOSSOU A. à ${maintenant}`;
-    message = `Lecture enregistrée à ${maintenant}, portée au journal du dossier.`;
+    accuserLectureAlerte(alerte.id)
+      .then((entree) => {
+        const heure = new Date(entree.horodatage).toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" });
+        alerte.luePar = `${entree.nom} à ${heure}`;
+        message = `Lecture enregistrée à ${heure} au journal d'audit.`;
+      })
+      .catch((erreur) => {
+        message = `Accusé de lecture non enregistré : ${String(erreur)}`;
+      })
+      // L'agent a pu changer d'écran entre-temps : ne repeindre que si ce
+      // dossier est encore affiché.
+      .finally(() => {
+        const eyebrow = container.querySelector(".investigation-header .content__eyebrow")?.textContent ?? "";
+        if (eyebrow.includes(alerte.id.toUpperCase())) repeindre();
+      });
   }
 
   function repeindre() {
