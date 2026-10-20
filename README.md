@@ -1176,7 +1176,9 @@ effectivement les listes de prolifération.
 ## 15. Tests
 
 Suite de tests Rust (`cargo test`, exécutée depuis `desktop/src-tauri`) :
-**75 tests**, couvrant notamment le rapprochement de noms, la détection PPE
+**90 tests**, dont 2 ignorés par défaut (voir ci-dessous), couvrant
+notamment l'analyse des montants importés, le démarrage sans données de
+démonstration, le rapprochement de noms, la détection PPE
 et la propagation familiale, le profilage comportemental (baselines,
 consolidation, virements internes, juridictions à risque, résistance à la
 dérive de migration), les règles locales, la cohérence du catalogue de
