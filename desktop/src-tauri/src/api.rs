@@ -2,7 +2,7 @@ use crate::identity::IdentityState;
 use crate::profilage::ProfilageState;
 use crate::regles::ReglesState;
 use axum::extract::{Request, State};
-use axum::http::{Method, StatusCode};
+use axum::http::{header, HeaderValue, Method, StatusCode};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Json, Response};
 use axum::routing::get;
@@ -230,12 +230,16 @@ async fn exiger_jeton(State(etat): State<ApiState>, request: Request, next: Next
     // Verrou relâché avant `next.run(...).await` : le garde ne traverse
     // jamais un point d'attente.
     let accepte = etat.jeton.read().map(|verificateur| verificateur.accepte(fourni)).unwrap_or(false);
-    if accepte {
+    let mut reponse = if accepte {
         next.run(request).await
     } else {
         (StatusCode::UNAUTHORIZED, Json(ErreurApi { erreur: "Jeton d'appairage manquant ou invalide.".to_string() }))
             .into_response()
-    }
+    };
+    // Les réponses nomment des clients sous soupçon : aucun cache (navigateur,
+    // proxy) ne doit les conserver.
+    reponse.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    reponse
 }
 
 #[derive(Debug, Serialize)]

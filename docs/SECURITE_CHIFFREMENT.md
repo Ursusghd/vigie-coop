@@ -24,8 +24,9 @@
 
 État Sprint 2 (branche `sprint2/s02-s04-api`) : M1 fait en version
 minimale (variable d'environnement au lieu d'une bascule à l'écran), M2
-fait pour le jeton en temps constant et le CORS restreint (pas encore pour
-`no-store` ni le Service Worker), M5 fait pour la rotation (pas pour le
+fait (jeton en temps constant, CORS restreint, en-tête
+`Cache-Control: no-store` sur toutes les réponses de l'API, Service Worker
+qui exclut `/api/` du cache depuis le Sprint 1, `mobile/public/sw.js:34`), M5 fait pour la rotation (pas pour le
 coffre de l'OS). Détail : `docs/API.md` §4 et §5.
 
 Les trois mesures les plus urgentes : (1) écoute de l'API restreinte à
