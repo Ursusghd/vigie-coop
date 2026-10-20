@@ -75,8 +75,20 @@ interface SanctionApi {
   detecteLe: string;
 }
 
+/** Lit un horodatage du poste. SQLite (CURRENT_TIMESTAMP) écrit
+ * « AAAA-MM-JJ HH:MM:SS » en UTC, sans fuseau ; or `new Date()` lit une
+ * date-heure sans fuseau comme une heure LOCALE, ce qui décalerait
+ * l'échéance de 24 h du décalage horaire du téléphone. Sans fuseau
+ * explicite, on ajoute donc « Z » ; un horodatage qui en porte déjà un
+ * (Z ou ±HH:MM) est lu tel quel. */
+function dateUtcDuPoste(horodatage: string): Date {
+  const iso = horodatage.trim().replace(" ", "T");
+  const avecFuseau = /(Z|[+-]\d{2}:?\d{2})$/i.test(iso);
+  return new Date(avecFuseau ? iso : `${iso}Z`);
+}
+
 function minutesDepuis(horodatage: string): number {
-  const date = new Date(horodatage.includes("T") ? horodatage : horodatage.replace(" ", "T"));
+  const date = dateUtcDuPoste(horodatage);
   if (Number.isNaN(date.getTime())) return 0;
   return Math.max(0, Math.round((Date.now() - date.getTime()) / 60000));
 }

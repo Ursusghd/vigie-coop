@@ -2,7 +2,9 @@
 // retélécharger les ressources à chaque ouverture. L'agent paie sa connexion,
 // une application qui se recharge sans cesse lui coûte de l'argent.
 
-const VERSION = "vigie-coop-mobile-v1";
+// v2 : purge des caches v1, qui ont pu stocker des réponses de l'API
+// (correspondances de sanctions nominatives) avant l'exclusion ci-dessous.
+const VERSION = "vigie-coop-mobile-v2";
 const COQUE = ["/", "/index.html", "/manifest.webmanifest", "/icone.svg"];
 
 self.addEventListener("install", (e) => {
@@ -20,8 +22,16 @@ self.addEventListener("activate", (e) => {
 
 // Le réseau d'abord : les alertes doivent être fraîches. Le cache ne sert que
 // de secours, pour que l'application s'ouvre malgré une coupure.
+//
+// Les appels à l'API du poste (/api/…) et toute requête vers une autre
+// origine (le poste de conformité en est une) ne passent JAMAIS par le
+// cache : ils portent des données de sanctions nominatives protégées par
+// jeton, qui n'ont pas à rester en clair dans le stockage du téléphone.
+// Sans respondWith, le navigateur les envoie directement au réseau.
 self.addEventListener("fetch", (e) => {
   if (e.request.method !== "GET") return;
+  const url = new URL(e.request.url);
+  if (url.origin !== self.location.origin || url.pathname.startsWith("/api/")) return;
   e.respondWith(
     fetch(e.request)
       .then((reponse) => {
