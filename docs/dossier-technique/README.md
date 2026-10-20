@@ -39,6 +39,6 @@ Aucun programme n'a été exécuté pour établir ce dossier (ni l'application n
 
 ## Trois constats majeurs à retenir
 
-1. **Rôles sans session serveur** : le rôle (`actor.role`) est fourni par le frontend, qui l'a lu dans `sessionStorage` après une connexion contre deux comptes codés en dur (`desktop/src/auth.ts:11-14`). Le backend compare cette chaîne sans la vérifier (`desktop/src-tauri/src/reports.rs:59`, `network.rs:191`, `lib.rs:166`, `lib.rs:444`). Le README affirme le contraire (`README.md:878-880`).
+1. **Rôles : corrigé au Sprint 2 (S03) pour le desktop.** Comptes hachés en base et session tenues par Rust (`desktop/src-tauri/src/auth.rs`) ; toutes les commandes métier exigent une session et un rôle (`docs/API.md` §7). Reste à traiter : la ré-authentification du mobile, encore vérifiée côté client (`mobile/src/auth.ts:50-51`).
 2. **Import core banking sans effet sur la détection** : les transactions importées vont dans la base réseau (`network.rs:818`), alors que le profilage et les règles locales ne lisent que `profil_transactions`, alimentée uniquement par le jeu de démonstration (`profilage/demo.rs:78`, `lib.rs:404-411`).
 3. **Alerte de démonstration factice** : l'alerte MEDJI Constant `al-011`, fil rouge de la démo, est codée en dur dans `desktop/src/data/mock.ts:26-45`, elle n'est pas produite par un moteur de détection.

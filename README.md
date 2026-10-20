@@ -1090,8 +1090,9 @@ apparaît que si le téléphone est sur le Wi-Fi du poste au moment considéré
 ## 13. Sécurité
 
 - Authentification par rôle (`front` ou `conformite`), vérifiée côté
-  backend sur chaque commande sensible : le frontend seul ne suffit jamais
-  à autoriser une action.
+  backend sur chaque commande (`desktop/src-tauri/src/auth.rs`) : comptes
+  hachés en base, session tenue par Rust, rôle exigé par commande listé
+  dans `docs/API.md` §7. Le frontend ne transmet ni nom ni rôle.
 - Ré-authentification obligatoire côté mobile avant d'ouvrir le détail
   d'une alerte (elle nomme un client) et avant toute disposition à effet
   réel.
@@ -1176,8 +1177,9 @@ effectivement les listes de prolifération.
 ## 15. Tests
 
 Suite de tests Rust (`cargo test`, exécutée depuis `desktop/src-tauri`) :
-**90 tests**, dont 2 ignorés par défaut (voir ci-dessous), couvrant
-notamment l'analyse des montants importés, le démarrage sans données de
+**101 tests**, dont 2 ignorés par défaut (voir ci-dessous), couvrant
+notamment l'authentification et les rôles (S03), l'analyse des montants
+importés, le démarrage sans données de
 démonstration, le rapprochement de noms, la détection PPE
 et la propagation familiale, le profilage comportemental (baselines,
 consolidation, virements internes, juridictions à risque, résistance à la

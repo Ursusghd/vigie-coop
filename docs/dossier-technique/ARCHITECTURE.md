@@ -23,7 +23,7 @@ Les deux utilisateurs prévus sont le **front officer** (rôle `front`) et l'**a
 ```mermaid
 flowchart TB
     subgraph Poste["Poste de conformité (Windows) - application Tauri 2"]
-        FE["Frontend TypeScript (WebView)<br/>desktop/src/<br/>auth.ts : comptes de démo en dur<br/>data/mock.ts, data/clients.ts : données factices"]
+        FE["Frontend TypeScript (WebView)<br/>desktop/src/<br/>auth.ts : copie d'affichage de la session<br/>data/mock.ts, data/clients.ts : données factices"]
         subgraph BE["Backend Rust - desktop/src-tauri/src/"]
             LIB["lib.rs<br/>49 commandes Tauri<br/>orchestration inter-modules"]
             NET["network.rs<br/>graphe + import core banking"]
@@ -41,7 +41,7 @@ flowchart TB
         DBP[("vigie-coop-profilage.sqlite")]
         DBR[("vigie-coop-regles.sqlite")]
         FILES["Fichiers : api-token.txt,<br/>assistant.yaml, PDF exportés"]
-        FE <-- "invoke() IPC<br/>actor.role fourni par le front" --> LIB
+        FE <-- "invoke() IPC<br/>session et rôle tenus par Rust (auth.rs)" --> LIB
         LIB --> NET & ID & PPE & PROF & REG & CAT & PDF & AST
         NET --> DBN
         ID --> DBI
@@ -120,7 +120,7 @@ Le tableau décrit ce que le code fait réellement, étape par étape.
 
 | Étape | Ce que fait le code | Preuve |
 |---|---|---|
-| 1. Import | L'écran `/imports` envoie le fichier en octets à `import_core_banking_file`. Le backend vérifie `actor.role == "conformite"`, lit le CSV ou l'Excel, insère dans `parties`/`accounts` ou dans `transactions` de la base **réseau**, puis journalise le lot dans `core_import_batches` (`imported_by`) avec les erreurs ligne par ligne | `lib.rs:66-75`, `network.rs:184-197`, `network.rs:409-470`, `network.rs:818`, `migrations/001_network_schema.sql:125-138` |
+| 1. Import | L'écran `/imports` envoie le fichier en octets à `import_core_banking_file`. Le backend exige une session de conformité (`auth.rs`, `AuthState::exiger`), lit le CSV ou l'Excel, insère dans `parties`/`accounts` ou dans `transactions` de la base **réseau**, puis journalise le lot dans `core_import_batches` (`imported_by`) avec les erreurs ligne par ligne | `lib.rs:66-75`, `network.rs:184-197`, `network.rs:409-470`, `network.rs:818`, `migrations/001_network_schema.sql:125-138` |
 | 2. Détection | `detect_profils` (`lib.rs:266-269`) et `evaluer_regles_locales` (`lib.rs:404-411`) ne lisent que `profil_transactions` (base profilage). Cette table n'est alimentée **que** par `profilage/demo.rs:78`. **[Écart]** Une transaction importée à l'étape 1 n'est donc vue ni par le profilage ni par les règles locales : elle n'alimente que le graphe réseau et le contexte de l'assistant | `grep profil_transactions` : seules écritures dans `profilage/demo.rs:78` |
 | 3. Alerte | La file `/alertes` assemble trois sources : les alertes de démonstration codées en dur (`desktop/src/views/alertes.ts:1`, `:54`, données de `desktop/src/data/mock.ts`), les alertes de profilage (`alertes.ts:76`) et celles des règles locales (`alertes.ts:95`). Les correspondances de sanctions n'y figurent pas : elles ont leur écran `/sanctions` | `desktop/src/views/alertes.ts:1-7` |
 | 4. Dossier | `dossier-alerte.ts` ne lit que les données factices (`desktop/src/views/conformite/dossier-alerte.ts:1-2`). L'« accusé de lecture art. 19 » modifie l'objet en mémoire avec un nom codé en dur `KOSSOU A.` (`dossier-alerte.ts:32-37`) : rien n'est persisté | idem |
@@ -160,7 +160,7 @@ Le fichier fixe un matériel cible : 2 cœurs à 2 GHz, 4 Go de RAM dont 1 Go al
 ### Constats vérifiés dans le code
 
 **(a) Rôles transmis par le frontend, sans session serveur.** **[Vérifié code]**
-La connexion se fait contre deux comptes codés en dur, avec le mot de passe `demo` (`desktop/src/auth.ts:11-14`). La session est stockée dans `sessionStorage` (`auth.ts:22-23`). Chaque appel sensible transmet ensuite `actor: { nom, role }` lu dans cette session (`desktop/src/report-api.ts:40`, `desktop/src/import-api.ts:32`). Côté Rust, `ReportActor` / `CoreImportActor` / `AssistantActor` sont désérialisés depuis l'appel IPC (`reports.rs:12-15`, `network.rs:104-107`, `assistant/mod.rs:65-67`) et comparés à la chaîne `"conformite"` (`reports.rs:59`, `network.rs:191`, `fiche_analyse.rs:74`, `declaration_soupcon.rs:422`, `lib.rs:166`, `lib.rs:444`, `assistant/mod.rs:495`). Le backend n'a ni session, ni jeton, ni secret côté serveur : tout code qui s'exécute dans la WebView peut se déclarer `conformite`. Plusieurs commandes de décision ne vérifient même pas de rôle et reçoivent le nom du décideur en texte libre : `decide_sanctions_match` (`decide_par`, `lib.rs:134-141`), `approuver_ppe_statut` / `rejeter_ppe_statut` (`lib.rs:246-264`), `decide_identity_reconciliation` (`lib.rs:193-199`), `creer_regle_locale` (`acteur`, `lib.rs:360-366`), `decider_reevaluation` (`lib.rs:332-339`). Le mobile a un seul compte, et son code de ré-authentification est le mot de passe `demo`, comparé côté client (`mobile/src/auth.ts:8`, `mobile/src/auth.ts:50-51`).
+La connexion est vérifiée par le backend Rust (`desktop/src-tauri/src/auth.rs`, exigence S03). Les comptes sont dans `vigie-coop-auth.sqlite` (migration `014_auth_schema.sql`), avec une empreinte PBKDF2-HMAC-SHA256 du mot de passe (600 000 itérations, sel aléatoire, comparaison en temps constant par `ring`) ; cinq échecs bloquent le compte une minute. La session est tenue en mémoire par Rust : le frontend n'en garde qu'une copie d'affichage (`desktop/src/auth.ts`) et ne transmet plus ni nom ni rôle. Chaque commande métier appelle `AuthState::exiger`, qui refuse l'appel sans session, avec une session verrouillée (écran de veille, `verrouillage.ts`) ou expirée (30 min sans commande), ou avec un rôle insuffisant ; le nom tracé dans `decide_par`, `valide_par`, `cree_par` et `imported_by` est celui de la session. Le rôle exigé par commande est listé dans `docs/API.md` §7. Reste hors de ce contrôle : le mobile, dont la ré-authentification compare encore le mot de passe `demo` côté client (`mobile/src/auth.ts:50-51`).
 
 **(b) Les transactions importées n'alimentent pas `profil_transactions`.** **[Vérifié code]**
 L'import écrit dans `transactions` de la base réseau (`network.rs:818`). `profil_transactions` n'est écrite que par `profilage/demo.rs:78`. Le profilage la lit (`profilage.rs:353`, `:1100`, `:1326`) et les règles locales aussi, via `toutes_transactions` (`profilage.rs:1097`, `lib.rs:409`). En pratique, sur des données réelles importées, le profilage comportemental et les règles locales ne produisent aucune alerte.
