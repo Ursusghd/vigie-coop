@@ -166,6 +166,26 @@ schéma de comptes mules, détaillé au §12) :
    comportementale (montants, horaires, villes habituelles) et l'alerte de
    cumul consolidé sur ses deux comptes.
 
+**Démonstration avec le vrai moteur.** L'alerte `al-011` ci-dessus est
+scénarisée (écrite dans `desktop/src/data/mock.ts`). Pour montrer une
+alerte MEDJI réellement produite par le moteur de profilage :
+
+1. Onglet **Import données** : importer `docs/exemples/medji_comptes.csv`
+   dans « Nouveaux comptes », puis `docs/exemples/medji_transactions.csv`
+   dans « Transactions de la journée ». Le second import doit indiquer
+   25 opérations transmises au profilage et 6 nouvelles alertes de profil.
+2. Onglet **Profilage** : ouvrir **MEDJI Constant** (compte `CF-914900`) :
+   baseline établie sur 15 mois d'historique, seuil de 365 000 FCFA par
+   opération, et alertes « Cumul journalier hors baseline » sur les sept
+   dépôts du 18/09/2026, tous sous ce seuil pris isolément (1 595 000 FCFA
+   cumulés).
+3. Onglet **Alertes** : les mêmes alertes figurent dans la file (source
+   profilage), à côté de `al-011`. Différence à annoncer : le moteur ne
+   connaît pas les mandataires (non importés), son motif est le cumul du
+   jour rapporté à la baseline, pas « dépôts de mandataires distincts ».
+
+Détails et calcul : `docs/IMPORT_CORE_BANKING.md` §6.1.
+
 Note de présentation du projet : `Note_presentation_projet.pdf`, à la
 racine du dépôt.
 
@@ -1178,9 +1198,10 @@ effectivement les listes de prolifération.
 ## 15. Tests
 
 Suite de tests Rust (`cargo test`, exécutée depuis `desktop/src-tauri`) :
-**112 tests**, dont 2 ignorés par défaut (voir ci-dessous), couvrant
+**117 tests**, dont 2 ignorés par défaut (voir ci-dessous), couvrant
 notamment l'authentification et les rôles (S03), le journal d'audit (S11), l'analyse des montants
-importés, le démarrage sans données de
+importés, la passerelle import → profilage → règles locales (S06, dont le
+jeu d'exemple MEDJI qui doit produire une alerte réelle, S13), le démarrage sans données de
 démonstration, le rapprochement de noms, la détection PPE
 et la propagation familiale, le profilage comportemental (baselines,
 consolidation, virements internes, juridictions à risque, résistance à la

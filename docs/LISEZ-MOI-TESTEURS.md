@@ -34,6 +34,24 @@ sont communiqués avec ce fichier par l'équipe ; ils sont aussi listés dans
 4. Onglets **Sanctions**, **Rapprochements**, **Règles Coopec**,
    **Catalogue** : écrans branchés sur le moteur.
 
+### Démonstration avec le vrai moteur
+
+L'alerte MEDJI de l'étape 2 est scénarisée. Pour obtenir une alerte MEDJI
+réellement calculée par le moteur de profilage (fichiers fournis dans le
+dépôt, dossier `docs/exemples/`, ou joints à ce fichier par l'équipe) :
+
+1. Onglet **Import données** : importer `medji_comptes.csv` dans
+   « Nouveaux comptes », puis `medji_transactions.csv` dans « Transactions
+   de la journée ». Résultat attendu du second import : 25 opérations
+   transmises au profilage, 6 nouvelles alertes de profil.
+2. Onglet **Profilage** : ouvrir **MEDJI Constant** ; les alertes
+   « Cumul journalier hors baseline » portent sur sept dépôts du
+   18/09/2026, chacun sous le seuil habituel du client, mais dont le cumul
+   le dépasse largement.
+3. Onglet **Alertes** : ces alertes figurent aussi dans la file, à côté de
+   l'alerte scénarisée. Réimporter les mêmes fichiers ne crée aucun
+   doublon (0 nouvelle alerte).
+
 ## 4. À savoir
 
 - L'écran **Assistant** (IA locale) affiche un message d'indisponibilité si

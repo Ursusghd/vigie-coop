@@ -18,6 +18,14 @@ export interface CoreImportResult {
   rejectedRows: number;
   projectionEdgeCount: number;
   errors: CoreImportError[];
+  /** Opérations versées au profilage comportemental après l'import. */
+  profilageTransactionsTransmises: number;
+  /** Opérations non versées au profilage (annulées, autre devise, date illisible). */
+  profilageTransactionsEcartees: number;
+  /** Alertes de profil nées de la détection relancée après l'import. */
+  alertesProfilage: number;
+  /** Alertes de règles locales nées de l'évaluation relancée après l'import. */
+  alertesReglesLocales: number;
 }
 
 export async function importerFichierCore(
