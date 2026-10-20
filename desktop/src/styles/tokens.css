@@ -30,8 +30,15 @@
   --warning-100: #ffe7bd;
   --warning-50: #fff8ec;
   --danger-800: #8f1d21;
+  --danger-700: #b91c1c;
+  --danger-600: #dc2626;
+  --danger-200: #fecaca;
   --danger-100: #ffd8d8;
   --danger-50: #fff3f3;
+
+  /* Voyants de la barre d'état : lus sur le fond --accent-950. */
+  --statusbar-ok: #3fb27f;
+  --statusbar-alerte: #ffd9a8;
 
   /* --- Neutres bleus : l'interface générale reste bleu + blanc. --- */
   --gray-950: var(--accent-950);
@@ -45,6 +52,16 @@
   --white: #ffffff;
   --surface: #ffffff;
   --surface-raised: #ffffff;
+  /* Point de départ, totalement transparent, du fondu du pied d'action. */
+  --surface-fondu: rgba(251, 252, 253, 0);
+
+  /* --- Voiles translucides ---
+     Clairs : posés sur les fonds bleu nuit (barre latérale, filtre actif,
+     bulle de l'utilisateur). Sombre : arrière-plan des fenêtres modales. */
+  --voile-clair-survol: rgba(255, 255, 255, 0.08);
+  --voile-clair-separateur: rgba(255, 255, 255, 0.18);
+  --voile-clair-pastille: rgba(255, 255, 255, 0.22);
+  --voile-modal: rgba(6, 26, 58, 0.55);
 
   /* --- Typographie --- */
   --font-text: "Inter", -apple-system, "Segoe UI", sans-serif;
