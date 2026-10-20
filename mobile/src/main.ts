@@ -163,8 +163,8 @@ function ecranFile(session: Session, statutSync: "inconnu" | "direct" | "local" 
 }
 
 // --- Réglages du poste de conformité ------------------------------------------
-// Adresse et jeton d'appairage (affiché au démarrage du desktop, dans
-// <répertoire de données>/api-token.txt) : sans les deux, aucune donnée en
+// Adresse et jeton d'appairage (stocké dans <répertoire de données>/api-token.txt ;
+// le desktop journalise seulement le chemin de ce fichier au démarrage) : sans les deux, aucune donnée en
 // direct, et c'est volontaire, voir desktop/src-tauri/src/api.rs.
 
 function ecranReglagesPoste(session: Session) {
@@ -174,7 +174,7 @@ function ecranReglagesPoste(session: Session) {
     <form class="feuille" id="f">
       <div class="feuille__titre">Poste de conformité</div>
       <p class="feuille__texte">
-        Reçoit en direct les correspondances de sanctions détectées sur le poste, tant que l'adresse saisie reste joignable (Wi-Fi de l'agence, ou toute exposition mise en place par l'institution). Le jeton s'affiche au démarrage du desktop.
+        Reçoit en direct les correspondances de sanctions détectées sur le poste, tant que l'adresse saisie reste joignable (Wi-Fi de l'agence, ou toute exposition mise en place par l'institution). Le jeton se trouve dans le fichier api-token.txt du répertoire de données du desktop, dont le chemin est indiqué dans les journaux au démarrage.
       </p>
       <label class="champ" for="adresse">Adresse du poste</label>
       <input class="saisie" id="adresse" placeholder="http://192.168.1.x:4737" value="${echapper(adressePosteEnregistree())}" />

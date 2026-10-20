@@ -187,9 +187,11 @@ sécurité.
 Que le réseau soit local ou étendu, **toute machine qui atteint le port
 peut techniquement essayer d'appeler l'API** : c'est pourquoi chaque
 requête doit porter un jeton d'appairage (en-tête `x-vigie-token`), généré
-au premier démarrage, affiché dans les journaux du desktop et conservé dans
-`<répertoire de données>/api-token.txt`. Sans ce jeton, l'API renvoie
-`401 Unauthorized` sur toutes les routes sauf `/api/sante`. Voir §13 pour ce
+au premier démarrage et conservé dans `<répertoire de données>/api-token.txt`.
+Le jeton lui-même n'est jamais affiché : les journaux du desktop indiquent
+seulement, au démarrage, le chemin du fichier qui le contient. Seule la route
+`/api/sanctions` exige ce jeton (sans lui : `401 Unauthorized`) ;
+`/api/sante` reste publique, et une route inconnue renvoie `404 Not Found`. Voir §13 pour ce
 que ce mécanisme couvre et ne couvre pas, en particulier si l'API est
 exposée sur Internet.
 
@@ -358,9 +360,9 @@ masquer cette latence.
 ```
 CIF/
 ├── README.md                              (ce document)
-├── DECLARATION_D_OPERATION_SUSPECTE.pdf   (gabarit officiel CENTIF, référence)
-├── Note_presentation_projet.pdf
-├── logo.png
+├── DECLARATION_D_OPERATION_SUSPECTE.docx  (gabarit officiel CENTIF, référence)
+├── Note_presentation_projet.pdf           (à ajouter, absent du dépôt)
+├── logo.png                               (à ajouter, absent du dépôt)
 ├── config/
 │   └── assistant.yaml                     (config par défaut de l'assistant IA)
 ├── demo-exports/                          (PDF générés pendant le développement, pour la démo)
@@ -655,11 +657,16 @@ restent fortement couplés (le statut PPE dépend directement d'une
 correspondance d'identité). C'est une exception assumée au principe « un
 module, une base » du §2, pas un oubli.
 
-Chaque base est versionnée par migrations SQL numérotées
-(`desktop/src-tauri/migrations/001_...sql` à `013_...sql`), appliquées une
-seule fois grâce à un garde-fou de version de schéma : une migration qui
-reconstruit une table ne s'exécute jamais deux fois et n'efface donc jamais
-des données déjà enregistrées.
+Le schéma de chaque base est décrit par des migrations SQL numérotées
+(`desktop/src-tauri/migrations/001_...sql` à `013_...sql`). Seule la base de
+profilage (`profilage.rs`) utilise aujourd'hui le garde-fou de version de
+schéma (`schema_version.rs`, `PRAGMA user_version`) : ses migrations 011 à
+013 ne s'appliquent qu'une fois, si bien qu'une migration qui reconstruit
+une table ne s'exécute jamais deux fois et n'efface pas les données déjà
+enregistrées. Les autres modules (`network.rs`, `identity.rs`, `ppe.rs`,
+`regles.rs`) rejouent leurs scripts à chaque ouverture et reposent sur des
+instructions idempotentes (`CREATE TABLE IF NOT EXISTS`, `INSERT OR IGNORE`),
+sans numéro de version : l'étendre à ces bases reste à faire.
 
 ### Portabilité vers un autre moteur (Postgres, MySQL)
 
@@ -848,12 +855,21 @@ répertoire de données au premier lancement.
 ## 12. Fonctionnement de bout en bout
 
 Exemple représentatif, utilisé pour la démonstration (dossier MEDJI
-Constant, alerte `al-011`, schéma de comptes mules) :
+Constant, alerte `al-011`, schéma de comptes mules). **Ce cas est
+scénarisé** : l'alerte `al-011` et ses transactions sont des données
+statiques et fictives écrites dans `desktop/src/data/mock.ts`, pas le
+résultat d'un calcul du moteur. Elles servent à illustrer le parcours de
+l'agent (étapes 2 à 5), qui, lui, est réellement fonctionnel.
 
-1. **Détection.** Le moteur de profilage repère sept dépôts en espèces de
+1. **Détection (scénarisée).** L'alerte présente sept dépôts en espèces de
    mandataires distincts sur une fenêtre de quatre heures, tous sous le
-   seuil réglementaire pris isolément. Une alerte est enregistrée avec son
-   motif et sa base légale.
+   seuil réglementaire pris isolément, avec son motif et sa base légale.
+   Le cas réellement calculé par le moteur de profilage sur deux comptes
+   d'une même personne est celui de KOUASSI Bernard
+   (`desktop/src-tauri/src/profilage/demo.rs`) : deux dossiers de même NPI
+   (`CP-10801` et `CP-10990`) qui reçoivent chacun, le 15/09/2026, un dépôt
+   sous le seuil de 9 M FCFA (8,5 M et 8,2 M), dont le cumul n'apparaît
+   qu'une fois les identités consolidées.
 2. **Prise de connaissance.** L'agent de conformité ouvre le dossier
    (accusé de lecture horodaté, article 19). Il peut consulter le graphe
    réseau des mandataires, poser des questions à l'assistant IA local pour
@@ -962,7 +978,7 @@ effectivement les listes de prolifération.
 ## 15. Tests
 
 Suite de tests Rust (`cargo test`, exécutée depuis `desktop/src-tauri`) :
-**66 tests**, couvrant notamment le rapprochement de noms, la détection PPE
+**75 tests**, couvrant notamment le rapprochement de noms, la détection PPE
 et la propagation familiale, le profilage comportemental (baselines,
 consolidation, virements internes, juridictions à risque, résistance à la
 dérive de migration), les règles locales, la cohérence du catalogue de

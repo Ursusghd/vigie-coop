@@ -24,8 +24,10 @@ const INTERVALLE_SYNCHRONISATION_MS = 20_000;
  * (Instruction 001-03-2025, art. 6 al. 3 : « sans délai », défini à 24 h). */
 const DELAI_TRAITEMENT_SANCTION_MINUTES = 24 * 60;
 
-/** Adresse du poste de conformité, et jeton d'appairage affiché au
- * démarrage du desktop (voir desktop/src-tauri/src/api.rs). Sans le jeton,
+/** Adresse du poste de conformité, et jeton d'appairage. Le jeton n'est pas
+ * affiché : au démarrage, le desktop journalise seulement le chemin du
+ * fichier api-token.txt (dans son répertoire de données) qui le contient
+ * (voir desktop/src-tauri/src/api.rs). Sans le jeton,
  * le poste refuse la requête : ce n'est pas une option, c'est ce qui
  * empêche quiconque atteint ce port de lire des correspondances de
  * sanctions. Réglables depuis la file d'attente (bouton « Poste de
