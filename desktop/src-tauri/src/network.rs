@@ -894,21 +894,144 @@ fn normalized_date_or_today(value: &str) -> String {
     }
 }
 
+/// Montant maximal accepté à l'import (10^15 unités), largement sous `i64::MAX`.
+const MONTANT_MAXIMAL: u64 = 1_000_000_000_000_000;
+
+/// Convertit un montant issu d'un export (CSV, XLS, XLSX) en unités entières.
+///
+/// Formats acceptés : "1500", "1 500 000" (espaces, y compris insécables
+/// U+00A0 et U+202F), "1.500.000", "1,500,000", "1500,50", "1 500,50",
+/// "1500.50", "1.500,50" et "1,500.50". Un signe "+" initial est toléré.
+///
+/// Règles de lecture des séparateurs "." et "," :
+/// - les deux sont présents : le DERNIER est le séparateur décimal, l'autre
+///   celui des milliers ;
+/// - un seul type, répété ("1.500.000") : séparateur de milliers ;
+/// - un seul type, présent une seule fois : c'est le cas ambigu ("1.500").
+///   Heuristique retenue : milliers s'il est suivi d'exactement 3 chiffres,
+///   décimal sinon (1 ou 2 chiffres, ou plus de 3 chiffres, qui ne peuvent
+///   pas être un groupe de milliers). Ainsi "1.500" vaut 1500 et "1.50" vaut 2.
+///
+/// Les groupes de milliers séparés par "." ou "," sont contrôlés (premier
+/// groupe de 1 à 3 chiffres sans zéro initial, puis groupes de 3 chiffres) :
+/// "1500.000" ou "1.50.000" sont rejetés plutôt que mal interprétés. Les
+/// espaces, eux, sont simplement retirés.
+///
+/// Le calcul se fait en entiers (pas de `f64`), ce qui exclut d'office NaN et
+/// l'infini. Arrondi à l'unité la plus proche, demi vers le haut. Un montant
+/// nul après arrondi est rejeté comme un montant négatif.
 fn parse_amount(value: &str) -> Result<i64, String> {
-    let cleaned = value
-        .trim()
-        .chars()
-        .filter(|c| !c.is_whitespace())
-        .collect::<String>()
-        .replace('.', "")
-        .replace(',', ".");
-    let amount = cleaned
-        .parse::<f64>()
-        .map_err(|_| format!("Montant invalide : {value}"))?;
-    if amount <= 0.0 {
-        Err("Le montant doit être strictement positif".to_string())
+    let invalid = || format!("Montant invalide : {value}");
+    let too_large = || format!("Montant trop élevé (maximum 10^15) : {value}");
+
+    // `char::is_whitespace` couvre aussi U+00A0 et U+202F.
+    let compact: String = value.chars().filter(|c| !c.is_whitespace()).collect();
+    let (negative, body) = match compact.strip_prefix('-') {
+        Some(rest) => (true, rest),
+        None => (false, compact.strip_prefix('+').unwrap_or(compact.as_str())),
+    };
+
+    // Uniquement des chiffres et des séparateurs, avec un chiffre en tête et
+    // en fin : rejette le vide, les signes multiples, les lettres (NaN, inf,
+    // "FCFA", notation 1e6...) et les séparateurs en bordure.
+    let bytes = body.as_bytes();
+    let starts_with_digit = matches!(bytes.first(), Some(b) if b.is_ascii_digit());
+    let ends_with_digit = matches!(bytes.last(), Some(b) if b.is_ascii_digit());
+    if !starts_with_digit
+        || !ends_with_digit
+        || !bytes
+            .iter()
+            .all(|b| b.is_ascii_digit() || *b == b'.' || *b == b',')
+    {
+        return Err(invalid());
+    }
+
+    let dots = body.matches('.').count();
+    let commas = body.matches(',').count();
+    let decimal_separator = match (dots, commas) {
+        (0, 0) => None,
+        (_, 0) | (0, _) => {
+            let (separator, count) = if dots > 0 { ('.', dots) } else { (',', commas) };
+            if count > 1 {
+                None
+            } else {
+                let position = body.rfind(separator).ok_or_else(invalid)?;
+                let digits_after = body.len() - position - 1;
+                if digits_after == 3 {
+                    None
+                } else {
+                    Some(separator)
+                }
+            }
+        }
+        _ => {
+            let position = body
+                .rfind(|c: char| c == '.' || c == ',')
+                .ok_or_else(invalid)?;
+            body[position..].chars().next()
+        }
+    };
+    let thousands_separator = match decimal_separator {
+        Some('.') => ',',
+        Some(_) => '.',
+        None if commas > 0 => ',',
+        None => '.',
+    };
+
+    let (integer_part, fraction_part) = match decimal_separator {
+        Some(separator) => {
+            let position = body.rfind(separator).ok_or_else(invalid)?;
+            (&body[..position], &body[position + 1..])
+        }
+        None => (body, ""),
+    };
+    if !fraction_part.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(invalid());
+    }
+
+    // Contrôle des groupes de milliers ; un séparateur décimal répété se
+    // retrouve ici dans un groupe et le fait rejeter.
+    let groups: Vec<&str> = integer_part.split(thousands_separator).collect();
+    if groups
+        .iter()
+        .any(|group| group.is_empty() || !group.bytes().all(|b| b.is_ascii_digit()))
+    {
+        return Err(invalid());
+    }
+    if groups.len() > 1 {
+        let first = groups[0];
+        let first_ok = first.len() <= 3 && !first.starts_with('0');
+        let others_ok = groups[1..].iter().all(|group| group.len() == 3);
+        if !first_ok || !others_ok {
+            return Err(invalid());
+        }
+    }
+
+    if negative {
+        return Err("Le montant doit être strictement positif".to_string());
+    }
+
+    let digits = groups.concat();
+    let significant = digits.trim_start_matches('0');
+    // 10^15 compte 16 chiffres : au-delà, inutile de convertir.
+    if significant.len() > 16 {
+        return Err(too_large());
+    }
+    let mut units: u64 = if significant.is_empty() {
+        0
     } else {
-        Ok(amount.round() as i64)
+        significant.parse().map_err(|_| invalid())?
+    };
+    if matches!(fraction_part.bytes().next(), Some(b'5'..=b'9')) {
+        units += 1;
+    }
+
+    if units == 0 {
+        Err("Le montant doit être strictement positif".to_string())
+    } else if units > MONTANT_MAXIMAL {
+        Err(too_large())
+    } else {
+        i64::try_from(units).map_err(|_| too_large())
     }
 }
 
@@ -1073,5 +1196,118 @@ mod tests {
             actual,
             vec!["A1", "A2", "A3", "A4", "A5", "B1", "B2", "B3", "B4", "E1", "E2", "E3"]
         );
+    }
+
+    #[test]
+    fn parse_amount_accepte_les_entiers_et_les_espaces() {
+        assert_eq!(parse_amount("1500"), Ok(1500));
+        assert_eq!(parse_amount("  1500  "), Ok(1500));
+        assert_eq!(parse_amount("+1500"), Ok(1500));
+        assert_eq!(parse_amount("1 500 000"), Ok(1_500_000));
+        // Espace insécable (U+00A0) et espace fine insécable (U+202F).
+        assert_eq!(parse_amount("1\u{a0}500\u{a0}000"), Ok(1_500_000));
+        assert_eq!(parse_amount("1\u{202f}500\u{202f}000"), Ok(1_500_000));
+    }
+
+    #[test]
+    fn parse_amount_accepte_les_separateurs_de_milliers() {
+        assert_eq!(parse_amount("1.500.000"), Ok(1_500_000));
+        assert_eq!(parse_amount("1,500,000"), Ok(1_500_000));
+        // Cas ambigu : séparateur unique suivi de 3 chiffres = milliers.
+        assert_eq!(parse_amount("1.500"), Ok(1500));
+        assert_eq!(parse_amount("1,500"), Ok(1500));
+    }
+
+    #[test]
+    fn parse_amount_accepte_les_decimales() {
+        assert_eq!(parse_amount("1500,50"), Ok(1501));
+        assert_eq!(parse_amount("1500,49"), Ok(1500));
+        assert_eq!(parse_amount("1 500,50"), Ok(1501));
+        assert_eq!(parse_amount("1\u{a0}500,25"), Ok(1500));
+        assert_eq!(parse_amount("1500.50"), Ok(1501));
+        assert_eq!(parse_amount("1500.4"), Ok(1500));
+        assert_eq!(parse_amount("1.50"), Ok(2));
+        assert_eq!(parse_amount("0,5"), Ok(1));
+        // Plus de 3 chiffres après un séparateur unique : forcément décimal.
+        assert_eq!(parse_amount("1500.1234"), Ok(1500));
+    }
+
+    #[test]
+    fn parse_amount_le_dernier_separateur_est_decimal() {
+        assert_eq!(parse_amount("1.500,50"), Ok(1501));
+        assert_eq!(parse_amount("1,500.50"), Ok(1501));
+        assert_eq!(parse_amount("1.500.000,25"), Ok(1_500_000));
+        assert_eq!(parse_amount("1,500,000.75"), Ok(1_500_001));
+    }
+
+    #[test]
+    fn parse_amount_rejette_les_saisies_invalides() {
+        for value in [
+            "",
+            "   ",
+            "+",
+            "--1500",
+            "+-1500",
+            "-+1500",
+            "1500-",
+            "NaN",
+            "nan",
+            "inf",
+            "-inf",
+            "infinity",
+            "1e6",
+            "150000 FCFA",
+            "FCFA 150000",
+            "abc",
+            ".50",
+            "1500.",
+            "1..500",
+            "1.50.000",
+            "1500.000",
+            "0.500",
+            "1,500.000.50",
+            "1.500,000,50",
+        ] {
+            assert_eq!(
+                parse_amount(value),
+                Err(format!("Montant invalide : {value}")),
+                "valeur {value:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn parse_amount_rejette_les_montants_non_positifs() {
+        for value in ["0", "0,00", "0.4", "-1500", "-1 500,50", "-0"] {
+            assert_eq!(
+                parse_amount(value),
+                Err("Le montant doit être strictement positif".to_string()),
+                "valeur {value:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn parse_amount_borne_les_montants_a_10_puissance_15() {
+        assert_eq!(
+            parse_amount("1 000 000 000 000 000"),
+            Ok(1_000_000_000_000_000)
+        );
+        assert_eq!(
+            parse_amount("999 999 999 999 999,6"),
+            Ok(1_000_000_000_000_000)
+        );
+        for value in [
+            "1 000 000 000 000 001",
+            "1 000 000 000 000 000,5",
+            "9223372036854775807",
+            "99999999999999999999999999999999999999999",
+        ] {
+            assert_eq!(
+                parse_amount(value),
+                Err(format!("Montant trop élevé (maximum 10^15) : {value}")),
+                "valeur {value:?}"
+            );
+        }
     }
 }
