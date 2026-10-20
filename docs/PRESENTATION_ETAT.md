@@ -19,7 +19,7 @@ Base : branche `integration/sprint1`, commit `baa680f`. Détail : `docs/dossier-
 ## Limites à annoncer honnêtement
 - L'alerte MEDJI (`al-011`) est **scénarisée** (`desktop/src/data/mock.ts`) ; le cas réellement calculé est KOUASSI.
 - Les transactions importées n'alimentent pas encore le profilage ni les règles locales (en cours).
-- Aucun chiffrement : bases SQLite en clair, API mobile en HTTP sur `0.0.0.0`, jeton comparé en temps non constant (correctif en cours).
+- Aucun chiffrement : bases SQLite en clair, API mobile en HTTP. Fait dans la nuit du 20 au 21/10 (commit `64e3cb7`, pas dans l'installateur partagé) : écoute sur `127.0.0.1` par défaut (`VIGIE_API_RESEAU=1` pour le mobile), jeton comparé en temps constant et renouvelable, réponses `no-store`.
 - Mot de passe de démonstration dans le code mobile ; ré-authentification mobile vérifiée côté téléphone.
 - Installateur non signé (avertissement SmartScreen), pas de Release versionnée, pas d'APK ; pas encore testé sur poste vierge.
 - 9 règles du catalogue sur 54 implémentées ; références légales non relues par un juriste.
