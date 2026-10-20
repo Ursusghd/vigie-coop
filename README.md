@@ -1005,22 +1005,65 @@ Aucun téléchargement automatique n'est fait par l'application, qui reste
 utilisable sans réseau ; la fraîcheur affichée à l'agent signale un
 instantané périmé.
 
-**Listes PPE et jeu de démonstration** : les statuts PPE
-(`007_ppe_seed.sql`) et deux entrées de `005_identity_matching_seed.sql` sont
-**fictifs**, et leur source le dit explicitement (« Jeu de démonstration Vigie
+**Listes PPE et jeu de démonstration** : les clients PPE de
+`007_ppe_seed.sql` (seconde partie du fichier, la première étant le
+référentiel légal des fonctions PPE) et deux entrées de
+`005_identity_matching_seed.sql` sont **fictifs**, et leur source le dit explicitement (« Jeu de démonstration Vigie
 Coop (fictif) »). Ils servent à rejouer un cas de correspondance sur des noms
 béninois, qui ne figurent évidemment pas sur la liste de l'ONU. Aucune liste
 PPE nationale réelle n'est intégrée à ce stade. Les listes GAFI de
 `profilage.rs` portent leur date du 19 juin 2026 et ne se rafraîchissent pas
 automatiquement non plus.
 
-**Désactiver les données de démonstration** : chaque base se réamorce
-automatiquement (`seed_demo`) si elle est vide au démarrage. Pour repartir
-sans les profils de démonstration, supprimer le fichier `.sqlite`
-correspondant dans `%APPDATA%\com.cif.vigiecoop\` avant de relancer
-l'application, puis importer des données réelles via les écrans dédiés.
-Rappel du §2 : aucune donnée personnelle réelle ne doit être chargée dans
-un contexte de démonstration ou de test partagé.
+**Désactiver les données de démonstration** : par défaut, les bases réseau,
+identité (et PPE, qui partage son fichier) et profilage s'amorcent avec un
+jeu fictif lorsqu'elles sont vides, et les clients PPE fictifs sont même
+réinsérés à chaque démarrage. Supprimer un `.sqlite` ne suffit donc pas : la
+démo revient au lancement suivant. Une installation de production se démarre
+avec la variable d'environnement `VIGIE_DONNEES_DEMO` à `0` (`false` et
+`non` sont aussi acceptés ; absente ou toute autre valeur, la démo reste
+active). Elle est lue à chaque démarrage (`src/demo_mode.rs`) : elle doit
+donc rester définie de façon permanente, pas seulement au premier lancement.
+
+1. Fermer l'application.
+2. Définir la variable de façon permanente pour l'utilisateur qui lance
+   l'application :
+   - Windows (PowerShell), puis fermer la session ou rouvrir l'explorateur
+     pour que les nouveaux processus en héritent :
+     ```powershell
+     [Environment]::SetEnvironmentVariable("VIGIE_DONNEES_DEMO", "0", "User")
+     ```
+   - Linux : ajouter `export VIGIE_DONNEES_DEMO=0` au profil de session
+     (`~/.profile`), ou préfixer la commande de lancement
+     (`VIGIE_DONNEES_DEMO=0 <exécutable>`) ; en
+     développement, `VIGIE_DONNEES_DEMO=0 npm run tauri dev`.
+3. Supprimer les bases déjà amorcées (la variable n'efface rien : elle
+   empêche seulement l'amorçage) :
+   - Windows (PowerShell) :
+     ```powershell
+     Remove-Item "$env:APPDATA\com.cif.vigiecoop\vigie-coop-network.sqlite",
+                 "$env:APPDATA\com.cif.vigiecoop\vigie-coop-identity.sqlite",
+                 "$env:APPDATA\com.cif.vigiecoop\vigie-coop-profilage.sqlite"
+     ```
+   - Linux :
+     ```bash
+     rm ~/.local/share/com.cif.vigiecoop/vigie-coop-{network,identity,profilage}.sqlite
+     ```
+   `vigie-coop-regles.sqlite` ne contient aucune donnée de démonstration et
+   peut être conservé (il contient les règles locales déjà saisies).
+4. Relancer l'application ; la console affiche « Données de démonstration
+   désactivées (VIGIE_DONNEES_DEMO) ». Importer ensuite les données réelles
+   via les écrans dédiés.
+
+Ce qui reste chargé sans démonstration, car c'est du référentiel : la liste
+récapitulative de l'ONU embarquée et son entrée dans l'état des sources, le
+référentiel des fonctions PPE (`fonction_ppe_reference`, onze fonctions,
+première partie de `007_ppe_seed.sql`), et les cinq catégories de
+rattachement du profilage (`profil_categories`), dont les valeurs de
+référence, issues du jeu de démonstration, sont à recalibrer sur l'activité
+réelle. Rien d'autre : ni Coopec, ni client, ni compte, ni transaction, ni
+inscription fictive. Rappel du §2 : aucune donnée personnelle réelle ne doit
+être chargée dans un contexte de démonstration ou de test partagé.
 
 ## 17. Périmètre géographique
 

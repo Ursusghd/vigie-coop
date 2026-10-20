@@ -89,8 +89,11 @@ fn inserer_client(
     Ok(())
 }
 
-pub(super) fn seed_demo(connection: &Connection) -> Result<(), String> {
-    // --- Catégories, bootstrapées à partir des profils ci-dessous --------
+/// Catégories de rattachement : référentiel du moteur, chargé avec ou sans
+/// démonstration (voir `initialize` dans profilage.rs). Leurs valeurs de
+/// référence ont été bootstrapées à partir des profils de démonstration
+/// ci-dessous et sont à recalibrer sur l'activité réelle de l'institution.
+pub(super) fn seed_categories(connection: &Connection) -> Result<(), String> {
     let categories: &[(&str, &str, &str, f64, f64, f64)] = &[
         (
             "cat-collecte-quotidienne",
@@ -126,14 +129,19 @@ pub(super) fn seed_demo(connection: &Connection) -> Result<(), String> {
     for (i, (id, libelle, description, montant_ref, freq_ref, seuil_initial)) in categories.iter().enumerate() {
         connection
             .execute(
-                "INSERT INTO profil_categories
+                "INSERT OR IGNORE INTO profil_categories
                     (id, libelle, description, montant_median_reference, frequence_mensuelle_reference, seuil_initial, ordre)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
                 params![id, libelle, description, montant_ref, freq_ref, seuil_initial, i as i64],
             )
             .map_err(db_error)?;
     }
+    Ok(())
+}
 
+/// Profils fictifs, chargés seulement si la démonstration est active. Les
+/// catégories doivent déjà exister (`seed_categories`).
+pub(super) fn seed_demo(connection: &Connection) -> Result<(), String> {
     // --- KOUASSI Bernard : baseline mûre, pic isolé en test --------------
     let mut kouassi: Vec<TransactionSeed> = vec![
         TransactionSeed { date: "2025-05-06", heure: "09:15:00", canal: "guichet", type_operation: "depot", montant: 320_000.0, ville: "Cotonou", contrepartie: None, pays_contrepartie: None },

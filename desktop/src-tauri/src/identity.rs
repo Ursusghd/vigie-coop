@@ -770,9 +770,12 @@ pub struct IdentityState {
 }
 
 impl IdentityState {
-    pub fn open(path: &Path) -> Result<Self, String> {
+    /// `donnees_demo` : amorce les identités fictives (005_identity_matching_seed.sql)
+    /// dans une base vide. La liste ONU embarquée et les sources de listes,
+    /// elles, sont toujours chargées. Voir `crate::demo_mode::donnees_demo_actives`.
+    pub fn open(path: &Path, donnees_demo: bool) -> Result<Self, String> {
         let mut connection = Connection::open(path).map_err(db_error)?;
-        initialize(&connection, true)?;
+        initialize(&connection, donnees_demo)?;
         if let Err(erreur) = amorcer_liste_onu(&mut connection) {
             eprintln!("Liste ONU embarquée non chargée : {erreur}");
         }
@@ -2754,5 +2757,44 @@ mod tests_import_onu {
             .find(|v| v.client_identity_id == "ci_koffi")
             .expect("le cas de démonstration doit rester détecté");
         assert!(demo.source.contains("fictif"));
+    }
+
+    /// Installation de production (VIGIE_DONNEES_DEMO=0) : aucune identité,
+    /// Coopec ni inscription fictive, mais la liste ONU embarquée et sa
+    /// source sont bien chargées par le même chemin que l'application.
+    #[test]
+    fn sans_demo_la_base_identite_ne_garde_que_le_referentiel_onu() {
+        let state = IdentityState::open(Path::new(":memory:"), false).expect("base sans démo");
+        let connection = state.connection.lock().expect("verrou");
+        let compter = |sql: &str| -> i64 {
+            connection.query_row(sql, [], |row| row.get(0)).expect("comptage")
+        };
+
+        assert_eq!(compter("SELECT COUNT(*) FROM client_identities"), 0);
+        assert_eq!(compter("SELECT COUNT(*) FROM coopecs"), 0);
+        assert_eq!(
+            compter(
+                "SELECT COUNT(*) FROM watchlist_entries
+                  WHERE source LIKE '%fictif%' OR version_liste LIKE 'DEMO-%'"
+            ),
+            0
+        );
+
+        let onu: i64 = connection
+            .query_row(
+                "SELECT COUNT(*) FROM watchlist_entries WHERE source = ?1",
+                params![crate::watchlist_onu::SOURCE_ONU],
+                |row| row.get(0),
+            )
+            .expect("comptage ONU");
+        assert!(onu > 500, "liste ONU embarquée non chargée : {onu} entrées");
+        let sources: i64 = connection
+            .query_row(
+                "SELECT COUNT(*) FROM watchlist_sources WHERE id = ?1",
+                params![crate::watchlist_onu::SOURCE_ONU],
+                |row| row.get(0),
+            )
+            .expect("comptage sources");
+        assert_eq!(sources, 1, "la source ONU doit figurer dans l'état des sources");
     }
 }

@@ -140,9 +140,11 @@ pub struct NetworkState {
 }
 
 impl NetworkState {
-    pub fn open(path: &Path) -> Result<Self, String> {
+    /// `donnees_demo` : amorce le jeu fictif (002_demo_seed.sql) dans une
+    /// base vide. Voir `crate::demo_mode::donnees_demo_actives`.
+    pub fn open(path: &Path, donnees_demo: bool) -> Result<Self, String> {
         let mut connection = Connection::open(path).map_err(db_error)?;
-        initialize(&mut connection, true)?;
+        initialize(&mut connection, donnees_demo)?;
         Ok(Self {
             connection: Mutex::new(connection),
         })
@@ -1073,5 +1075,28 @@ mod tests {
             actual,
             vec!["A1", "A2", "A3", "A4", "A5", "B1", "B2", "B3", "B4", "E1", "E2", "E3"]
         );
+    }
+
+    /// Installation de production (VIGIE_DONNEES_DEMO=0) : le schéma est posé
+    /// mais aucune personne, aucun compte ni aucune transaction fictifs.
+    /// Ce module n'a pas de référentiel : seule la projection (vide) existe.
+    #[test]
+    fn sans_demo_la_base_reseau_ne_contient_aucune_donnee_fictive() {
+        let state = NetworkState::open(Path::new(":memory:"), false).expect("base sans démo");
+        assert!(state.parties().expect("parties").is_empty());
+        let connection = state.connection.lock().expect("database lock");
+        for table in [
+            "parties",
+            "accounts",
+            "mandates",
+            "corporate_roles",
+            "transactions",
+            "network_edges",
+        ] {
+            let nombre: i64 = connection
+                .query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |row| row.get(0))
+                .expect("comptage");
+            assert_eq!(nombre, 0, "{table} doit être vide sans démo");
+        }
     }
 }
