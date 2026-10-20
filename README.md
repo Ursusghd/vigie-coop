@@ -1174,6 +1174,12 @@ cd desktop/src-tauri
 cargo test
 ```
 
+Deux de ces tests (`genere_un_exemplaire_de_demonstration`, dans
+`fiche_analyse.rs` et `declaration_soupcon.rs`) sont marqués `#[ignore]` :
+ils ne tournent pas avec `cargo test` et servent à régénérer les PDF
+d'exemple du dossier `demo-exports/` à la racine du dépôt, sur n'importe
+quel poste, avec `cargo test -- --ignored genere_un_exemplaire`.
+
 Côté frontend, `npx tsc --noEmit` (depuis `desktop/` ou `mobile/`) vérifie
 la cohérence des types TypeScript.
 

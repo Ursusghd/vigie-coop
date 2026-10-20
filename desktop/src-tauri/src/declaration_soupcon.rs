@@ -1712,12 +1712,21 @@ mod tests {
     /// Pas un test de correction : une génération à la demande, pour disposer
     /// d'un exemplaire réel à montrer en démonstration, dans la continuité de
     /// la fiche d'analyse du même dossier (voir `fiche_analyse.rs`).
+    ///
+    /// Ignoré par défaut : `cargo test -- --ignored genere_un_exemplaire`
+    /// régénère les PDF du dossier `demo-exports/` à la racine du dépôt.
     #[test]
+    #[ignore = "régénère les PDF de demo-exports/, à lancer explicitement"]
     fn genere_un_exemplaire_de_demonstration() {
         let actor = ReportActor { nom: "KOSSOU A.".to_string(), role: "conformite".to_string() };
         let declaration = declaration_de_test();
 
-        let dossier = std::path::PathBuf::from(r"C:\Users\VICTUS\OneDrive\Bureau\CIF\demo-exports");
+        // Dossier `demo-exports/` à la racine du dépôt, calculé depuis le
+        // manifeste du crate (desktop/src-tauri) : portable quel que soit le poste.
+        let dossier = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("..")
+            .join("demo-exports");
         std::fs::create_dir_all(&dossier).expect("le dossier de démonstration doit pouvoir être créé");
         let chemin = dossier.join("Declaration-soupcon-MEDJI-Constant-demo.pdf");
 
