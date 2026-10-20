@@ -1,0 +1,108 @@
+# Intégration continue VIGIE-Coop (exigence CIF S09 « Tests »).
+# Trois jobs indépendants : tests Rust du backend Tauri, vérification de
+# types du frontend desktop, vérification de types de la PWA mobile.
+# Voir docs/TESTS.md pour l'inventaire des tests et les limites connues.
+name: CI
+
+on:
+  push:
+  pull_request:
+
+# Annule une exécution devenue obsolète sur la même branche.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  backend:
+    name: Backend Rust (cargo test)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # Dépendances système de Tauri 2 sous Linux (liste officielle :
+      # https://v2.tauri.app/start/prerequisites/#linux).
+      - name: Installer les dépendances système Tauri 2
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev \
+            build-essential \
+            curl \
+            wget \
+            file \
+            libxdo-dev \
+            libssl-dev \
+            libayatana-appindicator3-dev \
+            librsvg2-dev \
+            libgtk-3-dev \
+            pkg-config
+
+      - name: Toolchain Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      # Cache de ~/.cargo et de target/ indexé sur Cargo.lock.
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop/src-tauri -> target
+
+      # tauri::generate_context!() lit tauri.conf.json (frontendDist "../dist").
+      # Avec un simple `cargo test` (sans la feature custom-protocol), le mode
+      # dev s'applique et le dossier n'est pas embarqué ; on crée tout de même
+      # un desktop/dist vide pour que la compilation ne dépende pas d'un build
+      # Vite préalable si ce comportement change.
+      - name: Préparer desktop/dist
+        run: mkdir -p desktop/dist
+
+      # --locked : échoue si Cargo.lock n'est pas à jour, garantit que la CI
+      # compile exactement les versions livrées.
+      - name: cargo test
+        working-directory: desktop/src-tauri
+        run: cargo test --locked
+
+  frontend-desktop:
+    name: Frontend desktop (tsc --noEmit)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: desktop
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+
+      - name: npm ci
+        run: npm ci
+
+      # Pas de test TypeScript dans le dépôt : on vérifie au minimum le typage.
+      - name: Vérification de types
+        run: npx tsc --noEmit
+
+  frontend-mobile:
+    name: Frontend mobile (tsc --noEmit)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: mobile
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: mobile/package-lock.json
+
+      - name: npm ci
+        run: npm ci
+
+      - name: Vérification de types
+        run: npx tsc --noEmit
