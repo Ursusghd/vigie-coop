@@ -1,4 +1,14 @@
-// Données factices pour la mise en place visuelle des interfaces.
+// ============================================================================
+// MENTION DE DÉMONSTRATION — DONNÉES FICTIVES ET SCÉNARISÉES
+// Toutes les données de ce fichier (clients, comptes, transactions, alertes,
+// correspondances de listes, rapprochements, agents) sont inventées pour la
+// démonstration. Elles ne proviennent d'aucune coopérative, d'aucune liste
+// officielle (ONU, PPE ou autre) ni d'aucun calcul du moteur : ce sont des
+// cas écrits à la main, statiques, destinés à illustrer les écrans.
+// Toute ressemblance avec des personnes réelles serait fortuite.
+// Les résultats réellement calculés proviennent du backend Rust (base locale
+// et moteurs), pas de ce fichier.
+// ============================================================================
 // À remplacer par les appels au moteur de décision et à la base locale une fois le backend branché.
 
 export type Gravite = "critique" | "elevee" | "moderee" | "info";
@@ -383,10 +393,10 @@ export const correspondancesSanctions: CorrespondanceSanction[] = [
   {
     id: "cs-001",
     clientId: "cl-koffi",
-    source: "Liste ONU, résolution 2253",
-    versionListe: "ONU-2026-09-12 · synchronisée il y a 3 h",
+    source: "Jeu de démonstration Vigie Coop (fictif)",
+    versionListe: "DEMO-2026-09-12 · jeu de démonstration local",
     similarite: 0.91,
-    motifListe: "Financement du terrorisme, résolution 2253 (2015)",
+    motifListe: "Cas fictif de démonstration : profil calqué sur une inscription pour financement du terrorisme",
     champs: [
       { libelle: "Nom et prénoms", client: "KOFFI Jean", liste: "KOFI Jean", verdict: "proche" },
       { libelle: "Date de naissance", client: "14/03/1979", liste: "14/03/1979", verdict: "exact" },
@@ -399,8 +409,8 @@ export const correspondancesSanctions: CorrespondanceSanction[] = [
   {
     id: "cs-002",
     clientId: "cl-adjovi",
-    source: "Liste PPE nationale",
-    versionListe: "PPE-BJ-2026-09-12 · synchronisée il y a 3 h",
+    source: "Jeu de démonstration PPE (fictif)",
+    versionListe: "DEMO-PPE-2026-09-12 · jeu de démonstration local",
     similarite: 0.74,
     motifListe: "Parente d'un directeur général d'entreprise publique",
     champs: [

@@ -125,7 +125,7 @@ export const alertes: Alerte[] = [
     client: "KOFFI Jean",
     comptes: "CP-10245 · CP-10389 · CP-10502",
     motifs: [
-      "Correspondance probable sur liste de sanctions ONU",
+      "Correspondance probable sur liste de sanctions (jeu de démonstration fictif)",
       "Cumul journalier de 14 850 000 FCFA sur trois comptes",
     ],
     montant: 14_850_000,
