@@ -8,12 +8,12 @@ Base : branche `integration/sprint1`, commit `baa680f`. Détail : `docs/dossier-
 - **Tests** : 112 tests Rust (2 ignorés par défaut), CI verte sur `integration/sprint1`.
 
 ## Indice de maturité estimé (socle S01–S13, sur 26)
-- **Avant : 13/26** (diagnostic d'entrée). **Après : 19/26** (estimation de l'équipe, à confirmer en revue).
+- **Avant : 13/26** (diagnostic d'entrée). **Après : entre 15 et 19/26** selon la sévérité du jury : 19 si S04 (justification écrite sans mesure technique), S05, S08 et S09 sont acceptées telles quelles, 15 sinon. Annoncer la fourchette, pas le haut seul.
 - Conformes (2) : S03, S05, S08, S09, S10, S11. Partielles (1) : S01, S02, S04, S06, S07, S12, S13.
 
 ## Trois démonstrations
 1. **Connexion avec rôles** : front officer puis agent de conformité ; montrer qu'un rôle insuffisant est refusé par le backend, le blocage après 5 échecs, le verrou d'écran.
-2. **Journal d'audit** : faire une décision et un export PDF, ouvrir « Journal d'audit », lancer la vérification d'intégrité (chaîne SHA-256 intacte), montrer agent, agence et réseau sur chaque ligne.
+2. **Journal d'audit** : faire une décision et un export PDF, ouvrir « Journal d'audit », lancer la vérification d'intégrité (chaîne SHA-256 intacte). La colonne « Origine » (agence, Coopec, réseau, A05) n'existe qu'à partir du commit `baa680f` : elle n'est **pas** dans l'installateur partagé aux testeurs le 20/10 (`af72cdf`).
 3. **Installateur** : `.exe` produit par GitHub Actions, installation sans droits administrateur, premier lancement.
 
 ## Limites à annoncer honnêtement
