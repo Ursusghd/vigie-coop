@@ -1,0 +1,5 @@
+reference;source_account_number;destination_account_number;amount;currency;occurred_at;status
+VCF-ERR-0001;CF-900001;CF-900003;-15000;XOF;2026-10-16 10:00:00;posted
+VCF-ERR-0002;CF-900002;CF-900004;150000 FCFA;XOF;2026-10-16 11:00:00;posted
+;CF-900003;CF-900005;50000;XOF;2026-10-16 12:00:00;posted
+VCF-ERR-0004;CF-900004;CF-900006;80000;XOF;;posted
