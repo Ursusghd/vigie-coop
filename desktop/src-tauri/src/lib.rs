@@ -2,6 +2,7 @@
 mod assistant;
 mod catalogue;
 mod declaration_soupcon;
+mod demo_mode;
 mod fiche_analyse;
 mod identity;
 mod network;
@@ -488,24 +489,30 @@ pub fn run() {
                 .app_data_dir()
                 .map_err(|error| format!("Répertoire de données indisponible : {error}"))?;
             std::fs::create_dir_all(&app_data_dir)?;
+            // Lue une seule fois : VIGIE_DONNEES_DEMO=0 démarre une
+            // installation de production sans aucune donnée fictive (README §16).
+            let donnees_demo = demo_mode::donnees_demo_actives();
+            if !donnees_demo {
+                eprintln!("Données de démonstration désactivées (VIGIE_DONNEES_DEMO)");
+            }
             let database_path = app_data_dir.join("vigie-coop-network.sqlite");
-            let network_state = NetworkState::open(&database_path)
+            let network_state = NetworkState::open(&database_path, donnees_demo)
                 .map_err(|error| format!("Initialisation du réseau impossible : {error}"))?;
             app.manage(network_state);
 
             let identity_database_path = app_data_dir.join("vigie-coop-identity.sqlite");
-            let identity_state = Arc::new(IdentityState::open(&identity_database_path).map_err(|error| {
+            let identity_state = Arc::new(IdentityState::open(&identity_database_path, donnees_demo).map_err(|error| {
                 format!("Initialisation du module identité impossible : {error}")
             })?);
             app.manage(Arc::clone(&identity_state));
 
-            let ppe_state = PpeState::open(&identity_database_path)
+            let ppe_state = PpeState::open(&identity_database_path, donnees_demo)
                 .map_err(|error| format!("Initialisation du module PPE impossible : {error}"))?;
             app.manage(ppe_state);
 
             let profilage_database_path = app_data_dir.join("vigie-coop-profilage.sqlite");
             let profilage_state = Arc::new(
-                ProfilageState::open(&profilage_database_path).map_err(|error| {
+                ProfilageState::open(&profilage_database_path, donnees_demo).map_err(|error| {
                     format!("Initialisation du module profilage impossible : {error}")
                 })?,
             );

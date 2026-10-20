@@ -746,16 +746,19 @@ pub struct ProfilageState {
 }
 
 impl ProfilageState {
-    pub fn open(path: &Path) -> Result<Self, String> {
+    /// `donnees_demo` : amorce les profils fictifs (profilage/demo.rs) dans
+    /// une base vide. Les catégories de référence sont toujours chargées.
+    /// Voir `crate::demo_mode::donnees_demo_actives`.
+    pub fn open(path: &Path, donnees_demo: bool) -> Result<Self, String> {
         let connection = Connection::open(path).map_err(db_error)?;
-        initialize(&connection)?;
+        initialize(&connection, donnees_demo)?;
         Ok(Self { connection: Mutex::new(connection) })
     }
 
     #[cfg(test)]
     fn in_memory() -> Result<Self, String> {
         let connection = Connection::open_in_memory().map_err(db_error)?;
-        initialize(&connection)?;
+        initialize(&connection, true)?;
         Ok(Self { connection: Mutex::new(connection) })
     }
 
@@ -1735,7 +1738,7 @@ fn lock_error<T>(_: std::sync::PoisonError<T>) -> String {
     "La base de profilage est indisponible".to_string()
 }
 
-fn initialize(connection: &Connection) -> Result<(), String> {
+fn initialize(connection: &Connection, donnees_demo: bool) -> Result<(), String> {
     connection.execute_batch(SCHEMA).map_err(db_error)?;
 
     let version = crate::schema_version::version_courante(connection)?;
@@ -1763,10 +1766,19 @@ fn initialize(connection: &Connection) -> Result<(), String> {
         crate::schema_version::definir_version(connection, VERSION_SCHEMA)?;
     }
 
+    // Les catégories sont le référentiel de rattachement des clients
+    // (`categoriser_par_inscription`) : chargées même sans démonstration.
+    let nb_categories: i64 = connection
+        .query_row("SELECT COUNT(*) FROM profil_categories", [], |row| row.get(0))
+        .map_err(db_error)?;
+    if nb_categories == 0 {
+        demo::seed_categories(connection)?;
+    }
+
     let nb_clients: i64 = connection
         .query_row("SELECT COUNT(*) FROM profil_clients", [], |row| row.get(0))
         .map_err(db_error)?;
-    if nb_clients == 0 {
+    if donnees_demo && nb_clients == 0 {
         demo::seed_demo(connection)?;
     }
     Ok(())
@@ -1849,7 +1861,7 @@ mod tests {
             )
             .expect("état simulé de la dérive");
 
-        initialize(&connection).expect("l'initialisation doit combler la colonne manquante");
+        initialize(&connection, true).expect("l'initialisation doit combler la colonne manquante");
 
         let mut statement = connection.prepare("PRAGMA table_info(profil_clients)").unwrap();
         let colonnes: Vec<String> = statement
@@ -2093,5 +2105,23 @@ mod tests {
         let clients = state.clients().expect("clients après approbation");
         let tossou_client = clients.iter().find(|c| c.id == "pc-tossou").unwrap();
         assert!(tossou_client.seuil_precedent.is_some(), "l'ancien seuil doit rester consultable");
+    }
+
+    /// Installation de production (VIGIE_DONNEES_DEMO=0) : les catégories de
+    /// référence sont chargées, aucun profil ni transaction fictifs.
+    #[test]
+    fn sans_demo_la_base_profilage_ne_garde_que_les_categories() {
+        let state = ProfilageState::open(Path::new(":memory:"), false).expect("base sans démo");
+        assert_eq!(state.categories().expect("catégories").len(), 5);
+        assert!(state.clients().expect("clients").is_empty());
+
+        state.detecter_tout().expect("détection sur base vide");
+        assert!(state.alertes().expect("alertes").is_empty());
+
+        let connection = state.connection.lock().expect("verrou");
+        let transactions: i64 = connection
+            .query_row("SELECT COUNT(*) FROM profil_transactions", [], |row| row.get(0))
+            .expect("comptage");
+        assert_eq!(transactions, 0);
     }
 }

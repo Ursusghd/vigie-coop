@@ -28,6 +28,13 @@ use crate::identity::{
 
 const PPE_SCHEMA: &str = include_str!("../migrations/006_ppe_schema.sql");
 const PPE_SEED: &str = include_str!("../migrations/007_ppe_seed.sql");
+/// 007_ppe_seed.sql réunit deux parties de nature différente : le
+/// référentiel des fonctions PPE (toujours chargé) puis des clients fictifs
+/// (chargés seulement si la démonstration est active). Le fichier n'est pas
+/// scindé, pour ne pas dupliquer le référentiel ni renuméroter les
+/// migrations : il est découpé ici sur le commentaire qui ouvre la partie
+/// démonstration. Un test garantit que ce marqueur reste présent.
+const MARQUEUR_DEMO_PPE: &str = "-- Clients de démonstration";
 
 const SEUIL_COMPOSANT: f64 = 0.85; // garde-fou : tous les composants du nom le plus court doivent s'apparier
 const SEUIL_FORT_MIN: f64 = 0.97;
@@ -547,9 +554,12 @@ pub struct PpeState {
 }
 
 impl PpeState {
-    pub fn open(path: &Path) -> Result<Self, String> {
+    /// `donnees_demo` : rejoue les clients fictifs de 007_ppe_seed.sql. Le
+    /// référentiel des fonctions PPE est toujours chargé. Voir
+    /// `crate::demo_mode::donnees_demo_actives`.
+    pub fn open(path: &Path, donnees_demo: bool) -> Result<Self, String> {
         let connection = Connection::open(path).map_err(db_error)?;
-        initialize(&connection)?;
+        initialize(&connection, donnees_demo)?;
         Ok(Self {
             connection: Mutex::new(connection),
         })
@@ -568,7 +578,7 @@ impl PpeState {
         connection
             .execute_batch(include_str!("../migrations/005_identity_matching_seed.sql"))
             .map_err(db_error)?;
-        initialize(&connection)?;
+        initialize(&connection, true)?;
         Ok(Self {
             connection: Mutex::new(connection),
         })
@@ -760,7 +770,18 @@ fn lock_error<T>(_: std::sync::PoisonError<T>) -> String {
     "La base PPE est indisponible".to_string()
 }
 
-fn initialize(connection: &Connection) -> Result<(), String> {
+/// Sépare 007_ppe_seed.sql en (référentiel des fonctions PPE, clients de
+/// démonstration).
+fn decouper_seed_ppe() -> Result<(&'static str, &'static str), String> {
+    PPE_SEED
+        .find(MARQUEUR_DEMO_PPE)
+        .map(|position| PPE_SEED.split_at(position))
+        .ok_or_else(|| {
+            "Seed PPE : partie démonstration introuvable dans 007_ppe_seed.sql".to_string()
+        })
+}
+
+fn initialize(connection: &Connection, donnees_demo: bool) -> Result<(), String> {
     connection.execute_batch(PPE_SCHEMA).map_err(db_error)?;
     migrate_ppe_statuts_check(connection)?;
     ensure_ppe_column(connection, "type_ppe", "TEXT NOT NULL DEFAULT 'nationale'")?;
@@ -782,8 +803,13 @@ fn initialize(connection: &Connection) -> Result<(), String> {
         .map_err(db_error)?;
     // Toutes les lignes du jeu local utilisent INSERT OR IGNORE. Le rejouer
     // répare aussi une ancienne initialisation interrompue après le
-    // référentiel mais avant les clients de démonstration.
-    connection.execute_batch(PPE_SEED).map_err(db_error)?;
+    // référentiel mais avant les clients de démonstration. Le référentiel
+    // est toujours chargé ; les clients fictifs seulement en démonstration.
+    let (referentiel, clients_demo) = decouper_seed_ppe()?;
+    connection.execute_batch(referentiel).map_err(db_error)?;
+    if donnees_demo {
+        connection.execute_batch(clients_demo).map_err(db_error)?;
+    }
     Ok(())
 }
 
@@ -1191,5 +1217,42 @@ mod tests {
             "une PPE ne doit jamais produire BLOQUANT (art. 29)"
         );
         assert_eq!(signaux[0].identifiant_dossier, "196802100511234");
+    }
+
+    /// Le découpage de 007_ppe_seed.sql doit laisser tout le référentiel d'un
+    /// côté et tous les clients fictifs de l'autre.
+    #[test]
+    fn le_seed_ppe_se_decoupe_entre_referentiel_et_demonstration() {
+        let (referentiel, clients_demo) = decouper_seed_ppe().expect("marqueur présent");
+        assert!(referentiel.contains("fonction_ppe_reference"));
+        assert!(!referentiel.contains("client_identities"));
+        assert!(clients_demo.contains("client_identities"));
+        assert!(!clients_demo.contains("fonction_ppe_reference"));
+    }
+
+    /// Installation de production (VIGIE_DONNEES_DEMO=0) : le référentiel des
+    /// fonctions PPE est chargé, aucun client fictif n'est inséré.
+    #[test]
+    fn sans_demo_la_base_ppe_ne_garde_que_le_referentiel_des_fonctions() {
+        let connection = Connection::open_in_memory().expect("connexion en mémoire");
+        // Base identité telle qu'ouverte sans démo : schéma seul.
+        connection
+            .execute_batch(include_str!(
+                "../migrations/004_identity_matching_schema.sql"
+            ))
+            .expect("schéma identité");
+        initialize(&connection, false).expect("initialisation sans démo");
+
+        let compter = |sql: &str| -> i64 {
+            connection.query_row(sql, [], |row| row.get(0)).expect("comptage")
+        };
+        assert_eq!(compter("SELECT COUNT(*) FROM fonction_ppe_reference"), 11);
+        assert_eq!(compter("SELECT COUNT(*) FROM client_identities"), 0);
+
+        let state = PpeState {
+            connection: Mutex::new(connection),
+        };
+        assert_eq!(state.detect().expect("détection sur base vide"), 0);
+        assert!(state.list(None).expect("liste").is_empty());
     }
 }
