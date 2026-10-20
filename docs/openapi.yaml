@@ -1,0 +1,325 @@
+# Contrat d'API réseau de VIGIE-Coop (exigence CIF S05).
+# Source de vérité : desktop/src-tauri/src/api.rs (routes, jeton, erreurs)
+# et desktop/src-tauri/src/identity.rs (SanctionsMatchView, ChampComparaison,
+# Verdict). Toute modification de ces fichiers doit être reportée ici.
+# Toutes les données des exemples sont FICTIVES.
+openapi: 3.1.0
+info:
+  title: API réseau VIGIE-Coop (poste de conformité)
+  version: 0.1.0
+  summary: Lecture seule des correspondances de sanctions en attente de décision.
+  description: |
+    Serveur HTTP (Axum) démarré automatiquement en tâche de fond par
+    l'application desktop VIGIE-Coop (desktop/src-tauri/src/lib.rs:519-536).
+    Il sert à l'application mobile de l'agent de conformité les
+    correspondances de **sanctions** encore en attente de décision.
+
+    Portée volontairement limitée : ni profilage comportemental, ni règles
+    locales, ni statuts PPE, ni écriture (desktop/src-tauri/src/api.rs:23-28,
+    48-49, 155-159).
+
+    Authentification : jeton d'appairage transmis dans l'en-tête
+    `x-vigie-token`, obligatoire sur `/api/sanctions`, absent sur
+    `/api/sante` (api.rs:129-139). Le jeton est conservé dans
+    `<répertoire de données>/api-token.txt` sur le poste (api.rs:44-46, 52).
+
+    Limites de sécurité : transport HTTP non chiffré, écoute sur toutes les
+    interfaces (0.0.0.0), CORS ouvert à toute origine. Voir docs/API.md.
+servers:
+  - url: http://{adresseDuPoste}:4737
+    description: Poste de conformité (port fixe, api.rs:51 et 141).
+    variables:
+      adresseDuPoste:
+        default: localhost
+        description: |
+          Adresse IP ou nom du poste desktop joignable par le mobile
+          (adresse locale sur le Wi-Fi de l'agence, ou adresse exposée par
+          l'institution via tunnel, VPN ou reverse proxy).
+tags:
+  - name: Disponibilité
+    description: Vérification que le poste répond, sans authentification.
+  - name: Sanctions
+    description: Correspondances de sanctions en attente de décision.
+paths:
+  /api/sante:
+    get:
+      tags: [Disponibilité]
+      operationId: sante
+      summary: Vérifier que le poste répond
+      description: |
+        Route publique : le mobile doit pouvoir vérifier que le poste répond
+        avant de connaître le jeton (api.rs:133-136). Réponse constante
+        (api.rs:151-153).
+      security: []
+      responses:
+        '200':
+          description: Le serveur est démarré.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Sante'
+              examples:
+                ok:
+                  value:
+                    statut: ok
+                    application: VIGIE-Coop
+  /api/sanctions:
+    get:
+      tags: [Sanctions]
+      operationId: listerSanctions
+      summary: Lister les correspondances de sanctions en attente de décision
+      description: |
+        Renvoie uniquement les correspondances dont `typeListe` vaut
+        `sanction` et dont `decision` est nulle (filtre api.rs:160-167).
+        Ordre hérité de la requête SQL : similarité décroissante
+        (identity.rs:1890-1899). Aucun paramètre, aucune pagination ;
+        le filtre par Coopec n'est pas utilisé (`None`, api.rs:161).
+      security:
+        - jetonAppairage: []
+      responses:
+        '200':
+          description: Liste (éventuellement vide) des correspondances à traiter.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/SanctionsMatchView'
+              examples:
+                uneCorrespondance:
+                  summary: Une correspondance fictive en attente
+                  value:
+                    - id: sm_ci-demo-0042_wl-demo-0007
+                      clientIdentityId: ci-demo-0042
+                      clientNomComplet: HOUNKPATIN-FICTIF Codjo Aristide
+                      watchlistEntryId: wl-demo-0007
+                      typeListe: sanction
+                      source: Liste de démonstration (fictive)
+                      versionListe: DEMO-2026-10-15
+                      motif: Entrée fictive créée pour la documentation de l'API.
+                      similarite: 0.788
+                      champs:
+                        - libelle: Nom et prénoms
+                          valeurA: HOUNKPATIN-FICTIF Codjo Aristide
+                          valeurB: Codjo Aristide HOUNKPATEN-FICTIF
+                          verdict: proche
+                          jaroWinkler: 0.94
+                          levenshtein: 1
+                        - libelle: Date de naissance
+                          valeurA: '1979-03-14'
+                          valeurB: '1979-03-14'
+                          verdict: exact
+                          jaroWinkler: null
+                          levenshtein: null
+                        - libelle: Nationalité
+                          valeurA: Béninoise
+                          valeurB: Béninoise
+                          verdict: exact
+                          jaroWinkler: 1.0
+                          levenshtein: 0
+                        - libelle: Lieu de naissance
+                          valeurA: Abomey
+                          valeurB: Non renseigné
+                          verdict: absent
+                          jaroWinkler: null
+                          levenshtein: null
+                        - libelle: Numéro de pièce
+                          valeurA: Non renseigné
+                          valeurB: Non renseigné
+                          verdict: absent
+                          jaroWinkler: null
+                          levenshtein: null
+                      decision: null
+                      decisionMotif: null
+                      decidePar: null
+                      decideLe: null
+                      detecteLe: '2026-10-20 07:42:05'
+                aucune:
+                  summary: Aucune correspondance en attente
+                  value: []
+        '401':
+          description: |
+            En-tête `x-vigie-token` absent ou différent du jeton du poste
+            (api.rs:83-95). Message constant.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErreurApi'
+              examples:
+                jetonInvalide:
+                  value:
+                    erreur: Jeton d'appairage manquant ou invalide.
+        '500':
+          description: |
+            Échec de lecture de la base identité (verrou, SQL, ou champs_json
+            illisible) ; le message d'erreur interne est renvoyé tel quel
+            (api.rs:102-104, 169).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErreurApi'
+              examples:
+                erreurBase:
+                  summary: Exemple fictif, le texte exact dépend de l'erreur
+                  value:
+                    erreur: database is locked
+components:
+  securitySchemes:
+    jetonAppairage:
+      type: apiKey
+      in: header
+      name: x-vigie-token
+      description: |
+        Jeton d'appairage de 64 caractères hexadécimaux (deux UUID v4 au
+        format simple concaténés, api.rs:77), généré au premier démarrage et
+        conservé dans `<répertoire de données>/api-token.txt` (api.rs:69-81).
+        Comparaison exacte avec la valeur de l'en-tête (api.rs:84-89).
+  schemas:
+    Sante:
+      type: object
+      description: Corps construit par serde_json::json! (api.rs:152).
+      required: [statut, application]
+      additionalProperties: false
+      properties:
+        statut:
+          type: string
+          const: ok
+        application:
+          type: string
+          const: VIGIE-Coop
+    ErreurApi:
+      type: object
+      description: Struct ErreurApi (api.rs:97-100), sans renommage serde.
+      required: [erreur]
+      additionalProperties: false
+      properties:
+        erreur:
+          type: string
+          description: Message d'erreur lisible, en français pour le 401.
+    Verdict:
+      type: string
+      description: |
+        Enum Verdict, sérialisé en minuscules (identity.rs:230-237,
+        `rename_all = "lowercase"`).
+        `exact` : valeurs identiques après normalisation ; `proche` :
+        similarité Jaro-Winkler au-dessus du seuil ; `different` : en
+        dessous ; `absent` : au moins une des deux valeurs manque.
+      enum: [exact, proche, absent, different]
+    ChampComparaison:
+      type: object
+      description: |
+        Confrontation d'un champ entre le dossier client (A) et l'entrée de
+        liste (B). Struct ChampComparaison (identity.rs:239-248,
+        `rename_all = "camelCase"`). Lu depuis la colonne champs_json figée
+        à la détection (identity.rs:1933-1937).
+      required: [libelle, valeurA, valeurB, verdict, jaroWinkler, levenshtein]
+      additionalProperties: false
+      properties:
+        libelle:
+          type: string
+          description: |
+            Libellé du champ. Pour les sanctions : « Nom et prénoms »,
+            « Date de naissance », « Nationalité », « Lieu de naissance »,
+            « Numéro de pièce », et « Alias listé » si l'entrée a un alias
+            (identity.rs:463-563).
+          examples: [Nom et prénoms]
+        valeurA:
+          type: string
+          description: Valeur côté client ; « Non renseigné » si absente.
+        valeurB:
+          type: string
+          description: Valeur côté liste ; « Non renseigné » si absente.
+        verdict:
+          $ref: '#/components/schemas/Verdict'
+        jaroWinkler:
+          type: [number, 'null']
+          minimum: 0
+          maximum: 1
+          description: Similarité Jaro-Winkler ; null si une valeur est absente ou pour une date.
+        levenshtein:
+          type: [integer, 'null']
+          minimum: 0
+          description: Distance de Levenshtein ; null si une valeur est absente ou pour une date.
+    SanctionsMatchView:
+      type: object
+      description: |
+        Struct SanctionsMatchView (identity.rs:705-725,
+        `rename_all = "camelCase"`). Les champs Option sont toujours présents
+        et valent null quand ils sont vides (pas de skip_serializing_if).
+      required:
+        - id
+        - clientIdentityId
+        - clientNomComplet
+        - watchlistEntryId
+        - typeListe
+        - source
+        - versionListe
+        - motif
+        - similarite
+        - champs
+        - decision
+        - decisionMotif
+        - decidePar
+        - decideLe
+        - detecteLe
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          description: Identifiant de la correspondance, construit `sm_<id client>_<id entrée>` (identity.rs:1758).
+        clientIdentityId:
+          type: string
+          description: Identifiant du dossier client concerné.
+        clientNomComplet:
+          type: string
+          description: Nom puis prénoms du client, séparés par une espace (identity.rs:1910).
+        watchlistEntryId:
+          type: string
+          description: Identifiant de l'entrée de liste réglementaire.
+        typeListe:
+          type: string
+          description: |
+            `sanction` ou `ppe` dans la struct ; cette route ne renvoie que
+            `sanction` (api.rs:165).
+          const: sanction
+        source:
+          type: string
+          description: Libellé de la liste source (par exemple la liste récapitulative du Conseil de sécurité de l'ONU, watchlist_onu.rs:21).
+        versionListe:
+          type: string
+          description: Version de la liste au moment de la synchronisation (format libre, par exemple `ONU-2026-09-18`).
+        motif:
+          type: string
+          description: Motif d'inscription tel que fourni par la liste.
+        similarite:
+          type: number
+          exclusiveMinimum: 0
+          exclusiveMaximum: 1
+          description: |
+            Score combiné, fonction logistique d'une somme pondérée
+            (identity.rs:47-49, 563). Une correspondance n'est enregistrée
+            qu'à partir de 0,35 (identity.rs:38, 1754).
+        champs:
+          type: array
+          items:
+            $ref: '#/components/schemas/ChampComparaison'
+        decision:
+          type: [string, 'null']
+          enum: [confirmee, ecartee, null]
+          description: Toujours null sur cette route (filtre api.rs:165) ; valeurs possibles en base selon la migration 004.
+        decisionMotif:
+          type: [string, 'null']
+          description: Motif de la décision ; attendu null pour une correspondance non décidée (À vérifier).
+        decidePar:
+          type: [string, 'null']
+          description: Auteur de la décision ; attendu null pour une correspondance non décidée (À vérifier).
+        decideLe:
+          type: [string, 'null']
+          description: Horodatage de la décision ; attendu null pour une correspondance non décidée (À vérifier).
+        detecteLe:
+          type: string
+          description: |
+            Horodatage de détection posé par SQLite `CURRENT_TIMESTAMP`
+            (identity.rs:1763), donc au format `AAAA-MM-JJ HH:MM:SS` en UTC,
+            sans « T » ni fuseau. Le mobile le convertit (network-api.ts:78-82).
+          examples: ['2026-10-20 07:42:05']
