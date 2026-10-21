@@ -1,0 +1,69 @@
+# Installateur Windows VIGIE-Coop (exigence CIF A09 « Versions livrables »).
+# Sur une machine Windows de GitHub : tests Rust, puis construction de
+# l'installateur NSIS (.exe) et dépôt de celui-ci comme artefact de
+# l'exécution (onglet Actions > exécution > Artifacts).
+name: Installateur Windows
+
+on:
+  push:
+    branches:
+      - "integration/**"
+      - "release/**"
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+concurrency:
+  group: installateur-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    name: Tests et installateur Windows
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+
+      - name: Toolchain Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop/src-tauri -> target
+
+      - name: npm ci
+        working-directory: desktop
+        run: npm ci
+
+      # Les tests tournent sur l'OS cible avant toute construction :
+      # un installateur n'est produit que si la suite passe sous Windows.
+      - name: cargo test
+        working-directory: desktop/src-tauri
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force ..\dist | Out-Null
+          cargo test --locked
+
+      # beforeBuildCommand (tauri.conf.json) lance `npm run build`,
+      # c'est-à-dire tsc puis vite build : une erreur de typage arrête ici.
+      - name: Construire l'installateur NSIS
+        working-directory: desktop
+        run: npm run tauri build -- --bundles nsis
+
+      - name: Publier l'installateur comme artefact
+        uses: actions/upload-artifact@v4
+        with:
+          name: VIGIE-Coop-installateur-windows-${{ github.sha }}
+          path: desktop/src-tauri/target/release/bundle/nsis/*.exe
+          if-no-files-found: error
+          retention-days: 30
