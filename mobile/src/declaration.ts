@@ -6,6 +6,7 @@
 
 import type { Alerte } from "./data";
 import type { Session } from "./auth";
+import { imprimerDocument } from "./natif";
 
 interface DeclarationMobile {
   secteurActivite: string;
@@ -257,7 +258,7 @@ export function ecranDeclaration(session: Session, alerte: Alerte, retour: () =>
   app.querySelector("#exporter")!.addEventListener("click", () => {
     lire();
     app.querySelector(".imprimable")!.innerHTML = rendreImprimable(d, alerte);
-    window.print();
+    imprimerDocument("Déclaration de soupçon CENTIF");
   });
 }
 

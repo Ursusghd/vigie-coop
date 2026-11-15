@@ -11,6 +11,7 @@ import {
 } from "./data";
 import { ecranFicheAnalyse, ficheRetientDeclarationCentif } from "./fiche-analyse";
 import { ecranDeclaration } from "./declaration";
+import { estNatif } from "./natif";
 import {
   adressePosteEnregistree,
   arreterSynchronisationContinue,
@@ -486,7 +487,10 @@ const session = sessionActive();
 if (session) ecranFile(session);
 else ecranConnexion();
 
-if ("serviceWorker" in navigator) {
+// Dans l'APK Android, les fichiers de l'application sont déjà dans le paquet :
+// elle s'ouvre hors ligne sans Service Worker, et la WebView ne lui laisserait
+// de toute façon pas intercepter les requêtes.
+if ("serviceWorker" in navigator && !estNatif()) {
   window.addEventListener("load", () => {
     navigator.serviceWorker.register("/sw.js").catch(() => {
       /* l'application reste utilisable sans installation */

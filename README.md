@@ -543,6 +543,36 @@ npm run build              # produit mobile/dist/, à servir tel quel
 Servir ce build sur `localhost` ou en HTTPS est nécessaire pour que le
 Service Worker et l'installation en PWA fonctionnent réellement, voir §10.
 
+### Construire l'APK Android
+
+La même application est empaquetée en APK par Capacitor (`mobile/android/`,
+`mobile/capacitor.config.json`). L'APK est construit par GitHub Actions
+(`.github/workflows/apk-android.yml`) à chaque push sur `integration/**`,
+`release/**` et sur les tags `v*` : il se télécharge dans l'onglet Actions,
+exécution « APK Android », rubrique Artifacts. Aucun outil Android n'est
+nécessaire sur le poste de développement pour cela.
+
+Pour le construire à la main, il faut en plus le JDK 21 et le SDK Android
+(plateforme 36) :
+
+```bash
+cd mobile
+npm ci
+npm run android:sync       # tsc, vite build, copie dans mobile/android
+cd android
+./gradlew assembleDebug    # app/build/outputs/apk/debug/app-debug.apk
+```
+
+Installation sur le téléphone : copier l'APK, l'ouvrir, autoriser
+l'installation depuis cette source. C'est une construction « debug », signée
+par une clé de test : pour installer une version plus récente, désinstaller
+d'abord la précédente.
+
+Dans l'APK, l'export PDF passe par un petit plugin natif
+(`ImpressionPlugin.java`, appelé depuis `mobile/src/natif.ts`), parce que
+`window.print()` ne fait rien dans la WebView d'une application Android. Le
+Service Worker n'y est pas enregistré : les fichiers sont dans le paquet.
+
 ### Installer l'assistant IA (optionnel)
 
 ```bash
@@ -1016,15 +1046,17 @@ n'existent, dans un navigateur, que sur une page servie en HTTPS ou en
 fonctionne : c'est une règle des navigateurs, pas un réglage à activer côté
 projet. À l'inverse, une page chargée en HTTPS n'a pas le droit d'appeler
 une API en `http://<ip>:4737` (le navigateur bloque ce contenu mixte).
-Aujourd'hui, le projet n'a pas tranché cette tension : le mode hors ligne
-(HTTPS/localhost) et l'appairage en direct (HTTP local) ne sont pas prouvés
-fonctionner simultanément sur un déploiement réel. Deux pistes, non
-implémentées :
+Dans un navigateur, le projet n'a pas tranché cette tension : le mode hors
+ligne (HTTPS/localhost) et l'appairage en direct (HTTP local) ne sont pas
+prouvés fonctionner simultanément sur un déploiement réel. Deux pistes :
 
 - servir l'application et l'API depuis le poste en HTTPS, avec un
-  certificat local que le téléphone reconnaît ;
-- empaqueter le mobile en application Android native, ce que Tauri 2 sait
-  faire, ce qui supprime la contrainte du navigateur.
+  certificat local que le téléphone reconnaît (non implémenté) ;
+- empaqueter le mobile en application Android native, ce qui supprime la
+  contrainte du navigateur. C'est l'objet de l'APK (§5, « Construire l'APK
+  Android ») : les fichiers sont dans le paquet, donc l'application s'ouvre
+  hors ligne, et elle est autorisée à appeler l'API du poste en HTTP local.
+  Cette combinaison reste à constater sur un téléphone réel.
 
 Un vrai « push » (notification reçue même application fermée) transite en
 outre par un service externe au fabricant du navigateur (Google, pour

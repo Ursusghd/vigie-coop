@@ -1,0 +1,78 @@
+# APK Android VIGIE-Coop (exigence CIF A09 « Versions livrables » : APK pour
+# le mobile). Sur une machine Linux de GitHub : vérification de types et
+# construction de la PWA, copie dans le projet Android (Capacitor), puis
+# construction de l'APK et dépôt de celui-ci comme artefact de l'exécution
+# (onglet Actions > exécution > Artifacts).
+#
+# L'APK produit est une construction « debug » : installable directement sur
+# un téléphone (sources inconnues à autoriser), mais signée par une clé de
+# test propre à chaque exécution. Pour installer une nouvelle version, il
+# faut donc désinstaller la précédente. Une clé de signature stable reste à
+# mettre en place (voir docs/dossier-technique/ECARTS.md, A09).
+name: APK Android
+
+on:
+  push:
+    branches:
+      - "integration/**"
+      - "release/**"
+      - "sprint2/a09-apk"
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+concurrency:
+  group: apk-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  android:
+    name: PWA et APK Android
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: mobile/package-lock.json
+
+      # Capacitor 8 et le plugin Android Gradle 8.13 demandent le JDK 21.
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: npm ci
+        working-directory: mobile
+        run: npm ci
+
+      # tsc puis vite build, puis copie de mobile/dist dans le projet Android :
+      # une erreur de typage arrête ici, avant toute construction native.
+      - name: Construire la PWA et la copier dans le projet Android
+        working-directory: mobile
+        run: npm run android:sync
+
+      - name: Construire l'APK
+        working-directory: mobile/android
+        run: ./gradlew assembleDebug --no-daemon
+
+      - name: Nommer l'APK
+        run: |
+          mkdir -p livrable
+          cp mobile/android/app/build/outputs/apk/debug/app-debug.apk \
+             livrable/VIGIE-Coop-mobile-0.1.0-debug.apk
+
+      - name: Publier l'APK comme artefact
+        uses: actions/upload-artifact@v4
+        with:
+          name: VIGIE-Coop-apk-android-${{ github.sha }}
+          path: livrable/*.apk
+          if-no-files-found: error
+          retention-days: 30
