@@ -74,7 +74,28 @@ function ecranConnexion() {
 // Aucun nom de client n'apparaît ici : c'est l'écran consulté d'un coup d'oeil,
 // au guichet ou dans la rue, donc celui qui reste exposé aux regards.
 
-function ecranFile(session: Session, statutSync: "inconnu" | "direct" | "local" = "inconnu") {
+type StatutSync = "inconnu" | "direct" | "local";
+
+/** Lance la synchronisation continue pour la file affichée. La file n'est
+ * redessinée que si quelque chose a changé à l'écran (statut direct/local,
+ * nombre d'alertes), et ce redessin ne relance PAS la synchronisation :
+ * sinon chaque résultat redessine, chaque redessin relance une tentative,
+ * et sans poste configuré (réponse immédiate) l'application se fige dans
+ * une boucle sans fin dès la connexion. */
+function suivreLePoste(session: Session, statutAffiche: StatutSync) {
+  let statut = statutAffiche;
+  let nombre = alertes.length;
+  demarrerSynchronisationContinue((enDirect) => {
+    if (!sessionActive()) return;
+    const nouveau: StatutSync = enDirect ? "direct" : "local";
+    if (nouveau === statut && alertes.length === nombre) return;
+    statut = nouveau;
+    nombre = alertes.length;
+    ecranFile(session, nouveau, false);
+  });
+}
+
+function ecranFile(session: Session, statutSync: StatutSync = "inconnu", lancerSync = true) {
   const enAttente = alertes.filter((a) => !a.priseEnChargePar);
   const libelleStatut =
     statutSync === "direct"
@@ -113,9 +134,7 @@ function ecranFile(session: Session, statutSync: "inconnu" | "direct" | "local" 
       seDeconnecter();
       ecranConnexion();
     });
-    demarrerSynchronisationContinue((enDirect) => {
-      if (sessionActive()) ecranFile(session, enDirect ? "direct" : "local");
-    });
+    if (lancerSync) suivreLePoste(session, statutSync);
     return;
   }
 
@@ -158,9 +177,7 @@ function ecranFile(session: Session, statutSync: "inconnu" | "direct" | "local" 
   // statut (direct/local) est affiché à l'écran, jamais deviné
   // silencieusement : un agent qui croit voir les alertes du poste alors
   // qu'il ne voit que les siennes prendrait de mauvaises décisions.
-  demarrerSynchronisationContinue((enDirect) => {
-    if (sessionActive()) ecranFile(session, enDirect ? "direct" : "local");
-  });
+  if (lancerSync) suivreLePoste(session, statutSync);
 }
 
 // --- Réglages du poste de conformité ------------------------------------------
