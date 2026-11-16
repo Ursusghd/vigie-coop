@@ -48,5 +48,8 @@ export function seDeconnecter() {
 
 /** Vérifie le code sans ouvrir de session : sert aux ré-authentifications. */
 export function verifierCode(code: string): boolean {
-  return code === COMPTE.motDePasse;
+  // Les claviers de téléphone ajoutent volontiers une majuscule initiale ou
+  // une espace finale : pour ce mot de passe de démonstration, on les tolère
+  // plutôt que d'afficher « incorrect » à quelqu'un qui a tapé le bon mot.
+  return code.trim().toLowerCase() === COMPTE.motDePasse;
 }

@@ -53,7 +53,7 @@ function ecranConnexion() {
         Alertes de conformité
       </p>
       <label class="champ" for="mdp">Mot de passe</label>
-      <input class="saisie" id="mdp" type="password" autocomplete="current-password" />
+      <input class="saisie" id="mdp" type="password" autocomplete="current-password" autocapitalize="none" autocorrect="off" spellcheck="false" />
       <div class="erreur" id="err" hidden>Mot de passe incorrect.</div>
       <button class="btn btn--primaire" type="submit">Continuer</button>
     </form>
@@ -228,7 +228,7 @@ function demanderAcces(session: Session, alerteId: string) {
         Le détail d'une alerte nomme un client. Confirmez avant affichage.
       </p>
       <label class="champ" for="code">Code</label>
-      <input class="saisie" id="code" type="password" inputmode="numeric" autocomplete="current-password" />
+      <input class="saisie" id="code" type="password" autocomplete="current-password" autocapitalize="none" autocorrect="off" spellcheck="false" />
       <div class="erreur" id="e" hidden>Code incorrect.</div>
       <div class="feuille__boutons">
         <button class="btn btn--primaire" type="submit">Afficher l'alerte</button>
@@ -423,7 +423,7 @@ function confirmerAction(session: Session, alerte: Alerte, action: Action) {
       ${
         action.effetReel
           ? `<label class="champ" for="code">Confirmez votre identité</label>
-             <input class="saisie" id="code" type="password" inputmode="numeric" autocomplete="current-password" />
+             <input class="saisie" id="code" type="password" autocomplete="current-password" autocapitalize="none" autocorrect="off" spellcheck="false" />
              <div class="erreur" id="e" hidden>Code incorrect.</div>`
           : ""
       }
