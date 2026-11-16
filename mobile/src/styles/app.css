@@ -511,3 +511,69 @@ button { cursor: pointer; }
   .imprimable h3 { font-size: 13px; margin: 10px 0 2px; }
   .imprimable p { font-size: 12px; margin: 0 0 8px; line-height: 1.4; }
 }
+
+/* --- Base centrale : dossiers membres, états, liens discrets --- */
+
+.etat {
+  display: inline-block;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: var(--gray-100);
+  color: var(--gray-700);
+  white-space: nowrap;
+}
+.etat--a_completer { background: var(--warning-100); color: var(--warning-800); }
+.etat--renvoye { background: var(--danger-100); color: var(--danger-800); }
+.etat--transmis { background: var(--accent-100); color: var(--accent-800); }
+.etat--valide { background: var(--success-100); color: var(--success-700); }
+
+.carte__titre { font-weight: 600; color: var(--gray-950); }
+
+.section {
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--gray-500);
+  margin: 16px 2px 8px;
+}
+
+.lien {
+  display: block;
+  width: 100%;
+  min-height: var(--touche);
+  margin-top: 6px;
+  background: none;
+  border: none;
+  color: var(--accent-700);
+  font-size: 14px;
+  text-decoration: underline;
+}
+
+.ligne {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 7px 0;
+  font-size: 14px;
+  border-bottom: 1px solid var(--gray-100);
+}
+.ligne:last-child { border-bottom: none; }
+.ligne span:first-child { color: var(--gray-500); flex-shrink: 0; }
+.ligne span:last-child { text-align: right; color: var(--gray-950); }
+
+.info {
+  background: var(--accent-50);
+  border: 1px solid var(--accent-100);
+  color: var(--accent-800);
+  font-size: 13px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  margin-bottom: 12px;
+}
+
+textarea.saisie { min-height: 90px; resize: vertical; font-family: inherit; font-size: inherit; }
+select.saisie { font-family: inherit; font-size: inherit; }

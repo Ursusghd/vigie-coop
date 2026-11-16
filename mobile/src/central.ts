@@ -1,0 +1,392 @@
+// Liaison avec la base centrale (Supabase : authentification + API REST sur
+// PostgreSQL). Schéma et règles d'accès : dossier central/ du dépôt.
+//
+// L'application n'embarque QUE l'adresse du projet et sa clé publique, faite
+// pour être distribuée. Jamais le mot de passe de la base ni une clé
+// d'administration : un APK se décompile. La clé publique seule ne donne
+// accès à rien ; c'est le compte de la personne connectée qui ouvre, côté
+// serveur, les lignes que son rôle a le droit de voir, et chaque écriture
+// passe par une fonction du serveur qui revérifie ce rôle et journalise.
+//
+// Aucune bibliothèque : quelques appels fetch suffisent, et l'application
+// doit rester légère. Rien de ce qui vient de la base n'est conservé sur le
+// téléphone (ni cache, ni stockage) : sans réseau, le mode central affiche
+// qu'il est injoignable plutôt que des données périmées.
+
+import { ouvrirSession, sessionActive, type Role, type Session } from "./auth";
+import type { Action, Alerte, CodeAction } from "./data";
+
+const CLE_URL = "vigiecoop.mobile.central_url";
+const CLE_CLE = "vigiecoop.mobile.central_cle";
+const DOMAINE_IDENTIFIANT = "vigiecoop.test";
+const DELAI_MS = 12_000;
+
+export interface ConfigCentrale {
+  url: string;
+  cle: string;
+}
+
+function lire(cle: string): string {
+  try {
+    return localStorage.getItem(cle) ?? "";
+  } catch {
+    return "";
+  }
+}
+
+/** Réglage saisi sur le téléphone, sinon valeurs fournies à la construction
+ * (VITE_CENTRAL_URL et VITE_CENTRAL_CLE, voir mobile/.env.example). */
+export function configCentrale(): ConfigCentrale | null {
+  const url = (lire(CLE_URL) || (import.meta.env.VITE_CENTRAL_URL as string | undefined) || "").trim().replace(/\/+$/, "");
+  const cle = (lire(CLE_CLE) || (import.meta.env.VITE_CENTRAL_CLE as string | undefined) || "").trim();
+  return url && cle ? { url, cle } : null;
+}
+
+export function reglagesCentraleSaisis(): ConfigCentrale {
+  return {
+    url: lire(CLE_URL) || ((import.meta.env.VITE_CENTRAL_URL as string | undefined) ?? ""),
+    cle: lire(CLE_CLE) || ((import.meta.env.VITE_CENTRAL_CLE as string | undefined) ?? ""),
+  };
+}
+
+export function enregistrerConfigCentrale(url: string, cle: string) {
+  try {
+    localStorage.setItem(CLE_URL, url.trim());
+    localStorage.setItem(CLE_CLE, cle.trim());
+  } catch {
+    /* stockage indisponible */
+  }
+}
+
+/** `reseau` : serveur injoignable. `session` : il faut se reconnecter.
+ * `refus` : le serveur a répondu non (droits, règle métier, saisie). */
+export class ErreurCentrale extends Error {
+  constructor(
+    message: string,
+    public nature: "reseau" | "session" | "refus" | "config"
+  ) {
+    super(message);
+  }
+}
+
+interface Reponse {
+  ok: boolean;
+  statut: number;
+  corps: unknown;
+}
+
+async function appel(chemin: string, options: { methode?: string; corps?: unknown; jeton?: string } = {}): Promise<Reponse> {
+  const config = configCentrale();
+  if (!config) throw new ErreurCentrale("La base centrale n'est pas configurée.", "config");
+
+  const controleur = new AbortController();
+  const delai = setTimeout(() => controleur.abort(), DELAI_MS);
+  try {
+    const reponse = await fetch(config.url + chemin, {
+      method: options.methode ?? "GET",
+      signal: controleur.signal,
+      headers: {
+        apikey: config.cle,
+        Authorization: `Bearer ${options.jeton ?? config.cle}`,
+        ...(options.corps !== undefined ? { "Content-Type": "application/json" } : {}),
+      },
+      body: options.corps !== undefined ? JSON.stringify(options.corps) : undefined,
+    });
+    const texte = await reponse.text();
+    let corps: unknown = null;
+    try {
+      corps = texte ? JSON.parse(texte) : null;
+    } catch {
+      corps = texte;
+    }
+    return { ok: reponse.ok, statut: reponse.status, corps };
+  } catch {
+    throw new ErreurCentrale("Base centrale injoignable. Vérifiez la connexion du téléphone.", "reseau");
+  } finally {
+    clearTimeout(delai);
+  }
+}
+
+function messageDuServeur(corps: unknown, defaut: string): string {
+  if (corps && typeof corps === "object") {
+    const c = corps as Record<string, unknown>;
+    const m = c.message ?? c.msg ?? c.error_description;
+    if (typeof m === "string" && m) return m;
+  }
+  return defaut;
+}
+
+// --- Authentification ----------------------------------------------------------
+
+function emailDe(identifiant: string): string {
+  const i = identifiant.trim().toLowerCase();
+  return i.includes("@") ? i : `${i}@${DOMAINE_IDENTIFIANT}`;
+}
+
+interface Jetons {
+  access_token: string;
+  refresh_token: string;
+  expires_in: number;
+}
+
+async function demanderJetons(email: string, motDePasse: string): Promise<Jetons | null> {
+  const r = await appel("/auth/v1/token?grant_type=password", {
+    methode: "POST",
+    corps: { email, password: motDePasse },
+  });
+  if (r.ok) return r.corps as Jetons;
+  // 400 : identifiant ou mot de passe faux. Tout autre refus (clé publique
+  // invalide, projet en pause…) est un problème de réglage, pas de saisie.
+  if (r.statut === 400) return null;
+  throw new ErreurCentrale(messageDuServeur(r.corps, `La base centrale a refusé la connexion (${r.statut}).`), "config");
+}
+
+interface LigneProfil {
+  identifiant: string;
+  nom: string;
+  role: Role;
+  agence: string;
+  actif: boolean;
+}
+
+/** Ouvre une session sur la base centrale. Renvoie `null` si l'identifiant
+ * ou le mot de passe est faux. */
+export async function connexionCentrale(identifiant: string, motDePasse: string): Promise<Session | null> {
+  const email = emailDe(identifiant);
+  const jetons = await demanderJetons(email, motDePasse);
+  if (!jetons) return null;
+
+  const r = await appel("/rest/v1/vigie_profils?select=identifiant,nom,role,agence,actif", { jeton: jetons.access_token });
+  if (!r.ok) throw new ErreurCentrale(messageDuServeur(r.corps, "Profil illisible sur la base centrale."), "config");
+  const profil = (r.corps as LigneProfil[])[0];
+  if (!profil || !profil.actif) {
+    throw new ErreurCentrale("Ce compte n'a pas de profil VIGIE-Coop actif.", "refus");
+  }
+  return ouvrirSession({
+    nom: profil.nom,
+    role: profil.role,
+    mode: "central",
+    agence: profil.agence,
+    identifiant: profil.identifiant,
+    email,
+    jeton: jetons.access_token,
+    rafraichissement: jetons.refresh_token,
+    expire: Date.now() + jetons.expires_in * 1000,
+  });
+}
+
+/** Ré-authentification : le mot de passe est revérifié par le serveur, pas
+ * comparé sur le téléphone. Lève ErreurCentrale si le serveur est injoignable. */
+export async function verifierMotDePasseCentral(session: Session, motDePasse: string): Promise<boolean> {
+  if (!session.email || !motDePasse) return false;
+  return (await demanderJetons(session.email, motDePasse)) !== null;
+}
+
+/** Jeton valide de la session en cours, renouvelé s'il arrive à expiration. */
+async function jetonCourant(forcer = false): Promise<string> {
+  const session = sessionActive();
+  if (!session || session.mode !== "central" || !session.jeton) {
+    throw new ErreurCentrale("Session terminée. Reconnectez-vous.", "session");
+  }
+  if (!forcer && (session.expire ?? 0) - Date.now() > 60_000) return session.jeton;
+
+  const r = await appel("/auth/v1/token?grant_type=refresh_token", {
+    methode: "POST",
+    corps: { refresh_token: session.rafraichissement },
+  });
+  if (!r.ok) throw new ErreurCentrale("Session expirée. Reconnectez-vous.", "session");
+  const j = r.corps as Jetons;
+  ouvrirSession({
+    ...session,
+    jeton: j.access_token,
+    rafraichissement: j.refresh_token,
+    expire: Date.now() + j.expires_in * 1000,
+  });
+  return j.access_token;
+}
+
+async function requete<T>(chemin: string, options: { methode?: string; corps?: unknown } = {}): Promise<T> {
+  let r = await appel(chemin, { ...options, jeton: await jetonCourant() });
+  if (r.statut === 401) r = await appel(chemin, { ...options, jeton: await jetonCourant(true) });
+  if (r.statut === 401) throw new ErreurCentrale("Session expirée. Reconnectez-vous.", "session");
+  if (!r.ok) throw new ErreurCentrale(messageDuServeur(r.corps, `Refus de la base centrale (${r.statut}).`), "refus");
+  return r.corps as T;
+}
+
+function rpc<T>(fonction: string, parametres: Record<string, unknown>): Promise<T> {
+  return requete<T>(`/rest/v1/rpc/${fonction}`, { methode: "POST", corps: parametres });
+}
+
+// --- Alertes (agent de conformité) ---------------------------------------------
+
+interface LigneAction {
+  code: CodeAction;
+  libelle: string;
+  motif: string;
+  auteur_nom: string;
+  horodatage: string;
+}
+
+interface LigneAlerte {
+  id: string;
+  reference: string;
+  gravite: Alerte["gravite"];
+  categorie: string;
+  recue_le: string;
+  echeance: string | null;
+  client: string;
+  comptes: string;
+  motifs: string[];
+  montant: number;
+  fondement: string;
+  lue_par_nom: string | null;
+  lue_le: string | null;
+  prise_en_charge_nom: string | null;
+  vigie_actions?: LigneAction[];
+}
+
+export function heure(horodatage: string): string {
+  return new Date(horodatage).toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" });
+}
+
+export function dateHeure(horodatage: string): string {
+  const d = new Date(horodatage);
+  return `${d.toLocaleDateString("fr-FR")} à ${heure(horodatage)}`;
+}
+
+function minutesEntre(debut: number, fin: number): number {
+  return Math.max(0, Math.round((fin - debut) / 60000));
+}
+
+function versAlerte(l: LigneAlerte): Alerte {
+  const maintenant = Date.now();
+  return {
+    id: l.id,
+    gravite: l.gravite,
+    categorie: l.categorie,
+    echeanceMinutes: l.echeance ? minutesEntre(maintenant, new Date(l.echeance).getTime()) : null,
+    recueIlYaMinutes: minutesEntre(new Date(l.recue_le).getTime(), maintenant),
+    client: l.client,
+    comptes: `${l.reference} · ${l.comptes}`,
+    motifs: l.motifs,
+    montant: Number(l.montant),
+    fondement: l.fondement,
+    luePar: l.lue_par_nom ? `${l.lue_par_nom}${l.lue_le ? ` à ${heure(l.lue_le)}` : ""}` : null,
+    priseEnChargePar: l.prise_en_charge_nom,
+    actionsPrises: (l.vigie_actions ?? [])
+      .slice()
+      .sort((a, b) => a.horodatage.localeCompare(b.horodatage))
+      .map(versActionPrise),
+  };
+}
+
+function versActionPrise(a: LigneAction): Alerte["actionsPrises"][number] {
+  return { code: a.code, libelle: a.libelle, horodatage: `${heure(a.horodatage)} · ${a.auteur_nom}`, motif: a.motif };
+}
+
+/** Toutes les alertes, avec les dispositions déjà prises par l'ensemble des
+ * agents. Les plus urgentes d'abord. */
+export async function chargerAlertes(): Promise<Alerte[]> {
+  const lignes = await requete<LigneAlerte[]>(
+    "/rest/v1/vigie_alertes?select=*,vigie_actions(code,libelle,motif,auteur_nom,horodatage)&order=echeance.asc.nullslast,recue_le.desc"
+  );
+  return lignes.map(versAlerte);
+}
+
+/** Enregistre la consultation (et la première lecture) côté serveur. */
+export async function ouvrirAlerteCentrale(alerteId: string): Promise<{ luePar: string | null }> {
+  const l = await rpc<LigneAlerte>("vigie_ouvrir_alerte", { p_alerte: alerteId });
+  return { luePar: versAlerte(l).luePar };
+}
+
+export async function agirCentrale(alerteId: string, action: Action, motif: string): Promise<Alerte["actionsPrises"][number]> {
+  const l = await rpc<LigneAction>("vigie_agir", {
+    p_alerte: alerteId,
+    p_code: action.code,
+    p_libelle: action.libelle,
+    p_motif: motif,
+  });
+  return versActionPrise(l);
+}
+
+// --- Dossiers membres (front officer, puis validation par la conformité) -------
+
+export type StatutDossier = "a_completer" | "transmis" | "valide" | "renvoye";
+
+export interface Dossier {
+  id: string;
+  reference: string;
+  agence: string;
+  statut: StatutDossier;
+  nom: string;
+  prenoms: string;
+  date_naissance: string | null;
+  npi: string | null;
+  type_piece: string | null;
+  numero_piece: string | null;
+  piece_identite_vue: boolean;
+  justificatif_domicile_vu: boolean;
+  telephone: string | null;
+  adresse: string | null;
+  profession: string | null;
+  employeur: string | null;
+  revenu_mensuel_declare: number | null;
+  sans_mandataire: boolean;
+  mandataire_nom: string | null;
+  mandataire_npi: string | null;
+  mandataire_lien: string | null;
+  modifie_par_nom: string | null;
+  modifie_le: string | null;
+  transmis_par_nom: string | null;
+  transmis_le: string | null;
+  decide_par_nom: string | null;
+  decide_le: string | null;
+  motif_renvoi: string | null;
+  /** Éléments encore manquants, calculés par le serveur. */
+  vigie_manquants: string[];
+}
+
+/** Champs que le front officer peut compléter. */
+export type ComplementsDossier = Pick<
+  Dossier,
+  | "type_piece"
+  | "numero_piece"
+  | "piece_identite_vue"
+  | "justificatif_domicile_vu"
+  | "telephone"
+  | "adresse"
+  | "profession"
+  | "employeur"
+  | "revenu_mensuel_declare"
+  | "sans_mandataire"
+  | "mandataire_nom"
+  | "mandataire_npi"
+  | "mandataire_lien"
+>;
+
+export function chargerDossiers(): Promise<Dossier[]> {
+  return requete<Dossier[]>("/rest/v1/vigie_dossiers?select=*,vigie_manquants&order=reference.asc");
+}
+
+export async function chargerDossier(id: string): Promise<Dossier | null> {
+  const l = await requete<Dossier[]>(`/rest/v1/vigie_dossiers?select=*,vigie_manquants&id=eq.${encodeURIComponent(id)}`);
+  return l[0] ?? null;
+}
+
+/** Nombre de dossiers en attente de validation (rôle conformité). */
+export async function compterDossiersTransmis(): Promise<number> {
+  const l = await requete<{ id: string }[]>("/rest/v1/vigie_dossiers?select=id&statut=eq.transmis");
+  return l.length;
+}
+
+export async function enregistrerDossier(id: string, champs: ComplementsDossier): Promise<void> {
+  await rpc("vigie_enregistrer_dossier", { p_dossier: id, p_champs: champs });
+}
+
+export async function transmettreDossier(id: string): Promise<void> {
+  await rpc("vigie_transmettre_dossier", { p_dossier: id });
+}
+
+export async function deciderDossier(id: string, decision: "valide" | "renvoye", motif: string | null): Promise<void> {
+  await rpc("vigie_decider_dossier", { p_dossier: id, p_decision: decision, p_motif: motif });
+}

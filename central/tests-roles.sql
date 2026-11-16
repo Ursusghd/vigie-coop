@@ -1,0 +1,76 @@
+begin;
+create temp table t_res (n serial, verif text, resultat text) on commit drop;
+grant all on t_res to authenticated, anon;
+grant usage on sequence t_res_n_seq to authenticated, anon;
+do $$
+declare
+  v_front uuid := (select id from public.vigie_profils where identifiant = 'charmant');
+  v_conf  uuid := (select id from public.vigie_profils where identifiant = 'thibaut');
+  v_al uuid := (select id from public.vigie_alertes where reference = 'AL-010');
+  v_d1 uuid := (select id from public.vigie_dossiers where reference = 'DM-001');
+  v_n int; v_txt text;
+begin
+  perform set_config('role', 'authenticated', true);
+
+  -- FRONT OFFICER
+  perform set_config('request.jwt.claims', json_build_object('sub', v_front, 'role', 'authenticated')::text, true);
+  select count(*) into v_n from public.vigie_alertes;
+  insert into t_res(verif, resultat) values ('front : alertes visibles (attendu 0)', v_n::text);
+  select count(*) into v_n from public.vigie_dossiers;
+  insert into t_res(verif, resultat) values ('front : dossiers visibles (attendu 5)', v_n::text);
+  select count(*) into v_n from public.vigie_profils;
+  insert into t_res(verif, resultat) values ('front : profils visibles (attendu 1, le sien)', v_n::text);
+  begin perform public.vigie_agir(v_al, 'geler_avoirs', 'Geler', 'test'); v_txt := 'ACCEPTÉ (anormal)';
+  exception when others then v_txt := 'refusé : ' || sqlerrm; end;
+  insert into t_res(verif, resultat) values ('front : geler des avoirs', v_txt);
+  begin update public.vigie_dossiers set statut = 'valide' where id = v_d1; get diagnostics v_n = row_count; v_txt := 'ACCEPTÉ, lignes=' || v_n;
+  exception when others then v_txt := 'refusé : ' || sqlerrm; end;
+  insert into t_res(verif, resultat) values ('front : écriture directe dans la table', v_txt);
+  begin perform public.vigie_transmettre_dossier(v_d1); v_txt := 'ACCEPTÉ (anormal)';
+  exception when others then v_txt := 'refusé : ' || sqlerrm; end;
+  insert into t_res(verif, resultat) values ('front : transmettre DM-001 incomplet', v_txt);
+  perform public.vigie_enregistrer_dossier(v_d1, '{"justificatif_domicile_vu": true, "statut": "valide", "telephone": "+229 00 00 00 01", "type_piece":"CIP","numero_piece":"CIP-FICTIF-0001","piece_identite_vue":true,"adresse":"Quartier fictif, Cotonou","profession":"Commerçante","revenu_mensuel_declare":180000,"sans_mandataire":true}');
+  select statut || ', manquants=' || cardinality(public.vigie_manquants(d)) into v_txt from public.vigie_dossiers d where id = v_d1;
+  insert into t_res(verif, resultat) values ('front : compléter DM-001 (statut forcé ignoré)', v_txt);
+  perform public.vigie_transmettre_dossier(v_d1);
+  select statut || ' par ' || transmis_par_nom into v_txt from public.vigie_dossiers where id = v_d1;
+  insert into t_res(verif, resultat) values ('front : transmettre DM-001 complet', v_txt);
+  begin perform public.vigie_decider_dossier(v_d1, 'valide'); v_txt := 'ACCEPTÉ (anormal)';
+  exception when others then v_txt := 'refusé : ' || sqlerrm; end;
+  insert into t_res(verif, resultat) values ('front : valider son propre dossier', v_txt);
+
+  -- AGENT DE CONFORMITÉ
+  perform set_config('request.jwt.claims', json_build_object('sub', v_conf, 'role', 'authenticated')::text, true);
+  select count(*) into v_n from public.vigie_alertes;
+  insert into t_res(verif, resultat) values ('conformité : alertes visibles (attendu 4)', v_n::text);
+  select count(*) into v_n from public.vigie_dossiers;
+  insert into t_res(verif, resultat) values ('conformité : dossiers visibles (attendu 2, transmis)', v_n::text);
+  perform public.vigie_ouvrir_alerte(v_al);
+  perform public.vigie_agir(v_al, 'prendre_en_charge', 'Prendre en charge', 'Schéma de collecte caractérisé');
+  select 'lue par ' || lue_par_nom || ', prise en charge par ' || prise_en_charge_nom into v_txt from public.vigie_alertes where id = v_al;
+  insert into t_res(verif, resultat) values ('conformité : ouvrir et prendre en charge AL-010', v_txt);
+  begin perform public.vigie_agir(v_al, 'prendre_en_charge', 'Prendre en charge', 'bis'); v_txt := 'ACCEPTÉ (anormal)';
+  exception when others then v_txt := 'refusé : ' || sqlerrm; end;
+  insert into t_res(verif, resultat) values ('conformité : même disposition une 2e fois', v_txt);
+  begin perform public.vigie_enregistrer_dossier(v_d1, '{"telephone":"x"}'); v_txt := 'ACCEPTÉ (anormal)';
+  exception when others then v_txt := 'refusé : ' || sqlerrm; end;
+  insert into t_res(verif, resultat) values ('conformité : modifier un dossier', v_txt);
+  perform public.vigie_decider_dossier(v_d1, 'renvoye', 'Justificatif illisible');
+  select statut || ' par ' || decide_par_nom || ' : ' || motif_renvoi into v_txt from public.vigie_dossiers where id = v_d1;
+  insert into t_res(verif, resultat) values ('conformité : renvoyer DM-001', v_txt);
+  begin delete from public.vigie_journal; get diagnostics v_n = row_count; v_txt := 'ACCEPTÉ, lignes=' || v_n;
+  exception when others then v_txt := 'refusé : ' || sqlerrm; end;
+  insert into t_res(verif, resultat) values ('conformité : effacer le journal', v_txt);
+  select count(*) || ' lignes : ' || string_agg(auteur_nom || '/' || type, ', ' order by horodatage, type) into v_txt from public.vigie_journal;
+  insert into t_res(verif, resultat) values ('journal', v_txt);
+
+  -- VISITEUR NON CONNECTÉ
+  perform set_config('role', 'anon', true);
+  perform set_config('request.jwt.claims', '{"role":"anon"}', true);
+  begin select count(*) into v_n from public.vigie_alertes; v_txt := 'lecture possible, lignes=' || v_n;
+  exception when others then v_txt := 'refusé : ' || sqlerrm; end;
+  insert into t_res(verif, resultat) values ('non connecté : lire les alertes', v_txt);
+  perform set_config('role', 'postgres', true);
+end $$;
+select verif, resultat from t_res order by n;
+rollback;

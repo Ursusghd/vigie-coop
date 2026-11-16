@@ -55,8 +55,15 @@ jobs:
 
       # tsc puis vite build, puis copie de mobile/dist dans le projet Android :
       # une erreur de typage arrête ici, avant toute construction native.
+      # Base centrale : adresse du projet et clé PUBLIQUE, lues dans les
+      # variables du dépôt si elles existent (Settings > Secrets and variables
+      # > Actions > Variables). Absentes, l'APK démarre en mode démonstration
+      # et ces deux valeurs se saisissent sur le téléphone.
       - name: Construire la PWA et la copier dans le projet Android
         working-directory: mobile
+        env:
+          VITE_CENTRAL_URL: ${{ vars.VIGIE_CENTRAL_URL }}
+          VITE_CENTRAL_CLE: ${{ vars.VIGIE_CENTRAL_CLE }}
         run: npm run android:sync
 
       - name: Construire l'APK

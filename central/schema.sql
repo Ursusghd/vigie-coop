@@ -1,0 +1,490 @@
+-- VIGIE-Coop : base centrale de test (Supabase / PostgreSQL).
+--
+-- Ce script crée tout ce dont l'application mobile a besoin pour que
+-- plusieurs personnes travaillent en même temps, chacune avec son compte et
+-- son rôle : profils, alertes partagées, dispositions, dossiers membres,
+-- journal. Il est rejouable sans perte (create ... if not exists, create or
+-- replace) et ne touche à AUCUNE table qui ne commence pas par « vigie_ ».
+--
+-- Principe de sécurité : l'application n'a que la clé publique du projet.
+-- Tout ce qu'elle peut lire est filtré ligne par ligne selon le rôle du
+-- compte connecté (RLS), et elle ne peut RIEN écrire directement : chaque
+-- écriture passe par une fonction ci-dessous, qui vérifie le rôle côté
+-- serveur et inscrit l'acte au journal dans la même transaction.
+--
+-- À exécuter avec le rôle postgres (éditeur SQL de Supabase, ou connexion
+-- directe). Voir central/README.md.
+
+-- ---------------------------------------------------------------------------
+-- 1. Tables
+-- ---------------------------------------------------------------------------
+
+create table if not exists public.vigie_profils (
+  id          uuid primary key references auth.users (id) on delete cascade,
+  identifiant text not null unique,
+  nom         text not null,
+  role        text not null check (role in ('front', 'conformite')),
+  reseau      text not null default 'Réseau de démonstration',
+  coopec      text not null default 'Coopec de démonstration',
+  agence      text not null,
+  actif       boolean not null default true,
+  cree_le     timestamptz not null default now()
+);
+
+create table if not exists public.vigie_alertes (
+  id                    uuid primary key default gen_random_uuid(),
+  reference             text not null unique,
+  gravite               text not null check (gravite in ('critique', 'elevee', 'moderee')),
+  categorie             text not null,
+  recue_le              timestamptz not null default now(),
+  echeance              timestamptz,
+  client                text not null,
+  comptes               text not null default '',
+  motifs                text[] not null default '{}',
+  montant               bigint not null default 0,
+  fondement             text not null default '',
+  lue_par_nom           text,
+  lue_le                timestamptz,
+  prise_en_charge_nom   text,
+  prise_en_charge_le    timestamptz
+);
+
+create table if not exists public.vigie_actions (
+  id          uuid primary key default gen_random_uuid(),
+  alerte_id   uuid not null references public.vigie_alertes (id) on delete cascade,
+  code        text not null check (code in (
+                'suspendre_operation', 'geler_avoirs', 'surveillance_renforcee',
+                'suspendre_mandataire', 'prendre_en_charge', 'escalader',
+                'demander_complement', 'consigner')),
+  libelle     text not null,
+  motif       text not null,
+  auteur_id   uuid not null references public.vigie_profils (id),
+  auteur_nom  text not null,
+  agence      text not null,
+  horodatage  timestamptz not null default now(),
+  -- Une même disposition ne se prend qu'une fois par alerte : si deux agents
+  -- la confirment en même temps, le second reçoit une erreur claire.
+  unique (alerte_id, code)
+);
+
+create table if not exists public.vigie_dossiers (
+  id                        uuid primary key default gen_random_uuid(),
+  reference                 text not null unique,
+  agence                    text not null,
+  statut                    text not null default 'a_completer'
+                              check (statut in ('a_completer', 'transmis', 'valide', 'renvoye')),
+  -- Identité, reçue à l'ouverture.
+  nom                       text not null,
+  prenoms                   text not null,
+  date_naissance            date,
+  npi                       text,
+  -- Compléments attendus du front officer.
+  type_piece                text,
+  numero_piece              text,
+  piece_identite_vue        boolean not null default false,
+  justificatif_domicile_vu  boolean not null default false,
+  telephone                 text,
+  adresse                   text,
+  profession                text,
+  employeur                 text,
+  revenu_mensuel_declare    bigint,
+  sans_mandataire           boolean not null default false,
+  mandataire_nom            text,
+  mandataire_npi            text,
+  mandataire_lien           text,
+  -- Suivi.
+  modifie_par_nom           text,
+  modifie_le                timestamptz,
+  transmis_par_nom          text,
+  transmis_le               timestamptz,
+  decide_par_nom            text,
+  decide_le                 timestamptz,
+  motif_renvoi              text,
+  cree_le                   timestamptz not null default now()
+);
+
+-- Journal en ajout seul : personne, pas même une fonction ci-dessous, ne
+-- modifie ni ne supprime une ligne (aucun droit update/delete n'est accordé
+-- et aucune fonction n'en fait).
+create table if not exists public.vigie_journal (
+  id          uuid primary key default gen_random_uuid(),
+  horodatage  timestamptz not null default now(),
+  auteur_id   uuid not null,
+  auteur_nom  text not null,
+  role        text not null,
+  reseau      text not null,
+  coopec      text not null,
+  agence      text not null,
+  type        text not null,
+  objet       text not null,
+  detail      jsonb not null default '{}'
+);
+
+create index if not exists vigie_actions_alerte on public.vigie_actions (alerte_id);
+create index if not exists vigie_journal_horodatage on public.vigie_journal (horodatage desc);
+create index if not exists vigie_dossiers_statut on public.vigie_dossiers (statut);
+
+-- ---------------------------------------------------------------------------
+-- 2. Droits : lecture filtrée par rôle, aucune écriture directe
+-- ---------------------------------------------------------------------------
+
+alter table public.vigie_profils  enable row level security;
+alter table public.vigie_alertes  enable row level security;
+alter table public.vigie_actions  enable row level security;
+alter table public.vigie_dossiers enable row level security;
+alter table public.vigie_journal  enable row level security;
+
+-- Supabase accorde par défaut tous les droits aux rôles de l'API sur les
+-- nouvelles tables de « public ». On les retire, puis on ne rend que la
+-- lecture aux comptes connectés. Un visiteur non connecté (anon) n'a rien.
+revoke all on public.vigie_profils, public.vigie_alertes, public.vigie_actions,
+              public.vigie_dossiers, public.vigie_journal
+  from anon, authenticated;
+grant select on public.vigie_profils, public.vigie_alertes, public.vigie_actions,
+                public.vigie_dossiers, public.vigie_journal
+  to authenticated;
+
+-- Rôle du compte connecté (null si compte inconnu ou désactivé).
+create or replace function public.vigie_role()
+returns text
+language sql stable security definer set search_path = ''
+as $$
+  select p.role from public.vigie_profils p
+   where p.id = (select auth.uid()) and p.actif
+$$;
+
+drop policy if exists vigie_profils_soi on public.vigie_profils;
+create policy vigie_profils_soi on public.vigie_profils
+  for select to authenticated
+  using (id = (select auth.uid()));
+
+-- Alertes et dispositions : agents de conformité seulement. Un front officer
+-- ne doit pas savoir qu'un client fait l'objet d'un soupçon (art. 25).
+drop policy if exists vigie_alertes_conformite on public.vigie_alertes;
+create policy vigie_alertes_conformite on public.vigie_alertes
+  for select to authenticated
+  using ((select public.vigie_role()) = 'conformite');
+
+drop policy if exists vigie_actions_conformite on public.vigie_actions;
+create policy vigie_actions_conformite on public.vigie_actions
+  for select to authenticated
+  using ((select public.vigie_role()) = 'conformite');
+
+-- Dossiers : le front officer voit tous les dossiers ; la conformité ne voit
+-- un dossier qu'une fois transmis.
+drop policy if exists vigie_dossiers_lecture on public.vigie_dossiers;
+create policy vigie_dossiers_lecture on public.vigie_dossiers
+  for select to authenticated
+  using (
+    (select public.vigie_role()) = 'front'
+    or ((select public.vigie_role()) = 'conformite' and statut <> 'a_completer')
+  );
+
+-- Journal : la conformité lit tout, chacun lit ses propres actes.
+drop policy if exists vigie_journal_lecture on public.vigie_journal;
+create policy vigie_journal_lecture on public.vigie_journal
+  for select to authenticated
+  using ((select public.vigie_role()) = 'conformite' or auteur_id = (select auth.uid()));
+
+-- ---------------------------------------------------------------------------
+-- 3. Fonctions internes
+-- ---------------------------------------------------------------------------
+
+-- Profil du compte connecté, ou erreur si le rôle attendu n'est pas le sien.
+create or replace function public.vigie__exiger_role(p_role text)
+returns public.vigie_profils
+language plpgsql stable security definer set search_path = ''
+as $$
+declare
+  v public.vigie_profils;
+begin
+  select * into v from public.vigie_profils where id = (select auth.uid()) and actif;
+  if not found then
+    raise exception 'Compte inconnu ou désactivé.' using errcode = '42501';
+  end if;
+  if v.role <> p_role then
+    raise exception 'Action réservée au rôle « % ».', p_role using errcode = '42501';
+  end if;
+  return v;
+end
+$$;
+
+create or replace function public.vigie__journaliser(
+  p public.vigie_profils, p_type text, p_objet text, p_detail jsonb default '{}')
+returns void
+language sql security definer set search_path = ''
+as $$
+  insert into public.vigie_journal (auteur_id, auteur_nom, role, reseau, coopec, agence, type, objet, detail)
+  values (p.id, p.nom, p.role, p.reseau, p.coopec, p.agence, p_type, p_objet, coalesce(p_detail, '{}'::jsonb))
+$$;
+
+-- Éléments encore manquants d'un dossier. Sert à l'affichage (colonne
+-- calculée : select=*,vigie_manquants) et au contrôle avant transmission.
+create or replace function public.vigie_manquants(d public.vigie_dossiers)
+returns text[]
+language sql stable set search_path = ''
+as $$
+  select array_remove(array[
+    case when coalesce(btrim(d.numero_piece), '') = '' or coalesce(btrim(d.type_piece), '') = ''
+         then 'Pièce d''identité (type et numéro)' end,
+    case when not d.piece_identite_vue then 'Original de la pièce d''identité vu' end,
+    case when not d.justificatif_domicile_vu then 'Justificatif de domicile vu' end,
+    case when coalesce(btrim(d.telephone), '') = '' then 'Téléphone' end,
+    case when coalesce(btrim(d.adresse), '') = '' then 'Adresse' end,
+    case when coalesce(btrim(d.profession), '') = '' then 'Profession' end,
+    case when d.revenu_mensuel_declare is null then 'Revenu mensuel déclaré' end,
+    case when not d.sans_mandataire
+              and (coalesce(btrim(d.mandataire_nom), '') = ''
+                   or coalesce(btrim(d.mandataire_npi), '') = ''
+                   or coalesce(btrim(d.mandataire_lien), '') = '')
+         then 'Mandataire (nom, NPI, lien) ou mention « sans mandataire »' end
+  ], null)
+$$;
+
+-- ---------------------------------------------------------------------------
+-- 4. Fonctions appelées par l'application (seule voie d'écriture)
+-- ---------------------------------------------------------------------------
+
+-- Ouverture du détail d'une alerte : consultation journalisée à chaque fois
+-- (secret professionnel), première lecture enregistrée sur l'alerte (art. 19).
+create or replace function public.vigie_ouvrir_alerte(p_alerte uuid)
+returns public.vigie_alertes
+language plpgsql security definer set search_path = ''
+as $$
+declare
+  v_profil public.vigie_profils := public.vigie__exiger_role('conformite');
+  v public.vigie_alertes;
+begin
+  update public.vigie_alertes
+     set lue_par_nom = v_profil.nom, lue_le = now()
+   where id = p_alerte and lue_le is null;
+  select * into v from public.vigie_alertes where id = p_alerte;
+  if not found then
+    raise exception 'Alerte introuvable.' using errcode = 'P0002';
+  end if;
+  perform public.vigie__journaliser(v_profil, 'alerte_consultee', v.reference);
+  return v;
+end
+$$;
+
+create or replace function public.vigie_agir(p_alerte uuid, p_code text, p_libelle text, p_motif text)
+returns public.vigie_actions
+language plpgsql security definer set search_path = ''
+as $$
+declare
+  v_profil public.vigie_profils := public.vigie__exiger_role('conformite');
+  v_alerte public.vigie_alertes;
+  v public.vigie_actions;
+begin
+  select * into v_alerte from public.vigie_alertes where id = p_alerte for update;
+  if not found then
+    raise exception 'Alerte introuvable.' using errcode = 'P0002';
+  end if;
+  if coalesce(btrim(p_motif), '') = '' then
+    raise exception 'Le motif est obligatoire.' using errcode = '22023';
+  end if;
+  begin
+    insert into public.vigie_actions (alerte_id, code, libelle, motif, auteur_id, auteur_nom, agence)
+    values (p_alerte, p_code, p_libelle, btrim(p_motif), v_profil.id, v_profil.nom, v_profil.agence)
+    returning * into v;
+  exception when unique_violation then
+    raise exception 'Cette disposition a déjà été prise sur cette alerte.' using errcode = '23505';
+  end;
+  if p_code = 'prendre_en_charge' then
+    update public.vigie_alertes
+       set prise_en_charge_nom = v_profil.nom, prise_en_charge_le = now()
+     where id = p_alerte;
+  end if;
+  perform public.vigie__journaliser(v_profil, 'disposition', v_alerte.reference,
+    jsonb_build_object('code', p_code, 'motif', btrim(p_motif), 'canal', 'mobile'));
+  return v;
+end
+$$;
+
+-- Enregistrement des compléments d'un dossier par le front officer. Seules
+-- les colonnes listées ici sont modifiables ; le journal garde le nom des
+-- champs modifiés, pas leur valeur (minimisation).
+create or replace function public.vigie_enregistrer_dossier(p_dossier uuid, p_champs jsonb)
+returns public.vigie_dossiers
+language plpgsql security definer set search_path = ''
+as $$
+declare
+  v_profil public.vigie_profils := public.vigie__exiger_role('front');
+  v public.vigie_dossiers;
+  n public.vigie_dossiers;
+begin
+  select * into v from public.vigie_dossiers where id = p_dossier for update;
+  if not found then
+    raise exception 'Dossier introuvable.' using errcode = 'P0002';
+  end if;
+  if v.statut not in ('a_completer', 'renvoye') then
+    raise exception 'Ce dossier a été transmis : il n''est plus modifiable.' using errcode = '42501';
+  end if;
+  n := jsonb_populate_record(v, p_champs - array[
+    'id', 'reference', 'agence', 'statut', 'nom', 'prenoms', 'date_naissance', 'npi',
+    'modifie_par_nom', 'modifie_le', 'transmis_par_nom', 'transmis_le',
+    'decide_par_nom', 'decide_le', 'motif_renvoi', 'cree_le']);
+  update public.vigie_dossiers set
+    type_piece = n.type_piece, numero_piece = n.numero_piece,
+    piece_identite_vue = coalesce(n.piece_identite_vue, false),
+    justificatif_domicile_vu = coalesce(n.justificatif_domicile_vu, false),
+    telephone = n.telephone, adresse = n.adresse, profession = n.profession,
+    employeur = n.employeur, revenu_mensuel_declare = n.revenu_mensuel_declare,
+    sans_mandataire = coalesce(n.sans_mandataire, false),
+    mandataire_nom = n.mandataire_nom, mandataire_npi = n.mandataire_npi,
+    mandataire_lien = n.mandataire_lien,
+    modifie_par_nom = v_profil.nom, modifie_le = now()
+  where id = p_dossier
+  returning * into v;
+  perform public.vigie__journaliser(v_profil, 'dossier_complete', v.reference,
+    jsonb_build_object('champs', (select coalesce(jsonb_agg(k), '[]'::jsonb) from jsonb_object_keys(p_champs) k)));
+  return v;
+end
+$$;
+
+create or replace function public.vigie_transmettre_dossier(p_dossier uuid)
+returns public.vigie_dossiers
+language plpgsql security definer set search_path = ''
+as $$
+declare
+  v_profil public.vigie_profils := public.vigie__exiger_role('front');
+  v public.vigie_dossiers;
+  v_manque text[];
+begin
+  select * into v from public.vigie_dossiers where id = p_dossier for update;
+  if not found then
+    raise exception 'Dossier introuvable.' using errcode = 'P0002';
+  end if;
+  if v.statut not in ('a_completer', 'renvoye') then
+    raise exception 'Ce dossier a déjà été transmis.' using errcode = '42501';
+  end if;
+  v_manque := public.vigie_manquants(v);
+  if cardinality(v_manque) > 0 then
+    raise exception 'Dossier incomplet : %.', array_to_string(v_manque, ' ; ') using errcode = '22023';
+  end if;
+  update public.vigie_dossiers
+     set statut = 'transmis', transmis_par_nom = v_profil.nom, transmis_le = now(),
+         decide_par_nom = null, decide_le = null, motif_renvoi = null
+   where id = p_dossier
+  returning * into v;
+  perform public.vigie__journaliser(v_profil, 'dossier_transmis', v.reference);
+  return v;
+end
+$$;
+
+-- Décision de la conformité sur un dossier transmis. Celui qui complète un
+-- dossier (front) ne peut pas le valider : séparation des tâches (A02).
+create or replace function public.vigie_decider_dossier(p_dossier uuid, p_decision text, p_motif text default null)
+returns public.vigie_dossiers
+language plpgsql security definer set search_path = ''
+as $$
+declare
+  v_profil public.vigie_profils := public.vigie__exiger_role('conformite');
+  v public.vigie_dossiers;
+begin
+  if p_decision not in ('valide', 'renvoye') then
+    raise exception 'Décision inconnue.' using errcode = '22023';
+  end if;
+  if p_decision = 'renvoye' and coalesce(btrim(p_motif), '') = '' then
+    raise exception 'Un renvoi doit être motivé.' using errcode = '22023';
+  end if;
+  select * into v from public.vigie_dossiers where id = p_dossier for update;
+  if not found then
+    raise exception 'Dossier introuvable.' using errcode = 'P0002';
+  end if;
+  if v.statut <> 'transmis' then
+    raise exception 'Ce dossier n''est pas en attente de validation.' using errcode = '42501';
+  end if;
+  update public.vigie_dossiers
+     set statut = p_decision, decide_par_nom = v_profil.nom, decide_le = now(),
+         motif_renvoi = case when p_decision = 'renvoye' then btrim(p_motif) end
+   where id = p_dossier
+  returning * into v;
+  perform public.vigie__journaliser(v_profil, 'dossier_' || p_decision, v.reference,
+    case when p_decision = 'renvoye' then jsonb_build_object('motif', btrim(p_motif)) else '{}'::jsonb end);
+  return v;
+end
+$$;
+
+-- ---------------------------------------------------------------------------
+-- 5. Création d'un compte (administration, jamais depuis l'application)
+-- ---------------------------------------------------------------------------
+
+-- select public.vigie_admin_creer_compte('prenom.nom', 'NOM P.', 'front', 'Agence X', 'mot de passe');
+-- L'identifiant de connexion est « prenom.nom » ; Supabase le stocke sous la
+-- forme d'une adresse technique prenom.nom@vigiecoop.test, jamais utilisée
+-- pour envoyer un courriel. Rejouer la fonction sur un identifiant existant
+-- remplace son mot de passe, son nom, son rôle et son agence.
+create or replace function public.vigie_admin_creer_compte(
+  p_identifiant text, p_nom text, p_role text, p_agence text, p_mot_de_passe text)
+returns uuid
+language plpgsql set search_path = ''
+as $$
+declare
+  v_identifiant text := lower(btrim(p_identifiant));
+  v_email text := v_identifiant || '@vigiecoop.test';
+  v_id uuid;
+begin
+  if length(p_mot_de_passe) < 10 then
+    raise exception 'Mot de passe trop court (10 caractères au moins).';
+  end if;
+  select id into v_id from auth.users where email = v_email;
+  if v_id is null then
+    v_id := gen_random_uuid();
+    insert into auth.users (
+      instance_id, id, aud, role, email, encrypted_password, email_confirmed_at,
+      raw_app_meta_data, raw_user_meta_data, created_at, updated_at,
+      confirmation_token, recovery_token, email_change_token_new, email_change)
+    values (
+      '00000000-0000-0000-0000-000000000000', v_id, 'authenticated', 'authenticated', v_email,
+      extensions.crypt(p_mot_de_passe, extensions.gen_salt('bf')), now(),
+      '{"provider":"email","providers":["email"]}', '{}', now(), now(), '', '', '', '');
+    insert into auth.identities (
+      id, user_id, provider_id, identity_data, provider, last_sign_in_at, created_at, updated_at)
+    values (
+      gen_random_uuid(), v_id, v_id::text,
+      jsonb_build_object('sub', v_id::text, 'email', v_email, 'email_verified', true),
+      'email', now(), now(), now());
+  else
+    update auth.users
+       set encrypted_password = extensions.crypt(p_mot_de_passe, extensions.gen_salt('bf')),
+           updated_at = now()
+     where id = v_id;
+  end if;
+  insert into public.vigie_profils (id, identifiant, nom, role, agence)
+  values (v_id, v_identifiant, p_nom, p_role, p_agence)
+  on conflict (id) do update
+    set nom = excluded.nom, role = excluded.role, agence = excluded.agence, actif = true;
+  return v_id;
+end
+$$;
+
+-- ---------------------------------------------------------------------------
+-- 6. Qui peut appeler quoi
+-- ---------------------------------------------------------------------------
+
+revoke all on function
+  public.vigie_role(),
+  public.vigie__exiger_role(text),
+  public.vigie__journaliser(public.vigie_profils, text, text, jsonb),
+  public.vigie_manquants(public.vigie_dossiers),
+  public.vigie_ouvrir_alerte(uuid),
+  public.vigie_agir(uuid, text, text, text),
+  public.vigie_enregistrer_dossier(uuid, jsonb),
+  public.vigie_transmettre_dossier(uuid),
+  public.vigie_decider_dossier(uuid, text, text),
+  public.vigie_admin_creer_compte(text, text, text, text, text)
+from public, anon, authenticated;
+
+grant execute on function
+  public.vigie_role(),
+  public.vigie_manquants(public.vigie_dossiers),
+  public.vigie_ouvrir_alerte(uuid),
+  public.vigie_agir(uuid, text, text, text),
+  public.vigie_enregistrer_dossier(uuid, jsonb),
+  public.vigie_transmettre_dossier(uuid),
+  public.vigie_decider_dossier(uuid, text, text)
+to authenticated;
+
+-- Fait relire à l'API (PostgREST) les nouvelles tables et fonctions.
+notify pgrst, 'reload schema';

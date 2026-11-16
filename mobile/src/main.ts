@@ -20,15 +20,23 @@ import {
   enregistrerJetonPoste,
   jetonPosteEnregistre,
 } from "./network-api";
-
-const app = document.getElementById("app")!;
+import {
+  agirCentrale,
+  chargerAlertes,
+  compterDossiersTransmis,
+  configCentrale,
+  connexionCentrale,
+  enregistrerConfigCentrale,
+  ErreurCentrale,
+  ouvrirAlerteCentrale,
+  reglagesCentraleSaisis,
+  verifierMotDePasseCentral,
+} from "./central";
+import { definirRetourConnexion, ecranDossiers } from "./dossiers";
+import { actualiserRegulierement, app, echapper, estEcranCourant, nouvelEcran } from "./ui";
 
 // Seuil au delà duquel le compte à rebours passe en alerte visuelle.
 const SEUIL_URGENCE_MINUTES = 120;
-
-function echapper(t: string): string {
-  return t.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-}
 
 function badgeGravite(g: Alerte["gravite"]): string {
   const marques = { critique: "■", elevee: "▲", moderee: "●" };
@@ -36,38 +44,187 @@ function badgeGravite(g: Alerte["gravite"]): string {
   return `<span class="gravite gravite--${g}"><span class="gravite__marque">${marques[g]}</span>${mots[g]}</span>`;
 }
 
-// --- Écran de connexion ------------------------------------------------------
+const SAISIE_SECRETE = 'type="password" autocomplete="current-password" autocapitalize="none" autocorrect="off" spellcheck="false"';
 
-// Identifiant retiré de cet écran pour la démonstration : le compte est
-// unique (l'agent de conformité), seul le mot de passe (« demo », comme les
-// autres comptes de démonstration du projet) reste demandé. La
-// ré-authentification par code reste active plus loin, avant l'ouverture
-// d'une alerte et pour toute disposition à effet réel : c'est elle qui
-// protège l'écran exposé, pas cet écran d'accueil.
-function ecranConnexion() {
+// --- Écran de connexion ------------------------------------------------------
+//
+// Deux portes :
+//   - la base centrale, quand elle est configurée : chacun entre avec son
+//     identifiant et son mot de passe, vérifiés par le serveur, et arrive sur
+//     les écrans de son rôle (front officer ou agent de conformité) ;
+//   - le mode démonstration, hors base centrale : compte unique d'agent de
+//     conformité, mot de passe « demo », données locales au téléphone.
+// La ré-authentification reste exigée plus loin, avant l'ouverture d'une
+// alerte et pour toute disposition à effet réel : c'est elle qui protège
+// l'écran exposé, pas cet écran d'accueil.
+
+function quitter() {
+  arreterSynchronisationContinue();
+  seDeconnecter();
+  ecranConnexion();
+}
+
+/** Premier écran d'une session, selon le rôle. */
+function accueil(session: Session) {
+  if (session.role === "front") {
+    ecranDossiers({ session, sortie: { libelle: "Quitter", action: quitter } });
+  } else {
+    ecranFile(session);
+  }
+}
+
+function ecranConnexion(message = "", mode: "central" | "demo" = configCentrale() ? "central" : "demo") {
+  nouvelEcran();
+  const central = mode === "central";
   app.innerHTML = `
     <form class="centre" id="form">
       <img src="/icone.svg" alt="" class="logo" />
       <h1 style="text-align:center;font-size:19px;margin-bottom:4px;">VIGIE-Coop</h1>
       <p style="text-align:center;font-size:13px;color:var(--gray-500);margin-bottom:22px;">
-        Alertes de conformité
+        ${central ? "Base centrale · un compte par personne" : "Mode démonstration · données locales"}
       </p>
+      ${message ? `<div class="erreur">${echapper(message)}</div>` : ""}
+      ${
+        central
+          ? `<label class="champ" for="identifiant">Identifiant</label>
+             <input class="saisie" id="identifiant" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" />`
+          : ""
+      }
       <label class="champ" for="mdp">Mot de passe</label>
-      <input class="saisie" id="mdp" type="password" autocomplete="current-password" autocapitalize="none" autocorrect="off" spellcheck="false" />
-      <div class="erreur" id="err" hidden>Mot de passe incorrect.</div>
-      <button class="btn btn--primaire" type="submit">Continuer</button>
+      <input class="saisie" id="mdp" ${SAISIE_SECRETE} />
+      <div class="erreur" id="err" hidden></div>
+      <button class="btn btn--primaire" type="submit" id="entrer">Continuer</button>
+      ${
+        central
+          ? `<button class="lien" type="button" id="vers-demo">Mode démonstration (sans base centrale)</button>`
+          : configCentrale()
+            ? `<button class="lien" type="button" id="vers-central">Se connecter à la base centrale</button>`
+            : ""
+      }
+      <button class="lien" type="button" id="reglages">Réglages de la base centrale</button>
     </form>
   `;
-  const form = app.querySelector<HTMLFormElement>("#form")!;
-  form.addEventListener("submit", (e) => {
+
+  const erreur = app.querySelector<HTMLElement>("#err")!;
+  const afficherErreur = (texte: string) => {
+    erreur.textContent = texte;
+    erreur.hidden = false;
+  };
+  app.querySelector("#vers-demo")?.addEventListener("click", () => ecranConnexion("", "demo"));
+  app.querySelector("#vers-central")?.addEventListener("click", () => ecranConnexion("", "central"));
+  app.querySelector("#reglages")!.addEventListener("click", ecranReglagesCentrale);
+
+  app.querySelector<HTMLFormElement>("#form")!.addEventListener("submit", (e) => {
     e.preventDefault();
     const mdp = (app.querySelector("#mdp") as HTMLInputElement).value;
-    if (verifierCode(mdp)) {
-      ecranFile(seConnecterDemo());
-    } else {
-      app.querySelector<HTMLElement>("#err")!.hidden = false;
+
+    if (!central) {
+      if (verifierCode(mdp)) accueil(seConnecterDemo());
+      else afficherErreur("Mot de passe incorrect.");
+      return;
     }
+
+    const identifiant = (app.querySelector("#identifiant") as HTMLInputElement).value;
+    if (!identifiant.trim() || !mdp) {
+      afficherErreur("Saisissez votre identifiant et votre mot de passe.");
+      return;
+    }
+    const bouton = app.querySelector<HTMLButtonElement>("#entrer")!;
+    bouton.disabled = true;
+    bouton.textContent = "Connexion…";
+    erreur.hidden = true;
+    connexionCentrale(identifiant, mdp)
+      .then((session) => {
+        if (session) {
+          accueil(session);
+          return;
+        }
+        afficherErreur("Identifiant ou mot de passe incorrect.");
+      })
+      .catch((e: unknown) => afficherErreur(e instanceof ErreurCentrale ? e.message : "Connexion impossible."))
+      .finally(() => {
+        bouton.disabled = false;
+        bouton.textContent = "Continuer";
+      });
   });
+}
+
+// Adresse du projet et clé PUBLIQUE de la base centrale. Ce ne sont pas des
+// secrets (la clé publique est faite pour être distribuée) ; le mot de passe
+// de la base et les clés d'administration, eux, ne se saisissent jamais ici.
+function ecranReglagesCentrale() {
+  const actuels = reglagesCentraleSaisis();
+  const voile = document.createElement("div");
+  voile.className = "voile";
+  voile.innerHTML = `
+    <form class="feuille" id="f">
+      <div class="feuille__titre">Base centrale</div>
+      <p class="feuille__texte">
+        Adresse du projet et clé publique (« anon » ou « publishable »), fournies par l'administrateur de la base. Ne saisissez jamais ici le mot de passe de la base ni une clé « service_role » ou « secret ».
+      </p>
+      <label class="champ" for="url">Adresse du projet</label>
+      <input class="saisie" id="url" inputmode="url" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="https://xxxxxxxx.supabase.co" value="${echapper(actuels.url)}" />
+      <label class="champ" for="cle">Clé publique</label>
+      <input class="saisie" id="cle" autocapitalize="none" autocorrect="off" spellcheck="false" value="${echapper(actuels.cle)}" />
+      <div class="erreur" id="e" hidden></div>
+      <div class="feuille__boutons">
+        <button class="btn btn--primaire" type="submit">Enregistrer</button>
+        <button class="btn" type="button" id="annuler">Fermer</button>
+      </div>
+    </form>
+  `;
+  document.body.appendChild(voile);
+  voile.querySelector("#annuler")!.addEventListener("click", () => voile.remove());
+  voile.querySelector<HTMLFormElement>("#f")!.addEventListener("submit", (e) => {
+    e.preventDefault();
+    const url = (voile.querySelector("#url") as HTMLInputElement).value.trim();
+    const cle = (voile.querySelector("#cle") as HTMLInputElement).value.trim();
+    const erreur = voile.querySelector<HTMLElement>("#e")!;
+    if (url && !/^https:\/\//i.test(url)) {
+      erreur.textContent = "L'adresse doit commencer par https://";
+      erreur.hidden = false;
+      return;
+    }
+    if (/service_role|sb_secret_/i.test(cle) || cleEstServiceRole(cle)) {
+      erreur.textContent = "Ceci est une clé d'administration. Utilisez la clé publique (anon ou publishable).";
+      erreur.hidden = false;
+      return;
+    }
+    enregistrerConfigCentrale(url, cle);
+    voile.remove();
+    ecranConnexion();
+  });
+}
+
+/** Une clé au format JWT porte son rôle en clair dans sa partie centrale. */
+function cleEstServiceRole(cle: string): boolean {
+  try {
+    const charge = cle.split(".")[1];
+    if (!charge) return false;
+    return (JSON.parse(atob(charge.replace(/-/g, "+").replace(/_/g, "/"))) as { role?: string }).role === "service_role";
+  } catch {
+    return false;
+  }
+}
+
+/** Ré-authentification. Mode démonstration : code local. Base centrale : le
+ * mot de passe de la personne, revérifié par le serveur. */
+async function confirmerIdentite(session: Session, saisie: string): Promise<boolean> {
+  if (session.mode === "central") return verifierMotDePasseCentral(session, saisie);
+  return verifierCode(saisie);
+}
+
+function texteErreur(e: unknown): string {
+  if (e instanceof ErreurCentrale) {
+    if (e.nature === "session") {
+      arreterSynchronisationContinue();
+      seDeconnecter();
+      document.querySelectorAll(".voile").forEach((v) => v.remove());
+      ecranConnexion(e.message);
+    }
+    return e.message;
+  }
+  return "Erreur inattendue.";
 }
 
 // --- File d'attente ----------------------------------------------------------
@@ -76,65 +233,63 @@ function ecranConnexion() {
 
 type StatutSync = "inconnu" | "direct" | "local";
 
-/** Lance la synchronisation continue pour la file affichée. La file n'est
- * redessinée que si quelque chose a changé à l'écran (statut direct/local,
- * nombre d'alertes), et ce redessin ne relance PAS la synchronisation :
- * sinon chaque résultat redessine, chaque redessin relance une tentative,
- * et sans poste configuré (réponse immédiate) l'application se fige dans
- * une boucle sans fin dès la connexion. */
-function suivreLePoste(session: Session, statutAffiche: StatutSync) {
-  let statut = statutAffiche;
-  let nombre = alertes.length;
-  demarrerSynchronisationContinue((enDirect) => {
-    if (!sessionActive()) return;
-    const nouveau: StatutSync = enDirect ? "direct" : "local";
-    if (nouveau === statut && alertes.length === nombre) return;
-    statut = nouveau;
-    nombre = alertes.length;
-    ecranFile(session, nouveau, false);
-  });
+function ecranFile(session: Session) {
+  if (session.mode === "central") ecranFileCentrale(session);
+  else ecranFileLocale(session);
 }
 
-function ecranFile(session: Session, statutSync: StatutSync = "inconnu", lancerSync = true) {
+interface OptionsFile {
+  statut: string;
+  erreur?: string;
+  /** Base centrale : nombre de dossiers membres en attente de validation. */
+  dossiersTransmis?: number | null;
+}
+
+function dessinerFile(session: Session, options: OptionsFile) {
+  const central = session.mode === "central";
   const enAttente = alertes.filter((a) => !a.priseEnChargePar);
-  const libelleStatut =
-    statutSync === "direct"
-      ? "Données en direct (poste de conformité)"
-      : statutSync === "local"
-        ? "Données locales (poste non joignable)"
-        : "Données locales";
 
   app.innerHTML = `
     <div class="ecran">
       <div class="barre">
         <div>
           <div class="barre__titre">Alertes</div>
-          <div class="barre__sous">${session.nom}</div>
+          <div class="barre__sous">${echapper(session.nom)}${central ? ` · conformité · ${echapper(session.agence)}` : ""}</div>
         </div>
         <div style="display:flex; gap:6px;">
-          <button class="barre__retour" id="poste" aria-label="Poste de conformité">⚙</button>
+          ${central ? "" : `<button class="barre__retour" id="poste" aria-label="Poste de conformité">⚙</button>`}
           <button class="barre__retour" id="quitter" aria-label="Se déconnecter">Quitter</button>
         </div>
       </div>
       <div class="corps">
         <div class="compteur">${enAttente.length} en attente sur ${alertes.length}</div>
-        <div class="compteur" style="margin-top:-6px;">${echapper(libelleStatut)}</div>
+        <div class="compteur" style="margin-top:-6px;">${echapper(options.statut)}</div>
+        ${options.erreur ? `<div class="erreur">${echapper(options.erreur)}</div>` : ""}
+        ${
+          central
+            ? `<button class="carte" id="dossiers">
+                 <div class="carte__haut">
+                   <span class="carte__titre">Dossiers membres à valider</span>
+                   <span class="etat etat--transmis">${options.dossiersTransmis ?? "…"}</span>
+                 </div>
+                 <div class="carte__bas"><span>Transmis par les front officers</span></div>
+               </button>`
+            : ""
+        }
         <div id="liste"></div>
       </div>
     </div>
   `;
 
-  app.querySelector("#poste")!.addEventListener("click", () => ecranReglagesPoste(session));
+  app.querySelector("#poste")?.addEventListener("click", () => ecranReglagesPoste(session));
+  app.querySelector("#quitter")!.addEventListener("click", quitter);
+  app.querySelector("#dossiers")?.addEventListener("click", () => {
+    ecranDossiers({ session, sortie: { libelle: "Alertes", action: () => ecranFile(session) } });
+  });
 
   const liste = app.querySelector("#liste")!;
   if (alertes.length === 0) {
     liste.innerHTML = `<div class="vide"><div class="vide__titre">Aucune alerte</div><p>Rien ne vous attend.</p></div>`;
-    app.querySelector("#quitter")!.addEventListener("click", () => {
-      arreterSynchronisationContinue();
-      seDeconnecter();
-      ecranConnexion();
-    });
-    if (lancerSync) suivreLePoste(session, statutSync);
     return;
   }
 
@@ -164,20 +319,76 @@ function ecranFile(session: Session, statutSync: StatutSync = "inconnu", lancerS
   liste.querySelectorAll<HTMLButtonElement>("[data-id]").forEach((b) => {
     b.addEventListener("click", () => demanderAcces(session, b.dataset.id!));
   });
+}
 
-  app.querySelector("#quitter")!.addEventListener("click", () => {
-    arreterSynchronisationContinue();
-    seDeconnecter();
-    ecranConnexion();
+// Mode démonstration : alertes locales, complétées par les correspondances de
+// sanctions du poste de conformité quand il est joignable.
+function ecranFileLocale(session: Session) {
+  nouvelEcran();
+  const libelle = (s: StatutSync) =>
+    s === "direct"
+      ? "Données en direct (poste de conformité)"
+      : s === "local"
+        ? "Données locales (poste non joignable)"
+        : "Données locales";
+
+  dessinerFile(session, { statut: libelle("inconnu") });
+
+  // Synchronisation continue tant que cette file reste affichée : un agent
+  // qui garde l'écran ouvert doit voir apparaître une nouvelle alerte sans
+  // avoir à quitter et revenir. Le statut (direct/local) est affiché à
+  // l'écran, jamais deviné silencieusement.
+  //
+  // La file n'est redessinée que si quelque chose a changé (statut, nombre
+  // d'alertes), et ce redessin ne relance PAS la synchronisation : sinon
+  // chaque résultat redessine, chaque redessin relance une tentative, et
+  // sans poste configuré (réponse immédiate) l'application se fige dans une
+  // boucle sans fin dès la connexion.
+  let statut: StatutSync = "inconnu";
+  let nombre = alertes.length;
+  demarrerSynchronisationContinue((enDirect) => {
+    if (!sessionActive()) return;
+    const nouveau: StatutSync = enDirect ? "direct" : "local";
+    if (nouveau === statut && alertes.length === nombre) return;
+    statut = nouveau;
+    nombre = alertes.length;
+    dessinerFile(session, { statut: libelle(nouveau) });
   });
+}
 
-  // Synchronisation continue tant que cette file reste affichée (pas une
-  // seule tentative au chargement) : un agent qui garde l'écran ouvert doit
-  // voir apparaître une nouvelle alerte sans avoir à quitter et revenir. Le
-  // statut (direct/local) est affiché à l'écran, jamais deviné
-  // silencieusement : un agent qui croit voir les alertes du poste alors
-  // qu'il ne voit que les siennes prendrait de mauvaises décisions.
-  if (lancerSync) suivreLePoste(session, statutSync);
+// Base centrale : la file est celle du serveur, commune à tous les agents de
+// conformité. Elle se réactualise seule pour montrer ce que font les autres
+// (lecture, prise en charge, dispositions).
+function ecranFileCentrale(session: Session) {
+  const numero = nouvelEcran();
+  arreterSynchronisationContinue();
+  let signature = "";
+  let dossiersTransmis: number | null = null;
+
+  const actualiser = async () => {
+    try {
+      const [recues, transmis] = await Promise.all([chargerAlertes(), compterDossiersTransmis()]);
+      if (!estEcranCourant(numero)) return;
+      dossiersTransmis = transmis;
+      const s = JSON.stringify([recues, transmis]);
+      if (s === signature) return;
+      signature = s;
+      alertes.splice(0, alertes.length, ...recues);
+      dessinerFile(session, { statut: `Base centrale · à jour à ${heureCourante()}`, dossiersTransmis });
+    } catch (e) {
+      const message = texteErreur(e);
+      if (!estEcranCourant(numero)) return;
+      signature = "";
+      dessinerFile(session, { statut: "Base centrale", erreur: message, dossiersTransmis });
+    }
+  };
+
+  // Les alertes locales de démonstration n'ont rien à faire dans une session
+  // sur la base centrale.
+  alertes.splice(0, alertes.length);
+  dessinerFile(session, { statut: "Connexion à la base centrale…" });
+  void actualiser();
+  actualiserRegulierement(numero, () => void actualiser());
 }
 
 // --- Réglages du poste de conformité ------------------------------------------
@@ -219,6 +430,7 @@ function ecranReglagesPoste(session: Session) {
 // --- Ré-authentification avant ouverture -------------------------------------
 
 function demanderAcces(session: Session, alerteId: string) {
+  const central = session.mode === "central";
   const voile = document.createElement("div");
   voile.className = "voile";
   voile.innerHTML = `
@@ -227,9 +439,9 @@ function demanderAcces(session: Session, alerteId: string) {
       <p class="feuille__texte">
         Le détail d'une alerte nomme un client. Confirmez avant affichage.
       </p>
-      <label class="champ" for="code">Code</label>
-      <input class="saisie" id="code" type="password" autocomplete="current-password" autocapitalize="none" autocorrect="off" spellcheck="false" />
-      <div class="erreur" id="e" hidden>Code incorrect.</div>
+      <label class="champ" for="code">${central ? "Votre mot de passe" : "Code"}</label>
+      <input class="saisie" id="code" ${SAISIE_SECRETE} />
+      <div class="erreur" id="e" hidden></div>
       <div class="feuille__boutons">
         <button class="btn btn--primaire" type="submit">Afficher l'alerte</button>
         <button class="btn" type="button" id="annuler">Annuler</button>
@@ -238,33 +450,64 @@ function demanderAcces(session: Session, alerteId: string) {
   `;
   document.body.appendChild(voile);
   const champ = voile.querySelector<HTMLInputElement>("#code")!;
+  const erreur = voile.querySelector<HTMLElement>("#e")!;
+  const bouton = voile.querySelector<HTMLButtonElement>("[type=submit]")!;
   champ.focus();
 
   voile.querySelector("#annuler")!.addEventListener("click", () => voile.remove());
   voile.querySelector<HTMLFormElement>("#f")!.addEventListener("submit", (e) => {
     e.preventDefault();
-    if (verifierCode(champ.value)) {
-      arreterSynchronisationContinue();
-      voile.remove();
-      ecranAlerte(session, alerteId);
-    } else {
-      voile.querySelector<HTMLElement>("#e")!.hidden = false;
-      champ.select();
-    }
+    bouton.disabled = true;
+    erreur.hidden = true;
+    void (async () => {
+      try {
+        if (!(await confirmerIdentite(session, champ.value))) {
+          erreur.textContent = central ? "Mot de passe incorrect." : "Code incorrect.";
+          erreur.hidden = false;
+          champ.select();
+          return;
+        }
+        // L'ouverture vaut accusé de lecture : c'est ce qui rend la diligence
+        // démontrable au titre de l'article 19. Sur la base centrale, c'est
+        // le serveur qui l'enregistre et qui journalise la consultation.
+        let messageLecture = "";
+        const alerte = alertes.find((a) => a.id === alerteId);
+        if (!alerte) {
+          voile.remove();
+          ecranFile(session);
+          return;
+        }
+        if (central) {
+          const dejaLue = alerte.luePar !== null;
+          alerte.luePar = (await ouvrirAlerteCentrale(alerteId)).luePar;
+          messageLecture = dejaLue
+            ? "Consultation portée au journal."
+            : `Lecture enregistrée à ${heureCourante()} et portée au journal.`;
+        } else if (!alerte.luePar) {
+          alerte.luePar = `${session.nom} à ${heureCourante()}`;
+          messageLecture = `Lecture enregistrée à ${heureCourante()} et portée au journal.`;
+        }
+        arreterSynchronisationContinue();
+        voile.remove();
+        ecranAlerte(session, alerteId, messageLecture);
+      } catch (err) {
+        erreur.textContent = texteErreur(err);
+        erreur.hidden = false;
+      } finally {
+        bouton.disabled = false;
+      }
+    })();
   });
 }
 
 // --- Détail d'une alerte -----------------------------------------------------
 
-function ecranAlerte(session: Session, alerteId: string) {
-  const alerte = alertes.find((a) => a.id === alerteId)!;
-
-  // L'ouverture vaut accusé de lecture : c'est ce qui rend la diligence
-  // démontrable au titre de l'article 19.
-  let messageLecture = "";
-  if (!alerte.luePar) {
-    alerte.luePar = `${session.nom} à ${heureCourante()}`;
-    messageLecture = `Lecture enregistrée à ${heureCourante()} et portée au journal.`;
+function ecranAlerte(session: Session, alerteId: string, messageLecture = "") {
+  nouvelEcran();
+  const alerte = alertes.find((a) => a.id === alerteId);
+  if (!alerte) {
+    ecranFile(session);
+    return;
   }
 
   const dejaPrises = new Set(alerte.actionsPrises.map((a) => a.code));
@@ -279,7 +522,7 @@ function ecranAlerte(session: Session, alerteId: string) {
         ${
           messageLecture
             ? `<div class="bloc" style="background:var(--accent-50);border-color:var(--accent-100);">
-                 <div style="font-size:13px;color:var(--accent-800);">${messageLecture}</div>
+                 <div style="font-size:13px;color:var(--accent-800);">${echapper(messageLecture)}</div>
                </div>`
             : ""
         }
@@ -293,6 +536,14 @@ function ecranAlerte(session: Session, alerteId: string) {
               ? `<div class="client__meta" style="margin-top:6px;">
                    Échéance réglementaire dans
                    <span class="echeance ${alerte.echeanceMinutes <= SEUIL_URGENCE_MINUTES ? "echeance--urgent" : "echeance--normal"}">${formaterDuree(alerte.echeanceMinutes)}</span>
+                 </div>`
+              : ""
+          }
+          ${
+            alerte.luePar || alerte.priseEnChargePar
+              ? `<div class="client__meta" style="margin-top:6px;">
+                   ${alerte.luePar ? `Première lecture : ${echapper(alerte.luePar)}` : ""}
+                   ${alerte.priseEnChargePar ? `<br>Prise en charge : ${echapper(alerte.priseEnChargePar)}` : ""}
                  </div>`
               : ""
           }
@@ -313,7 +564,7 @@ function ecranAlerte(session: Session, alerteId: string) {
                  ${alerte.actionsPrises
                    .map(
                      (a) => `<div class="motif"><span>✓</span><span>${echapper(a.libelle)}<br>
-                       <span style="font-size:12px;color:var(--gray-500);">${a.horodatage} · ${echapper(a.motif)}</span></span></div>`
+                       <span style="font-size:12px;color:var(--gray-500);">${echapper(a.horodatage)} · ${echapper(a.motif)}</span></span></div>`
                    )
                    .join("")}
                </div>`
@@ -383,6 +634,7 @@ function ecranAlerte(session: Session, alerteId: string) {
 // Navigation entre les trois écrans du dossier (alerte → fiche d'analyse →
 // déclaration), chacun revenant au précédent — jamais en cascade.
 function ouvrirFicheAnalyse(session: Session, alerte: Alerte) {
+  nouvelEcran();
   ecranFicheAnalyse(
     session,
     alerte,
@@ -392,6 +644,7 @@ function ouvrirFicheAnalyse(session: Session, alerte: Alerte) {
 }
 
 function ouvrirDeclaration(session: Session, alerte: Alerte) {
+  nouvelEcran();
   ecranDeclaration(session, alerte, () => ouvrirFicheAnalyse(session, alerte));
 }
 
@@ -405,6 +658,7 @@ const MOTIFS_COURANTS = [
 ];
 
 function confirmerAction(session: Session, alerte: Alerte, action: Action) {
+  const central = session.mode === "central";
   const voile = document.createElement("div");
   voile.className = "voile";
   voile.innerHTML = `
@@ -422,11 +676,11 @@ function confirmerAction(session: Session, alerte: Alerte, action: Action) {
 
       ${
         action.effetReel
-          ? `<label class="champ" for="code">Confirmez votre identité</label>
-             <input class="saisie" id="code" type="password" autocomplete="current-password" autocapitalize="none" autocorrect="off" spellcheck="false" />
-             <div class="erreur" id="e" hidden>Code incorrect.</div>`
+          ? `<label class="champ" for="code">${central ? "Confirmez avec votre mot de passe" : "Confirmez votre identité"}</label>
+             <input class="saisie" id="code" ${SAISIE_SECRETE} />`
           : ""
       }
+      <div class="erreur" id="e" hidden></div>
 
       <div class="feuille__boutons">
         <button class="btn ${action.effetReel ? "btn--danger" : "btn--primaire"}" type="submit">
@@ -437,27 +691,48 @@ function confirmerAction(session: Session, alerte: Alerte, action: Action) {
     </form>
   `;
   document.body.appendChild(voile);
+  const erreur = voile.querySelector<HTMLElement>("#e")!;
+  const bouton = voile.querySelector<HTMLButtonElement>("[type=submit]")!;
 
   voile.querySelector("#annuler")!.addEventListener("click", () => voile.remove());
   voile.querySelector<HTMLFormElement>("#f")!.addEventListener("submit", (e) => {
     e.preventDefault();
+    bouton.disabled = true;
+    erreur.hidden = true;
+    void (async () => {
+      try {
+        if (action.effetReel) {
+          const code = voile.querySelector<HTMLInputElement>("#code")!;
+          if (!(await confirmerIdentite(session, code.value))) {
+            erreur.textContent = central ? "Mot de passe incorrect." : "Code incorrect.";
+            erreur.hidden = false;
+            code.select();
+            return;
+          }
+        }
 
-    if (action.effetReel) {
-      const code = voile.querySelector<HTMLInputElement>("#code")!;
-      if (!verifierCode(code.value)) {
-        voile.querySelector<HTMLElement>("#e")!.hidden = false;
-        code.select();
-        return;
+        const motif = voile.querySelector<HTMLSelectElement>("#motif")!.value;
+        let horodatage = heureCourante();
+        if (central) {
+          // Le serveur vérifie le rôle, refuse une disposition déjà prise par
+          // un autre agent, et l'inscrit au journal avec son auteur.
+          const prise = await agirCentrale(alerte.id, action, motif);
+          alerte.actionsPrises.push(prise);
+          horodatage = prise.horodatage;
+        } else {
+          alerte.actionsPrises.push({ code: action.code, libelle: action.libelle, horodatage, motif });
+        }
+        if (action.code === "prendre_en_charge") alerte.priseEnChargePar = session.nom;
+
+        voile.remove();
+        ecranConfirmation(session, alerte, action, horodatage, motif);
+      } catch (err) {
+        erreur.textContent = texteErreur(err);
+        erreur.hidden = false;
+      } finally {
+        bouton.disabled = false;
       }
-    }
-
-    const motif = voile.querySelector<HTMLSelectElement>("#motif")!.value;
-    const horodatage = heureCourante();
-    alerte.actionsPrises.push({ code: action.code, libelle: action.libelle, horodatage, motif });
-    if (action.code === "prendre_en_charge") alerte.priseEnChargePar = session.nom;
-
-    voile.remove();
-    ecranConfirmation(session, alerte, action, horodatage, motif);
+    })();
   });
 }
 
@@ -470,6 +745,7 @@ function ecranConfirmation(
   horodatage: string,
   motif: string
 ) {
+  nouvelEcran();
   app.innerHTML = `
     <div class="ecran">
       <div class="barre">
@@ -482,8 +758,12 @@ function ecranConfirmation(
           <div class="recu__texte">${echapper(alerte.client)}</div>
           <div class="recu__texte">${echapper(motif)}</div>
           <div class="recu__trace">
-            ${horodatage} · ${session.nom}<br>
-            Mention « prise depuis mobile » portée au journal du dossier
+            ${session.mode === "central" ? echapper(horodatage) : `${echapper(horodatage)} · ${echapper(session.nom)}`}<br>
+            ${
+              session.mode === "central"
+                ? "Inscrite au journal de la base centrale (canal : mobile)"
+                : "Mention « prise depuis mobile » portée au journal du dossier"
+            }
             ${action.fondement ? `<br>${action.fondement}` : ""}
           </div>
         </div>
@@ -500,8 +780,13 @@ function ecranConfirmation(
 
 // --- Démarrage ---------------------------------------------------------------
 
+definirRetourConnexion((message) => {
+  seDeconnecter();
+  ecranConnexion(message);
+});
+
 const session = sessionActive();
-if (session) ecranFile(session);
+if (session) accueil(session);
 else ecranConnexion();
 
 // Dans l'APK Android, les fichiers de l'application sont déjà dans le paquet :

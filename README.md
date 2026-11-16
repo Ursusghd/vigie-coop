@@ -543,6 +543,26 @@ npm run build              # produit mobile/dist/, à servir tel quel
 Servir ce build sur `localhost` ou en HTTPS est nécessaire pour que le
 Service Worker et l'installation en PWA fonctionnent réellement, voir §10.
 
+### Comptes individuels sur une base centrale (test)
+
+Par défaut, le mobile démarre en mode démonstration : un seul compte d'agent
+de conformité, mot de passe `demo`, données locales. Relié à la base centrale
+de test (`central/README.md`), il demande un identifiant et un mot de passe
+propres à chaque personne, vérifiés par le serveur, et ouvre les écrans du
+rôle du compte :
+
+- **front officer** : dossiers membres à compléter puis à transmettre à la
+  conformité (`mobile/src/dossiers.ts`) ; aucune alerte ne lui est visible ;
+- **agent de conformité** : file d'alertes commune à tous les agents,
+  dispositions attribuées à leur auteur, validation ou renvoi des dossiers
+  transmis.
+
+La liaison (`mobile/src/central.ts`) n'utilise que l'adresse du projet et sa
+clé publique, saisies sur le téléphone (« Réglages de la base centrale ») ou
+fournies à la construction (`mobile/.env.example`). Les droits de chaque rôle
+sont imposés par la base (`central/schema.sql`), et chaque acte est inscrit
+dans un journal en ajout seul avec son auteur, son rôle et son agence.
+
 ### Construire l'APK Android
 
 La même application est empaquetée en APK par Capacitor (`mobile/android/`,
