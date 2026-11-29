@@ -144,6 +144,17 @@ grant select on public.vigie_profils, public.vigie_alertes, public.vigie_actions
                 public.vigie_dossiers, public.vigie_journal
   to authenticated;
 
+-- Double authentification : vrai si la session en cours a validé son second
+-- facteur (code à 6 chiffres d'une application d'authentification). Supabase
+-- l'inscrit dans le jeton (« aal2 ») ; il ne peut pas être forgé par
+-- l'application, le jeton étant signé par le serveur.
+create or replace function public.vigie_aal2()
+returns boolean
+language sql stable set search_path = ''
+as $$
+  select coalesce((select auth.jwt()) ->> 'aal', '') = 'aal2'
+$$;
+
 -- Rôle du compte connecté (null si compte inconnu ou désactivé).
 create or replace function public.vigie_role()
 returns text
@@ -163,12 +174,16 @@ create policy vigie_profils_soi on public.vigie_profils
 drop policy if exists vigie_alertes_conformite on public.vigie_alertes;
 create policy vigie_alertes_conformite on public.vigie_alertes
   for select to authenticated
-  using ((select public.vigie_role()) = 'conformite');
+  using ((select public.vigie_aal2()) and (select public.vigie_role()) = 'conformite');
 
 drop policy if exists vigie_actions_conformite on public.vigie_actions;
 create policy vigie_actions_conformite on public.vigie_actions
   for select to authenticated
-  using ((select public.vigie_role()) = 'conformite');
+  using ((select public.vigie_aal2()) and (select public.vigie_role()) = 'conformite');
+
+-- Toutes les règles ci-dessous, sauf celle du profil, exigent en plus la
+-- double authentification (vigie_aal2) : avec le seul mot de passe, un compte
+-- ne lit que son propre profil.
 
 -- Dossiers : le front officer voit tous les dossiers ; la conformité ne voit
 -- un dossier qu'une fois transmis.
@@ -176,15 +191,19 @@ drop policy if exists vigie_dossiers_lecture on public.vigie_dossiers;
 create policy vigie_dossiers_lecture on public.vigie_dossiers
   for select to authenticated
   using (
-    (select public.vigie_role()) = 'front'
-    or ((select public.vigie_role()) = 'conformite' and statut <> 'a_completer')
+    (select public.vigie_aal2())
+    and (
+      (select public.vigie_role()) = 'front'
+      or ((select public.vigie_role()) = 'conformite' and statut <> 'a_completer')
+    )
   );
 
 -- Journal : la conformité lit tout, chacun lit ses propres actes.
 drop policy if exists vigie_journal_lecture on public.vigie_journal;
 create policy vigie_journal_lecture on public.vigie_journal
   for select to authenticated
-  using ((select public.vigie_role()) = 'conformite' or auteur_id = (select auth.uid()));
+  using ((select public.vigie_aal2())
+         and ((select public.vigie_role()) = 'conformite' or auteur_id = (select auth.uid())));
 
 -- ---------------------------------------------------------------------------
 -- 3. Fonctions internes
@@ -201,6 +220,9 @@ begin
   select * into v from public.vigie_profils where id = (select auth.uid()) and actif;
   if not found then
     raise exception 'Compte inconnu ou désactivé.' using errcode = '42501';
+  end if;
+  if not public.vigie_aal2() then
+    raise exception 'Double authentification requise.' using errcode = '42501';
   end if;
   if v.role <> p_role then
     raise exception 'Action réservée au rôle « % ».', p_role using errcode = '42501';
@@ -459,11 +481,36 @@ begin
 end
 $$;
 
+-- Téléphone perdu ou application d'authentification réinstallée : supprime
+-- le second facteur du compte et ferme ses sessions. À la connexion suivante,
+-- la personne enregistre un nouveau second facteur (QR code).
+-- select public.vigie_admin_reinitialiser_2fa('prenom');
+create or replace function public.vigie_admin_reinitialiser_2fa(p_identifiant text)
+returns integer
+language plpgsql set search_path = ''
+as $$
+declare
+  v_id uuid;
+  v_n integer;
+begin
+  select id into v_id from auth.users where email = lower(btrim(p_identifiant)) || '@vigiecoop.test';
+  if v_id is null then
+    raise exception 'Compte inconnu : %', p_identifiant;
+  end if;
+  delete from auth.mfa_factors where user_id = v_id;
+  get diagnostics v_n = row_count;
+  delete from auth.sessions where user_id = v_id;
+  return v_n;
+end
+$$;
+
 -- ---------------------------------------------------------------------------
 -- 6. Qui peut appeler quoi
 -- ---------------------------------------------------------------------------
 
 revoke all on function
+  public.vigie_aal2(),
+  public.vigie_admin_reinitialiser_2fa(text),
   public.vigie_role(),
   public.vigie__exiger_role(text),
   public.vigie__journaliser(public.vigie_profils, text, text, jsonb),
@@ -477,6 +524,7 @@ revoke all on function
 from public, anon, authenticated;
 
 grant execute on function
+  public.vigie_aal2(),
   public.vigie_role(),
   public.vigie_manquants(public.vigie_dossiers),
   public.vigie_ouvrir_alerte(uuid),

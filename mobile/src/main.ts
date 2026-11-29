@@ -30,7 +30,9 @@ import {
   ErreurCentrale,
   ouvrirAlerteCentrale,
   reglagesCentraleSaisis,
+  validerSecondFacteur,
   verifierMotDePasseCentral,
+  type ConnexionEnCours,
 } from "./central";
 import { definirRetourConnexion, ecranDossiers } from "./dossiers";
 import { actualiserRegulierement, app, echapper, estEcranCourant, nouvelEcran } from "./ui";
@@ -134,9 +136,9 @@ function ecranConnexion(message = "", mode: "central" | "demo" = configCentrale(
     bouton.textContent = "Connexion…";
     erreur.hidden = true;
     connexionCentrale(identifiant, mdp)
-      .then((session) => {
-        if (session) {
-          accueil(session);
+      .then((enCours) => {
+        if (enCours) {
+          ecranSecondFacteur(enCours);
           return;
         }
         afficherErreur("Identifiant ou mot de passe incorrect.");
@@ -145,6 +147,80 @@ function ecranConnexion(message = "", mode: "central" | "demo" = configCentrale(
       .finally(() => {
         bouton.disabled = false;
         bouton.textContent = "Continuer";
+      });
+  });
+}
+
+// --- Double authentification --------------------------------------------------
+//
+// Après le mot de passe, le serveur exige un code à 6 chiffres produit par une
+// application d'authentification (Google Authenticator, Microsoft
+// Authenticator, FreeOTP…). Tant que ce code n'est pas validé, la base refuse
+// les alertes, les dossiers et toute action : ce n'est pas cet écran qui
+// protège, c'est le serveur (central/schema.sql, vigie_aal2).
+
+function grouper(cle: string): string {
+  return cle.replace(/(.{4})/g, "$1 ").trim();
+}
+
+function ecranSecondFacteur(enCours: ConnexionEnCours) {
+  nouvelEcran();
+  app.innerHTML = `
+    <form class="centre" id="form">
+      <img src="/icone.svg" alt="" class="logo" />
+      <h1 style="text-align:center;font-size:19px;margin-bottom:4px;">Double authentification</h1>
+      ${
+        enCours.nouveau
+          ? `<p class="feuille__texte" style="margin-bottom:12px;">
+               Première connexion : ouvrez une application d'authentification (Google Authenticator, Microsoft Authenticator, FreeOTP…), ajoutez un compte en scannant ce QR code, puis saisissez le code à 6 chiffres qu'elle affiche.
+             </p>
+             <div class="bloc" style="text-align:center;">
+               <img src="${echapper(enCours.qrCode)}" alt="QR code à scanner" style="width:200px;height:200px;background:#fff;" />
+               <div class="client__meta" style="margin-top:8px;">Scan impossible ? Saisissez cette clé dans l'application :</div>
+               <div style="font-family:monospace;font-size:14px;word-break:break-all;margin-top:4px;user-select:all;">${echapper(grouper(enCours.cle ?? ""))}</div>
+             </div>`
+          : `<p style="text-align:center;font-size:13px;color:var(--gray-500);margin-bottom:22px;">
+               Saisissez le code à 6 chiffres affiché par votre application d'authentification.
+             </p>`
+      }
+      <label class="champ" for="code">Code à 6 chiffres</label>
+      <input class="saisie" id="code" inputmode="numeric" autocomplete="one-time-code" maxlength="7" pattern="[0-9 ]*" style="font-size:22px;letter-spacing:6px;text-align:center;" />
+      <div class="erreur" id="err" hidden></div>
+      <button class="btn btn--primaire" type="submit" id="valider">Valider</button>
+      <button class="lien" type="button" id="annuler">Annuler</button>
+    </form>
+  `;
+  const champ = app.querySelector<HTMLInputElement>("#code")!;
+  const erreur = app.querySelector<HTMLElement>("#err")!;
+  const bouton = app.querySelector<HTMLButtonElement>("#valider")!;
+  champ.focus();
+  app.querySelector("#annuler")!.addEventListener("click", () => ecranConnexion());
+  app.querySelector<HTMLFormElement>("#form")!.addEventListener("submit", (e) => {
+    e.preventDefault();
+    erreur.hidden = true;
+    bouton.disabled = true;
+    bouton.textContent = "Vérification…";
+    validerSecondFacteur(enCours, champ.value)
+      .then((session) => {
+        if (session) {
+          accueil(session);
+          return;
+        }
+        erreur.textContent = "Code incorrect ou expiré. Saisissez le code affiché en ce moment.";
+        erreur.hidden = false;
+        champ.select();
+      })
+      .catch((err: unknown) => {
+        if (err instanceof ErreurCentrale && err.nature === "session") {
+          ecranConnexion(err.message);
+          return;
+        }
+        erreur.textContent = err instanceof ErreurCentrale ? err.message : "Vérification impossible.";
+        erreur.hidden = false;
+      })
+      .finally(() => {
+        bouton.disabled = false;
+        bouton.textContent = "Valider";
       });
   });
 }

@@ -36,6 +36,13 @@ la base.
   Coopec, agence, horodatage. Il enregistre aussi chaque consultation d'alerte.
 - Celui qui complète un dossier ne peut pas le valider (séparation des tâches).
 - Un visiteur non connecté n'a accès à rien.
+- **Double authentification obligatoire.** Le mot de passe seul ne donne
+  accès qu'au profil du compte. Alertes, dossiers, journal et toutes les
+  fonctions d'écriture exigent une session qui a validé un code à 6 chiffres
+  (niveau « aal2 » du jeton Supabase, vérifié par `vigie_aal2()`). À la
+  première connexion, l'application affiche un QR code à scanner avec une
+  application d'authentification (Google Authenticator, Microsoft
+  Authenticator, FreeOTP…).
 
 ## Mise en place
 
@@ -48,7 +55,15 @@ la base.
      'prenom', 'NOM Prénom', 'front', 'Agence Dantokpa', 'un mot de passe long');
    ```
 
-   Rôles : `front` ou `conformite`. Rejouer la commande sur un identifiant
+   Rôles : `front` ou `conformite`.
+
+   Téléphone perdu ou application d'authentification réinstallée :
+
+   ```sql
+   select public.vigie_admin_reinitialiser_2fa('prenom');
+   ```
+
+   La personne enregistre un nouveau QR code à sa connexion suivante. Rejouer la commande sur un identifiant
    existant change son mot de passe, son rôle ou son agence. Les mots de passe
    ne s'écrivent nulle part dans le dépôt.
 3. Sur le téléphone : écran de connexion, « Réglages de la base centrale »,

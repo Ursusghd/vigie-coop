@@ -149,12 +149,85 @@ interface LigneProfil {
   actif: boolean;
 }
 
-/** Ouvre une session sur la base centrale. Renvoie `null` si l'identifiant
- * ou le mot de passe est faux. */
-export async function connexionCentrale(identifiant: string, motDePasse: string): Promise<Session | null> {
+interface Facteur {
+  id: string;
+  factor_type: string;
+  status: "verified" | "unverified";
+}
+
+/** Connexion à mi-parcours : le mot de passe est validé, le code à 6 chiffres
+ * pas encore. Ces jetons ne donnent accès qu'au profil (niveau « aal1 ») :
+ * le serveur refuse les alertes, les dossiers et toute action tant que le
+ * second facteur n'a pas été validé. Gardée en mémoire seulement. */
+export interface ConnexionEnCours {
+  email: string;
+  jeton: string;
+  facteurId: string;
+  /** Premier passage : le second facteur vient d'être créé et doit être
+   * enregistré dans l'application d'authentification. */
+  nouveau: boolean;
+  /** Premier passage seulement : QR code (image SVG) et clé à saisir à la
+   * main si le scan n'est pas possible. */
+  qrCode?: string;
+  cle?: string;
+}
+
+/** Étape 1 : vérifie le mot de passe. Renvoie `null` si l'identifiant ou le
+ * mot de passe est faux ; sinon, de quoi demander le code à 6 chiffres
+ * (et, au premier passage, afficher le QR code à scanner). */
+export async function connexionCentrale(identifiant: string, motDePasse: string): Promise<ConnexionEnCours | null> {
   const email = emailDe(identifiant);
   const jetons = await demanderJetons(email, motDePasse);
   if (!jetons) return null;
+  const jeton = jetons.access_token;
+
+  const u = await appel("/auth/v1/user", { jeton });
+  if (!u.ok) throw new ErreurCentrale(messageDuServeur(u.corps, "Compte illisible sur la base centrale."), "config");
+  const facteurs = ((u.corps as { factors?: Facteur[] }).factors ?? []).filter((f) => f.factor_type === "totp");
+
+  const verifie = facteurs.find((f) => f.status === "verified");
+  if (verifie) return { email, jeton, facteurId: verifie.id, nouveau: false };
+
+  // Premier passage, ou enregistrement abandonné la fois précédente : un
+  // second facteur non validé bloquerait la création d'un nouveau.
+  for (const f of facteurs) {
+    await appel(`/auth/v1/factors/${encodeURIComponent(f.id)}`, { methode: "DELETE", jeton });
+  }
+  const e = await appel("/auth/v1/factors", {
+    methode: "POST",
+    jeton,
+    corps: { factor_type: "totp", friendly_name: "VIGIE-Coop", issuer: "VIGIE-Coop" },
+  });
+  if (!e.ok) throw new ErreurCentrale(messageDuServeur(e.corps, "Impossible de préparer la double authentification."), "refus");
+  const f = e.corps as { id: string; totp: { qr_code: string; secret: string } };
+  const svg = f.totp.qr_code;
+  return {
+    email,
+    jeton,
+    facteurId: f.id,
+    nouveau: true,
+    qrCode: svg.startsWith("data:") ? svg : `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`,
+    cle: f.totp.secret,
+  };
+}
+
+/** Étape 2 : vérifie le code à 6 chiffres auprès du serveur et ouvre la
+ * session complète. Renvoie `null` si le code est faux ou expiré. */
+export async function validerSecondFacteur(c: ConnexionEnCours, code: string): Promise<Session | null> {
+  const chiffres = code.replace(/\D/g, "");
+  if (chiffres.length !== 6) return null;
+  const id = encodeURIComponent(c.facteurId);
+  const defi = await appel(`/auth/v1/factors/${id}/challenge`, { methode: "POST", jeton: c.jeton, corps: {} });
+  if (defi.statut === 401) throw new ErreurCentrale("Connexion expirée. Recommencez depuis le mot de passe.", "session");
+  if (!defi.ok) throw new ErreurCentrale(messageDuServeur(defi.corps, "Vérification du code impossible."), "refus");
+  const v = await appel(`/auth/v1/factors/${id}/verify`, {
+    methode: "POST",
+    jeton: c.jeton,
+    corps: { challenge_id: (defi.corps as { id: string }).id, code: chiffres },
+  });
+  if (v.statut === 400 || v.statut === 422) return null;
+  if (!v.ok) throw new ErreurCentrale(messageDuServeur(v.corps, "Vérification du code impossible."), "refus");
+  const jetons = v.corps as Jetons;
 
   const r = await appel("/rest/v1/vigie_profils?select=identifiant,nom,role,agence,actif", { jeton: jetons.access_token });
   if (!r.ok) throw new ErreurCentrale(messageDuServeur(r.corps, "Profil illisible sur la base centrale."), "config");
@@ -168,7 +241,7 @@ export async function connexionCentrale(identifiant: string, motDePasse: string)
     mode: "central",
     agence: profil.agence,
     identifiant: profil.identifiant,
-    email,
+    email: c.email,
     jeton: jetons.access_token,
     rafraichissement: jetons.refresh_token,
     expire: Date.now() + jetons.expires_in * 1000,
