@@ -55,8 +55,14 @@ jobs:
 
       # beforeBuildCommand (tauri.conf.json) lance `npm run build`,
       # c'est-à-dire tsc puis vite build : une erreur de typage arrête ici.
+      # Base centrale : adresse du projet et clé PUBLIQUE, lues dans les
+      # variables du dépôt et inscrites dans l'exécutable (option_env! de
+      # central.rs). Absentes, le poste n'a que ses comptes locaux.
       - name: Construire l'installateur NSIS
         working-directory: desktop
+        env:
+          VIGIE_CENTRAL_URL: ${{ vars.VIGIE_CENTRAL_URL }}
+          VIGIE_CENTRAL_CLE: ${{ vars.VIGIE_CENTRAL_CLE }}
         run: npm run tauri build -- --bundles nsis
 
       - name: Publier l'installateur comme artefact

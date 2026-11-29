@@ -563,6 +563,16 @@ fournies à la construction (`mobile/.env.example`). Les droits de chaque rôle
 sont imposés par la base (`central/schema.sql`), et chaque acte est inscrit
 dans un journal en ajout seul avec son auteur, son rôle et son agence.
 
+Le **desktop** accepte les mêmes comptes (`desktop/src-tauri/src/central.rs`) :
+mot de passe puis code à 6 chiffres vérifiés par la base centrale, rôle et
+rattachement lus dans la base. La session s'ouvre ensuite au même point de
+contrôle que les comptes locaux (`auth.rs`) ; les données du poste restent
+dans ses bases SQLite. Sans Internet, les comptes locaux du poste restent
+utilisables (bouton « Pas d'Internet ? Compte local du poste »). Adresse et
+clé publique : variables `VIGIE_CENTRAL_URL` et `VIGIE_CENTRAL_CLE`, fichier
+`central.json` du répertoire de données (`{"url": "…", "cle": "…"}`), ou
+valeurs inscrites à la construction de l'installateur.
+
 ### Construire l'APK Android
 
 La même application est empaquetée en APK par Capacitor (`mobile/android/`,

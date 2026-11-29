@@ -2,6 +2,7 @@
 mod assistant;
 mod auth;
 mod catalogue;
+mod central;
 mod declaration_soupcon;
 mod demo_mode;
 mod fiche_analyse;
@@ -20,7 +21,8 @@ use assistant::{
     AiHealth, AssistantActor, AssistantConfig, AssistantReply, AssistantState, CaseScope,
     ConversationStarted,
 };
-use auth::{AuthState, Rattachement, SessionView};
+use auth::{AuthState, Rattachement, Role, SessionView};
+use central::{CentralState, ConfigCentrale, EtapeCode};
 use catalogue::{RegleCatalogue, ScenarioCatalogue, SyntheseCatalogue};
 use declaration_soupcon::{
     DeclarationSoupconExport, DeclarationSoupconInput, ReportActor as DeclarationSoupconActor,
@@ -705,12 +707,23 @@ fn verrouiller_session(auth: State<'_, AuthState>, journal: State<'_, JournalSta
 }
 
 #[tauri::command(rename_all = "camelCase")]
-fn deverrouiller_session(
+async fn deverrouiller_session(
     auth: State<'_, AuthState>,
+    central: State<'_, CentralState>,
     journal: State<'_, JournalState>,
     mot_de_passe: String,
 ) -> Result<SessionView, String> {
-    match auth.deverrouiller(&mot_de_passe) {
+    // Session ouverte par la base centrale : le mot de passe est revérifié
+    // par le serveur. Sans réseau, le poste reste verrouillé.
+    let resultat = match auth.email_session_centrale()? {
+        Some(email) => match central.verifier_mot_de_passe(&email, &mot_de_passe).await {
+            Ok(true) => auth.lever_verrou_central(),
+            Ok(false) => Err(central::ERREUR_IDENTIFIANTS.to_string()),
+            Err(erreur) => Err(erreur),
+        },
+        None => auth.deverrouiller(&mot_de_passe),
+    };
+    match resultat {
         Ok(session) => {
             journal.tracer(&auth.exiger_connecte()?, "deverrouillage", "session", "")?;
             Ok(session)
@@ -722,6 +735,61 @@ fn deverrouiller_session(
             Err(erreur)
         }
     }
+}
+
+// --- Connexion par la base centrale, double authentification ----------------
+
+#[tauri::command]
+fn connexion_centrale_disponible(central: State<'_, CentralState>) -> bool {
+    central.disponible()
+}
+
+/// Étape 1 : mot de passe vérifié par la base centrale. Aucune session n'est
+/// ouverte ici : il faut encore le code à 6 chiffres (étape 2).
+#[tauri::command(rename_all = "camelCase")]
+async fn se_connecter_central(
+    central: State<'_, CentralState>,
+    journal: State<'_, JournalState>,
+    identifiant: String,
+    mot_de_passe: String,
+) -> Result<EtapeCode, String> {
+    central.mot_de_passe(&identifiant, &mot_de_passe).await.inspect_err(|erreur| {
+        let _ = journal.tracer_sans_session(&identifiant.trim().to_lowercase(), "connexion_centrale_refusee", erreur);
+    })
+}
+
+/// Étape 2 : code à 6 chiffres vérifié par la base centrale, puis ouverture
+/// de la session avec le rôle et le rattachement lus dans la base.
+#[tauri::command(rename_all = "camelCase")]
+async fn valider_code_central(
+    auth: State<'_, AuthState>,
+    central: State<'_, CentralState>,
+    journal: State<'_, JournalState>,
+    code: String,
+) -> Result<SessionView, String> {
+    let (profil, email) = match central.valider_code(&code).await {
+        Ok(resultat) => resultat,
+        Err(erreur) => {
+            let _ = journal.tracer_sans_session("base centrale", "code_refuse", &erreur);
+            return Err(erreur);
+        }
+    };
+    let vue = SessionView {
+        identifiant: profil.identifiant,
+        nom: profil.nom,
+        role: Role::depuis_base(&profil.role)?,
+        reseau: profil.reseau,
+        coopec: profil.coopec,
+        agence: profil.agence,
+    };
+    let session = auth.ouvrir_session_centrale(vue, email)?;
+    journal.tracer(&auth.exiger_connecte()?, "connexion", "session", "base centrale, double authentification")?;
+    Ok(session)
+}
+
+#[tauri::command]
+fn abandonner_connexion_centrale(central: State<'_, CentralState>) {
+    central.abandonner();
 }
 
 #[tauri::command]
@@ -912,6 +980,11 @@ pub fn run() {
             let auth_state = AuthState::open(&app_data_dir.join("vigie-coop-auth.sqlite"), donnees_demo)
                 .map_err(|error| format!("Initialisation des comptes impossible : {error}"))?;
             app.manage(auth_state);
+            let config_centrale = ConfigCentrale::charger(&app_data_dir);
+            if let Some(config) = &config_centrale {
+                eprintln!("Connexion par la base centrale disponible : {}", config.url);
+            }
+            app.manage(CentralState::new(config_centrale));
 
             let journal_state = JournalState::open(&app_data_dir.join("vigie-coop-journal.sqlite"))
                 .map_err(|error| format!("Initialisation du journal d'audit impossible : {error}"))?;
@@ -992,6 +1065,10 @@ pub fn run() {
             deverrouiller_session,
             comptes_existent,
             creer_premier_compte,
+            connexion_centrale_disponible,
+            se_connecter_central,
+            valider_code_central,
+            abandonner_connexion_centrale,
             accuser_lecture_alerte,
             lister_journal,
             verifier_journal,

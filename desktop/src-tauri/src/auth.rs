@@ -72,7 +72,7 @@ pub enum Role {
 }
 
 impl Role {
-    fn depuis_base(valeur: &str) -> Result<Self, String> {
+    pub(crate) fn depuis_base(valeur: &str) -> Result<Self, String> {
         match valeur {
             "front" => Ok(Role::Front),
             "conformite" => Ok(Role::Conformite),
@@ -122,6 +122,10 @@ struct Session {
     vue: SessionView,
     derniere_activite: Instant,
     verrouillee: bool,
+    /// Session ouverte par un compte de la base centrale (`central.rs`) :
+    /// son adresse technique, pour revérifier le mot de passe auprès du
+    /// serveur au déverrouillage. `None` pour un compte local du poste.
+    email_central: Option<String>,
 }
 
 struct Echecs {
@@ -195,8 +199,46 @@ impl AuthState {
             vue: vue.clone(),
             derniere_activite: Instant::now(),
             verrouillee: false,
+            email_central: None,
         });
         Ok(vue)
+    }
+
+    /// Ouvre la session d'un compte de la base centrale, une fois son mot de
+    /// passe ET son code à 6 chiffres vérifiés par le serveur
+    /// (`central::CentralState::valider_code`). À partir d'ici, la session se
+    /// comporte exactement comme celle d'un compte local : mêmes rôles, même
+    /// point de contrôle [`AuthState::exiger`], même verrouillage.
+    pub fn ouvrir_session_centrale(&self, vue: SessionView, email: String) -> Result<SessionView, String> {
+        *self.session.lock().map_err(lock_error)? = Some(Session {
+            vue: vue.clone(),
+            derniere_activite: Instant::now(),
+            verrouillee: false,
+            email_central: Some(email),
+        });
+        Ok(vue)
+    }
+
+    /// Adresse technique de la session si elle vient de la base centrale.
+    pub fn email_session_centrale(&self) -> Result<Option<String>, String> {
+        let mut garde = self.session.lock().map_err(lock_error)?;
+        expirer_si_inactive(&mut garde);
+        Ok(garde.as_ref().and_then(|s| s.email_central.clone()))
+    }
+
+    /// Lève le verrou d'une session centrale dont le mot de passe vient
+    /// d'être revérifié par le serveur. Réservé à ce cas : une session locale
+    /// passe par [`AuthState::deverrouiller`], qui vérifie l'empreinte.
+    pub fn lever_verrou_central(&self) -> Result<SessionView, String> {
+        let mut garde = self.session.lock().map_err(lock_error)?;
+        expirer_si_inactive(&mut garde);
+        let session = garde.as_mut().ok_or(ERREUR_SANS_SESSION)?;
+        if session.email_central.is_none() {
+            return Err("Session locale : le mot de passe doit être vérifié sur ce poste".to_string());
+        }
+        session.verrouillee = false;
+        session.derniere_activite = Instant::now();
+        Ok(session.vue.clone())
     }
 
     pub fn se_deconnecter(&self) -> Result<(), String> {
@@ -223,7 +265,11 @@ impl AuthState {
         let identifiant = {
             let mut garde = self.session.lock().map_err(lock_error)?;
             expirer_si_inactive(&mut garde);
-            garde.as_ref().ok_or(ERREUR_SANS_SESSION)?.vue.identifiant.clone()
+            let session = garde.as_ref().ok_or(ERREUR_SANS_SESSION)?;
+            if session.email_central.is_some() {
+                return Err("Session de la base centrale : le mot de passe est vérifié par le serveur".to_string());
+            }
+            session.vue.identifiant.clone()
         };
         // Vérification hors du verrou de session : le hachage prend du temps.
         self.verifier_mot_de_passe(&identifiant, mot_de_passe)?;
@@ -607,6 +653,51 @@ mod tests {
         assert!(etat
             .creer_premier_compte("autre", "AUTRE", rattachement_test(), "un autre mot de passe")
             .is_err());
+    }
+
+    fn vue_centrale(role: Role) -> SessionView {
+        SessionView {
+            identifiant: "thibaut".into(),
+            nom: "TCHINHOUN Thibaut".into(),
+            role,
+            reseau: "Réseau".into(),
+            coopec: "Coopec".into(),
+            agence: "Agence".into(),
+        }
+    }
+
+    #[test]
+    fn une_session_centrale_passe_par_le_meme_controle_des_roles() {
+        let etat = AuthState::in_memory(false).unwrap();
+        etat.ouvrir_session_centrale(vue_centrale(Role::Front), "thibaut@vigiecoop.test".into()).unwrap();
+        assert!(etat.exiger_connecte().is_ok());
+        assert!(etat.exiger_conformite().is_err());
+        assert_eq!(etat.email_session_centrale().unwrap().as_deref(), Some("thibaut@vigiecoop.test"));
+        etat.se_deconnecter().unwrap();
+        assert!(etat.exiger_connecte().is_err());
+    }
+
+    #[test]
+    fn une_session_centrale_verrouillee_ne_se_leve_quapres_verification_serveur() {
+        let etat = AuthState::in_memory(true).unwrap();
+        etat.ouvrir_session_centrale(vue_centrale(Role::Conformite), "thibaut@vigiecoop.test".into()).unwrap();
+        etat.verrouiller().unwrap();
+        assert_eq!(etat.exiger_conformite().unwrap_err(), ERREUR_VERROUILLEE);
+        // Le mot de passe local ne s'applique pas à une session centrale.
+        assert!(etat.deverrouiller("demo").is_err());
+        assert!(etat.exiger_conformite().is_err());
+        etat.lever_verrou_central().unwrap();
+        assert!(etat.exiger_conformite().is_ok());
+    }
+
+    #[test]
+    fn une_session_locale_ne_peut_pas_etre_levee_comme_une_session_centrale() {
+        let etat = etat_demo();
+        etat.se_connecter("conformite.dantokpa", "demo").unwrap();
+        etat.verrouiller().unwrap();
+        assert!(etat.lever_verrou_central().is_err());
+        assert!(etat.exiger_conformite().is_err());
+        assert!(etat.email_session_centrale().unwrap().is_none());
     }
 
     #[test]

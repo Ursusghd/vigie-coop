@@ -84,3 +84,33 @@ export async function creerPremierCompte(
   memoriser(session);
   return session;
 }
+
+// --- Comptes de la base centrale, double authentification -------------------
+// Le mot de passe puis le code à 6 chiffres sont vérifiés par la base
+// centrale, via Rust (src-tauri/src/central.rs) ; les jetons du serveur ne
+// quittent jamais le processus Rust.
+
+export interface EtapeCode {
+  /** Premier passage : second facteur à enregistrer (QR code). */
+  nouveau: boolean;
+  qrCode: string | null;
+  cle: string | null;
+}
+
+export function connexionCentraleDisponible(): Promise<boolean> {
+  return invoke<boolean>("connexion_centrale_disponible").catch(() => false);
+}
+
+export function seConnecterCentral(identifiant: string, motDePasse: string): Promise<EtapeCode> {
+  return invoke<EtapeCode>("se_connecter_central", { identifiant, motDePasse });
+}
+
+export async function validerCodeCentral(code: string): Promise<Session> {
+  const session = await invoke<Session>("valider_code_central", { code });
+  memoriser(session);
+  return session;
+}
+
+export function abandonnerConnexionCentrale() {
+  void invoke("abandonner_connexion_centrale").catch(() => undefined);
+}
