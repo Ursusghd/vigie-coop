@@ -15,17 +15,44 @@ A01 et A04).
 | Fichier | Rôle |
 | --- | --- |
 | `schema.sql` | Tables `vigie_*`, règles d'accès par rôle, fonctions d'écriture, journal. Rejouable. |
-| `donnees-demo.sql` | 4 alertes et 5 dossiers membres fictifs. Rejouable : remet le jeu à zéro. |
+| `liaison.sql` | Liaison avec les tables bancaires du projet (`companies`, `accounts`, `transactions`, `aml_alerts`, `kyc_documents`…) : fiches clients, pièces, échanges avec le moteur de détection. Rejouable. |
+| `donnees-enrichies.sql` | Données fictives ajoutées : 18 mois d'opérations, 9 membres particuliers, cas à détecter. Rejouable. |
+| `donnees-demo.sql` | Remise à zéro avant une séance de test : alertes non lues, 5 dossiers membres, pièces. |
 | `tests-roles.sql` | Vérifie les règles d'accès sous chaque rôle, puis annule tout (`rollback`). |
 
-Tout est préfixé `vigie_` ; les scripts ne touchent à aucune autre table de
-la base.
+## D'où viennent les données
+
+Les 22 tables bancaires sont la source commune du téléphone et du poste.
+
+```
+companies, accounts, transactions ──> poste : moteur de profilage ──┐
+aml_alerts ──(déclencheur)───────────────────────────────────────┐  │
+                                                                 v  v
+                              vigie_alertes : file commune <──> téléphones et postes
+vigie_dossiers validé ──(déclencheur)──> companies + accounts (nouveau client)
+```
+
+- Les lignes d'origine ne sont jamais modifiées par les scripts. En test, un
+  front officer peut renouveler une pièce expirée ; `donnees-demo.sql` la
+  remet dans son état de départ.
+- Un particulier est une ligne de `companies` (`legal_form` « Particulier »)
+  complétée par `vigie_membres`. L'heure, le canal et le type d'une opération
+  sont dans `vigie_operations`.
+- Le moteur reçoit un dossier par compte courant en francs CFA. Les opérations en
+  devises ne sont pas analysées. Il dépose **une alerte par compte**, dont les
+  motifs se complètent à chaque analyse. L'analyse se lance à la première
+  ouverture de la file sur un poste, ou par le bouton « Analyser les
+  opérations » : aucun poste ouvert, aucune analyse.
+- Sur les données fournies, le moteur doit signaler exactement 6 comptes :
+  Baobab Logistics, HOUÉDANOU, ASSIBA, YAROUBA, TCHOKPO et BIOGOU.
 
 ## Qui peut faire quoi (imposé par le serveur, pas par l'écran)
 
 | | Front officer | Agent de conformité |
 | --- | --- | --- |
 | Alertes et dispositions | ne voit rien | lit, ouvre, prend des dispositions |
+| Clients, comptes, opérations | ne voit rien | lit ; chaque fiche ouverte est journalisée |
+| Pièces des clients | voit et renouvelle | lit dans la fiche client |
 | Dossiers membres | voit tout, complète, transmet | ne voit que les dossiers transmis ; valide ou renvoie |
 | Journal | ses propres actes | tout |
 
@@ -46,8 +73,8 @@ la base.
 
 ## Mise en place
 
-1. Exécuter `schema.sql` puis `donnees-demo.sql` avec le rôle `postgres`
-   (éditeur SQL de Supabase).
+1. Exécuter `schema.sql`, `liaison.sql`, `donnees-enrichies.sql` puis
+   `donnees-demo.sql` avec le rôle `postgres` (éditeur SQL de Supabase).
 2. Créer un compte par personne, dans l'éditeur SQL :
 
    ```sql
@@ -84,9 +111,10 @@ exécuter les scripts ci-dessus.
   conservée sur le téléphone) ; le mode démonstration reste disponible.
 - Les pièces justificatives ne sont pas téléversées : le front officer
   atteste les avoir vues.
-- Le desktop n'est pas branché sur cette base : il garde ses bases SQLite
-  locales. Les alertes de la base centrale sont un jeu fictif, elles ne
-  viennent pas des moteurs de détection.
+- Sur le poste, les alertes des règles locales de la Coopec et des imports de
+  fichiers restent locales : elles ne sont pas déposées dans la file commune.
+- Les opérations lues par le poste y sont copiées dans sa base de profilage,
+  non chiffrée.
 - La fiche d'analyse et la déclaration CENTIF restent des brouillons locaux
   au téléphone.
 - En mode central, la liaison avec l'API du poste (port 4737) est désactivée.

@@ -6,6 +6,7 @@ export type ViewRenderer = (container: HTMLElement) => void;
 
 const routes = new Map<string, ViewRenderer>();
 let onChange: ((path: string) => void) | null = null;
+let ecouteur: (() => void) | null = null;
 
 export function registerRoute(path: string, renderer: ViewRenderer) {
   routes.set(path, renderer);
@@ -36,6 +37,10 @@ export function startRouter(container: HTMLElement) {
     onChange?.(path);
   };
 
+  // Une reconnexion relance le routeur : sans ce retrait, l'écran précédent
+  // continuerait de se dessiner (et d'agir) dans un conteneur détaché.
+  if (ecouteur) window.removeEventListener("hashchange", ecouteur);
+  ecouteur = render;
   window.addEventListener("hashchange", render);
   render();
 }

@@ -88,6 +88,8 @@ export interface Alerte {
   // et ré-authentification.
   client: string;
   comptes: string;
+  /** Client de la base centrale rattaché à l'alerte, s'il y en a un. */
+  clientId?: number | null;
   motifs: string[];
   montant: number;
   fondement: string;

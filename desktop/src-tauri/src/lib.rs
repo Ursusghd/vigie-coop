@@ -15,6 +15,7 @@ mod profilage;
 mod regles;
 mod reports;
 mod schema_version;
+mod synchro_centrale;
 mod watchlist_onu;
 
 use assistant::{
@@ -686,7 +687,12 @@ fn se_connecter(
 }
 
 #[tauri::command]
-fn se_deconnecter(auth: State<'_, AuthState>, journal: State<'_, JournalState>) -> Result<(), String> {
+fn se_deconnecter(
+    auth: State<'_, AuthState>,
+    central: State<'_, CentralState>,
+    journal: State<'_, JournalState>,
+) -> Result<(), String> {
+    central.fermer();
     if let Ok(acteur) = auth.exiger_connecte() {
         journal.tracer(&acteur, "deconnexion", "session", "")?;
     }
@@ -781,10 +787,98 @@ async fn valider_code_central(
         reseau: profil.reseau,
         coopec: profil.coopec,
         agence: profil.agence,
+        centrale: true,
     };
     let session = auth.ouvrir_session_centrale(vue, email)?;
     journal.tracer(&auth.exiger_connecte()?, "connexion", "session", "base centrale, double authentification")?;
     Ok(session)
+}
+
+/// Lecture d'une liste commune (alertes, dossiers).
+#[tauri::command]
+async fn central_lire(
+    auth: State<'_, AuthState>,
+    central: State<'_, CentralState>,
+    ressource: String,
+    fond: bool,
+) -> Result<serde_json::Value, String> {
+    if fond {
+        auth.exiger_en_fond()?;
+    } else {
+        exiger_session_centrale(&auth)?;
+    }
+    central.lire(&ressource).await
+}
+
+/// Appel d'une des fonctions autorisées (central.rs, `FONCTIONS`). Le serveur
+/// revérifie le rôle et inscrit l'acte à son journal ; le poste en garde aussi
+/// la trace dans le sien.
+#[tauri::command]
+async fn central_appeler(
+    auth: State<'_, AuthState>,
+    central: State<'_, CentralState>,
+    journal: State<'_, JournalState>,
+    fonction: String,
+    parametres: serde_json::Value,
+) -> Result<serde_json::Value, String> {
+    let acteur = exiger_session_centrale(&auth)?;
+    let objet = ["p_alerte", "p_dossier", "p_client", "p_piece"]
+        .iter()
+        .find_map(|cle| parametres.get(cle))
+        .map(|v| v.as_str().map(str::to_string).unwrap_or_else(|| v.to_string()))
+        .unwrap_or_default();
+    let details = parametres
+        .get("p_code")
+        .or_else(|| parametres.get("p_decision"))
+        .and_then(|v| v.as_str())
+        .unwrap_or_default()
+        .to_string();
+    let reponse = central.appeler(&fonction, parametres).await?;
+    journal.tracer(&acteur, &fonction, &format!("base centrale:{objet}"), &details)?;
+    Ok(reponse)
+}
+
+/// Confirmation d'identité avant une disposition à effet réel.
+#[tauri::command(rename_all = "camelCase")]
+async fn central_confirmer_identite(
+    auth: State<'_, AuthState>,
+    central: State<'_, CentralState>,
+    mot_de_passe: String,
+) -> Result<bool, String> {
+    exiger_session_centrale(&auth)?;
+    let email = auth.email_session_centrale()?.ok_or("Session de la base centrale requise")?;
+    central.verifier_mot_de_passe(&email, &mot_de_passe).await
+}
+
+/// Lit clients et opérations de la base centrale, relance le moteur de
+/// profilage du poste et dépose ses alertes dans la file commune.
+#[tauri::command]
+async fn central_synchroniser(
+    auth: State<'_, AuthState>,
+    central: State<'_, CentralState>,
+    journal: State<'_, JournalState>,
+    profilage: State<'_, Arc<ProfilageState>>,
+) -> Result<synchro_centrale::BilanSynchro, String> {
+    exiger_session_centrale(&auth)?;
+    let acteur = auth.exiger_conformite()?;
+    let bilan = synchro_centrale::synchroniser(&central, &profilage).await?;
+    journal.tracer(
+        &acteur,
+        "analyse_base_centrale",
+        "profilage",
+        &format!(
+            "{} comptes, {} opérations, {} alertes déposées, {} complétées",
+            bilan.clients, bilan.operations, bilan.nouvelles, bilan.completees
+        ),
+    )?;
+    Ok(bilan)
+}
+
+fn exiger_session_centrale(auth: &AuthState) -> Result<auth::Acteur, String> {
+    let acteur = auth.exiger_connecte()?;
+    auth.email_session_centrale()?
+        .ok_or("Ces données demandent un compte de la base centrale")?;
+    Ok(acteur)
 }
 
 #[tauri::command]
@@ -1069,6 +1163,10 @@ pub fn run() {
             se_connecter_central,
             valider_code_central,
             abandonner_connexion_centrale,
+            central_lire,
+            central_appeler,
+            central_confirmer_identite,
+            central_synchroniser,
             accuser_lecture_alerte,
             lister_journal,
             verifier_journal,

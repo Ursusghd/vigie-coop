@@ -662,6 +662,9 @@ pub struct AlerteProfilView {
     pub reference_legale: Option<String>,
     pub detecte_le: String,
     pub statut: String,
+    /// Opération à l'origine de l'alerte ; `None` pour un cumul journalier.
+    pub montant: Option<f64>,
+    pub operation_le: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -815,7 +818,9 @@ impl ProfilageState {
     pub fn alertes(&self) -> Result<Vec<AlerteProfilView>, String> {
         let connection = self.connection.lock().map_err(lock_error)?;
         let sql = "SELECT a.id, a.client_id, c.nom, c.prenoms, a.type_alerte, a.etage,
-                          a.motif, a.reference_legale, a.detecte_le, a.statut
+                          a.motif, a.reference_legale, a.detecte_le, a.statut,
+                          (SELECT t.montant FROM profil_transactions t WHERE t.id = a.transaction_id),
+                          (SELECT t.horodatage FROM profil_transactions t WHERE t.id = a.transaction_id)
                      FROM profil_alertes a
                      JOIN profil_clients c ON c.id = a.client_id
                     ORDER BY a.detecte_le DESC";
@@ -834,6 +839,8 @@ impl ProfilageState {
                     reference_legale: row.get(7)?,
                     detecte_le: row.get(8)?,
                     statut: row.get(9)?,
+                    montant: row.get(10)?,
+                    operation_le: row.get(11)?,
                 })
             })
             .map_err(db_error)?
@@ -1027,7 +1034,9 @@ impl ProfilageState {
         let mut statement = connection
             .prepare(
                 "SELECT a.id, a.client_id, c.nom, c.prenoms, a.type_alerte, a.etage,
-                        a.motif, a.reference_legale, a.detecte_le, a.statut
+                        a.motif, a.reference_legale, a.detecte_le, a.statut,
+                          (SELECT t.montant FROM profil_transactions t WHERE t.id = a.transaction_id),
+                          (SELECT t.horodatage FROM profil_transactions t WHERE t.id = a.transaction_id)
                    FROM profil_alertes a
                    JOIN profil_clients c ON c.id = a.client_id
                   WHERE COALESCE(c.identite_consolidee, c.id) = ?1
@@ -1048,6 +1057,8 @@ impl ProfilageState {
                     reference_legale: row.get(7)?,
                     detecte_le: row.get(8)?,
                     statut: row.get(9)?,
+                    montant: row.get(10)?,
+                    operation_le: row.get(11)?,
                 })
             })
             .map_err(db_error)?

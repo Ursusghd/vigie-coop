@@ -80,6 +80,8 @@ export interface Client {
   transactions: Transaction[];
   reseau: Reseau;
   alerteId?: string;
+  /** Personne morale (clients de la base centrale). */
+  societe?: { formeJuridique: string; rccm: string };
 }
 
 export const clients: Client[] = [

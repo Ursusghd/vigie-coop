@@ -105,6 +105,9 @@ pub struct SessionView {
     pub reseau: String,
     pub coopec: String,
     pub agence: String,
+    /// Session d'un compte de la base centrale : le frontend affiche alors les
+    /// données communes au lieu des écrans de démonstration.
+    pub centrale: bool,
 }
 
 /// L'agent authentifié, tel que le voit une commande après [`AuthState::exiger`].
@@ -284,6 +287,17 @@ impl AuthState {
     /// la session est ouverte, non verrouillée, et si son rôle figure parmi
     /// `roles`. Toute autre situation est une erreur.
     pub fn exiger(&self, roles: &[Role]) -> Result<Acteur, String> {
+        self.controler(roles, true)
+    }
+
+    /// Même contrôle pour une actualisation automatique de l'écran : sans
+    /// compter comme une activité de l'agent, sinon la session n'expirerait
+    /// jamais tant qu'une liste est affichée.
+    pub fn exiger_en_fond(&self) -> Result<Acteur, String> {
+        self.controler(&[Role::Front, Role::Conformite], false)
+    }
+
+    fn controler(&self, roles: &[Role], activite: bool) -> Result<Acteur, String> {
         let mut garde = self.session.lock().map_err(lock_error)?;
         expirer_si_inactive(&mut garde);
         let session = garde.as_mut().ok_or(ERREUR_SANS_SESSION)?;
@@ -293,7 +307,9 @@ impl AuthState {
         if !roles.contains(&session.vue.role) {
             return Err("Action non autorisée pour votre rôle".to_string());
         }
-        session.derniere_activite = Instant::now();
+        if activite {
+            session.derniere_activite = Instant::now();
+        }
         let vue = &session.vue;
         Ok(Acteur {
             identifiant: vue.identifiant.clone(),
@@ -383,6 +399,7 @@ impl AuthState {
                         reseau,
                         coopec,
                         agence,
+                        centrale: false,
                     },
                     empreinte,
                 ))
@@ -663,6 +680,7 @@ mod tests {
             reseau: "Réseau".into(),
             coopec: "Coopec".into(),
             agence: "Agence".into(),
+            centrale: true,
         }
     }
 

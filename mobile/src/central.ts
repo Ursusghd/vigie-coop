@@ -315,6 +315,7 @@ interface LigneAlerte {
   lue_par_nom: string | null;
   lue_le: string | null;
   prise_en_charge_nom: string | null;
+  company_id: number | null;
   vigie_actions?: LigneAction[];
 }
 
@@ -341,6 +342,7 @@ function versAlerte(l: LigneAlerte): Alerte {
     recueIlYaMinutes: minutesEntre(new Date(l.recue_le).getTime(), maintenant),
     client: l.client,
     comptes: `${l.reference} · ${l.comptes}`,
+    clientId: l.company_id,
     motifs: l.motifs,
     montant: Number(l.montant),
     fondement: l.fondement,
@@ -380,6 +382,58 @@ export async function agirCentrale(alerteId: string, action: Action, motif: stri
     p_motif: motif,
   });
   return versActionPrise(l);
+}
+
+// --- Clients de la base centrale -------------------------------------------------
+
+export interface FicheClient {
+  numero: string;
+  nom: string;
+  particulier: boolean;
+  revenuMensuel: number | null;
+  activite: string | null;
+  chiffreAffaires: number | null;
+  ville: string | null;
+  entree: string | null;
+  risque: string | null;
+  ppe: boolean;
+  comptes: { numero: string; devise: string; solde: number }[];
+  operations: {
+    reference: string;
+    date: string;
+    heure: string | null;
+    sens: "credit" | "debit";
+    montant: number;
+    devise: string;
+    type: "depot" | "retrait" | "virement" | null;
+    libelle: string | null;
+    pays: string | null;
+  }[];
+  beneficiaires: { nom: string; part: number | null; ppe: boolean }[];
+  pieces: { type: string; statut: string; expire: string | null }[];
+}
+
+/** Fiche d'un client ; la consultation est inscrite au journal du serveur. */
+export function chargerClient(id: number): Promise<FicheClient> {
+  return rpc<FicheClient>("vigie_client", { p_client: id });
+}
+
+export interface PieceClient {
+  id: number;
+  client: string;
+  numero: string;
+  type: string;
+  expire: string | null;
+  statut: "valid" | "expired" | "missing" | "rejected";
+}
+
+/** Pièces des clients (front officer). */
+export function chargerPieces(): Promise<PieceClient[]> {
+  return rpc<PieceClient[]>("vigie_pieces", {});
+}
+
+export async function renouvelerPiece(id: number, emise: string, expire: string): Promise<void> {
+  await rpc("vigie_renouveler_piece", { p_piece: id, p_emise: emise, p_expire: expire });
 }
 
 // --- Dossiers membres (front officer, puis validation par la conformité) -------

@@ -74,6 +74,10 @@ function brouillonInitial(): DeclarationSoupconInput | null {
   if (!alerte) return null;
   const client = clientParAlerteId(alerte.id);
   const session = sessionActive();
+  // Personne morale : ses informations vont dans la rubrique société, pas dans
+  // celle de la personne physique.
+  const societe = client?.societe;
+  const personne = societe ? undefined : client;
 
   const liees = client ? client.transactions.filter((t) => alerte.transactionIds.includes(t.id)) : [];
   const total = liees.reduce((somme, t) => somme + t.somme, 0);
@@ -90,7 +94,7 @@ function brouillonInitial(): DeclarationSoupconInput | null {
 
   const comptes: CompteImplique[] = (client?.comptes ?? []).slice(0, NB_LIGNES_COMPTES).map((numero) => ({
     typeCompte: "Compte courant",
-    intitule: client ? `${client.nom} ${client.prenoms}` : "",
+    intitule: client ? `${client.nom} ${client.prenoms}`.trim() : "",
     numeroCompte: numero,
   }));
   while (comptes.length < NB_LIGNES_COMPTES) comptes.push(ligneVideCompte());
@@ -136,8 +140,8 @@ function brouillonInitial(): DeclarationSoupconInput | null {
     },
     indices: indicesDepuisTexte(`${alerte.explication} ${alerte.motifs.join(" ")} ${alerte.fondement}`),
     personnePhysique: {
-      nom: client?.nom ?? alerte.client,
-      prenoms: client?.prenoms ?? "",
+      nom: societe ? "" : (personne?.nom ?? alerte.client),
+      prenoms: personne?.prenoms ?? "",
       pere: "",
       mere: "",
       dateNaissance: client?.dateNaissance ?? "",
@@ -145,7 +149,7 @@ function brouillonInitial(): DeclarationSoupconInput | null {
       nationalite: client?.nationalite ?? "",
       situationMatrimoniale: "",
       conjoint: "",
-      activiteProfessionnelle: client?.profession ?? "",
+      activiteProfessionnelle: personne?.profession ?? "",
       employeur: "",
       document: {
         typeDocument: client?.typePiece ?? "",
@@ -154,23 +158,23 @@ function brouillonInitial(): DeclarationSoupconInput | null {
         valideAu: "",
         delivrePar: "",
       },
-      adresse: client?.adresse ?? "",
+      adresse: personne?.adresse ?? "",
       bp: "",
-      domicile: client?.adresse ?? "",
-      telephone: client?.telephone ?? "",
+      domicile: personne?.adresse ?? "",
+      telephone: personne?.telephone ?? "",
       fax: "",
       mobile: "",
       email: "",
     },
     personneMorale: {
-      raisonSociale: "",
+      raisonSociale: societe ? client!.nom : "",
       sigle: "",
-      formeJuridique: "",
+      formeJuridique: societe?.formeJuridique ?? "",
       numeroIfu: "",
-      registreCommerce: "",
+      registreCommerce: societe?.rccm ?? "",
       dateInscription: "",
-      secteurActivite: "",
-      adresse: "",
+      secteurActivite: societe ? client!.activite : "",
+      adresse: societe ? client!.adresse : "",
       bp: "",
       siegeSocial: "",
       telephone: "",
@@ -201,10 +205,10 @@ function brouillonInitial(): DeclarationSoupconInput | null {
       dateArretRelation: "",
     },
     personnesImpliquees: {
-      personnesPhysiquesConcernees: true,
-      nombrePhysiques: "1",
-      personnesMoralesConcernees: false,
-      nombreMorales: "0",
+      personnesPhysiquesConcernees: !societe,
+      nombrePhysiques: societe ? "0" : "1",
+      personnesMoralesConcernees: !!societe,
+      nombreMorales: societe ? "1" : "0",
       comptes,
       liensExistants: "",
       autresInformations: "",

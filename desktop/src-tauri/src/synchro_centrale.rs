@@ -1,0 +1,233 @@
+// Liaison du moteur de profilage avec la base centrale : seule couture entre
+// les deux, comme `passerelle_profilage.rs` pour l'import de fichiers.
+//
+//   base centrale --(clients, opérations)--> profilage --(alertes)--> file
+//   commune, lue par le téléphone et par le poste.
+//
+// Un dossier de profilage par compte (identifiant `cen-<numéro>`), une alerte
+// déposée par compte, dont les motifs sont ceux du moteur. Les alertes des
+// règles locales de la Coopec ne sont pas déposées : elles sont propres au
+// poste, et un seuil d'essai trop bas inonderait la file de tout le monde.
+
+use crate::central::CentralState;
+use crate::profilage::{AlerteProfilView, ClientImporte, ProfilageState, TransactionImportee};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+
+const PREFIXE: &str = "cen-";
+/// Au-delà, les motifs les plus anciens ne sont pas repris.
+const MAX_MOTIFS: usize = 10;
+
+#[derive(Debug, Deserialize)]
+struct Lot {
+    clients: Vec<ClientCentral>,
+    operations: Vec<OperationCentrale>,
+}
+
+#[derive(Debug, Deserialize)]
+struct ClientCentral {
+    compte: String,
+    nom: String,
+    prenoms: String,
+    morale: bool,
+    ouverture: Option<String>,
+    ville: Option<String>,
+    profession: Option<String>,
+    activite: Option<String>,
+    revenu: Option<f64>,
+    identifiant: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct OperationCentrale {
+    reference: String,
+    compte: String,
+    horodatage: String,
+    canal: String,
+    #[serde(rename = "type")]
+    type_operation: String,
+    montant: f64,
+    ville: Option<String>,
+    contrepartie: Option<String>,
+    pays: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct AlerteADeposer {
+    pub compte: String,
+    pub gravite: String,
+    pub categorie: String,
+    pub motifs: Vec<String>,
+    pub montant: f64,
+    pub fondement: String,
+}
+
+#[derive(Debug, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BilanSynchro {
+    pub clients: usize,
+    pub operations: usize,
+    /// Comptes pour lesquels le moteur a au moins une alerte.
+    pub alertes: usize,
+    pub nouvelles: u64,
+    pub completees: u64,
+}
+
+fn traduire(lot: Lot) -> (Vec<ClientImporte>, Vec<TransactionImportee>) {
+    let clients = lot
+        .clients
+        .into_iter()
+        .map(|c| ClientImporte {
+            id: format!("{PREFIXE}{}", c.compte),
+            nom: c.nom,
+            prenoms: c.prenoms,
+            date_ouverture_compte: c.ouverture.unwrap_or_default(),
+            ville_domicile: c.ville,
+            profession: c.profession,
+            activite: c.activite,
+            revenu_mensuel_declare: c.revenu,
+            identifiant_fort: c.identifiant,
+            compte_numero: c.compte,
+            personne_morale: c.morale,
+        })
+        .collect();
+    let operations = lot
+        .operations
+        .into_iter()
+        .map(|o| TransactionImportee {
+            id: format!("{PREFIXE}{}", o.reference),
+            client_id: format!("{PREFIXE}{}", o.compte),
+            horodatage: o.horodatage,
+            canal: o.canal,
+            type_operation: o.type_operation,
+            montant: o.montant,
+            ville: o.ville,
+            compte_contrepartie: o.contrepartie,
+            pays_contrepartie: o.pays,
+        })
+        .collect();
+    (clients, operations)
+}
+
+/// Gravité et libellé d'un type d'alerte du moteur ; le rang départage : le
+/// type le plus grave donne son nom à l'alerte déposée.
+fn classer(alerte: &AlerteProfilView) -> (u8, &'static str, &'static str) {
+    match alerte.type_alerte.as_str() {
+        "juridiction_haut_risque" => (6, "critique", "juridiction à haut risque"),
+        "seuil_reglementaire_especes" => (5, "critique", "espèces au-delà du seuil"),
+        "juridiction_surveillance_renforcee" => (3, "elevee", "juridiction surveillée"),
+        "depassement_montant" => (2, "elevee", "montant inhabituel"),
+        "depassement_cumul_jour" => (2, "elevee", "cumul inhabituel"),
+        _ if alerte.etage == "reglementaire" => (4, "critique", "seuil réglementaire"),
+        _ => (1, "moderee", "horaire inhabituel"),
+    }
+}
+
+fn date_fr(horodatage: &str) -> Option<String> {
+    let (a, m, j) = (horodatage.get(0..4)?, horodatage.get(5..7)?, horodatage.get(8..10)?);
+    Some(format!("{j}/{m}/{a}"))
+}
+
+/// Regroupe les alertes du moteur par compte de la base centrale. Les dossiers
+/// de démonstration et d'import du poste n'en font pas partie.
+pub fn regrouper(alertes: &[AlerteProfilView]) -> Vec<AlerteADeposer> {
+    let mut par_compte: BTreeMap<&str, Vec<&AlerteProfilView>> = BTreeMap::new();
+    for alerte in alertes {
+        if let Some(compte) = alerte.client_id.strip_prefix(PREFIXE) {
+            par_compte.entry(compte).or_default().push(alerte);
+        }
+    }
+    par_compte
+        .into_iter()
+        .map(|(compte, mut groupe)| {
+            // Ordre stable d'une analyse à l'autre : sinon des motifs
+            // identiques passeraient pour une nouveauté.
+            groupe.sort_by(|a, b| b.operation_le.cmp(&a.operation_le).then_with(|| a.id.cmp(&b.id)));
+            let (_, gravite, categorie) =
+                groupe.iter().map(|a| classer(a)).max_by_key(|(rang, _, _)| *rang).unwrap_or((0, "moderee", "profil"));
+            let mut references: Vec<&str> = groupe.iter().filter_map(|a| a.reference_legale.as_deref()).collect();
+            references.sort_unstable();
+            references.dedup();
+            AlerteADeposer {
+                compte: compte.to_string(),
+                gravite: gravite.to_string(),
+                categorie: categorie.to_string(),
+                motifs: groupe
+                    .iter()
+                    .take(MAX_MOTIFS)
+                    .map(|a| match a.operation_le.as_deref().and_then(date_fr) {
+                        Some(date) => format!("{date} : {}", a.motif),
+                        None => a.motif.clone(),
+                    })
+                    .collect(),
+                montant: groupe.iter().filter_map(|a| a.montant).fold(0.0, f64::max),
+                fondement: if references.is_empty() {
+                    "Écart avec les habitudes du client, calculé par le moteur de profilage.".to_string()
+                } else {
+                    references.join(" ; ")
+                },
+            }
+        })
+        .collect()
+}
+
+pub async fn synchroniser(central: &CentralState, profilage: &ProfilageState) -> Result<BilanSynchro, String> {
+    let reponse = central.fonction("vigie_export_moteur", serde_json::json!({})).await?;
+    let lot: Lot = serde_json::from_value(reponse).map_err(|e| format!("Données centrales illisibles : {e}"))?;
+    let (clients, operations) = traduire(lot);
+    let ingestion = profilage.ingerer_import(&clients, &operations)?;
+    profilage.detecter_tout()?;
+    let a_deposer = regrouper(&profilage.alertes()?);
+
+    let mut bilan = BilanSynchro {
+        clients: clients.len(),
+        operations: ingestion.transactions_transmises,
+        alertes: a_deposer.len(),
+        ..BilanSynchro::default()
+    };
+    if !a_deposer.is_empty() {
+        let r = central.fonction("vigie_deposer_alertes", serde_json::json!({ "p_alertes": a_deposer })).await?;
+        bilan.nouvelles = r["nouvelles"].as_u64().unwrap_or(0);
+        bilan.completees = r["completees"].as_u64().unwrap_or(0);
+    }
+    Ok(bilan)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn alerte(id: &str, client: &str, type_alerte: &str, etage: &str, le: Option<&str>, montant: f64) -> AlerteProfilView {
+        AlerteProfilView {
+            id: id.into(),
+            client_id: client.into(),
+            client_nom_complet: "X".into(),
+            type_alerte: type_alerte.into(),
+            etage: etage.into(),
+            motif: format!("motif {id}"),
+            reference_legale: (etage == "reglementaire").then(|| "art. 4".to_string()),
+            detecte_le: "2026-12-02".into(),
+            statut: "ouverte".into(),
+            montant: Some(montant),
+            operation_le: le.map(str::to_string),
+        }
+    }
+
+    #[test]
+    fn une_alerte_par_compte_central_avec_le_type_le_plus_grave() {
+        let alertes = vec![
+            alerte("a", "cen-1", "depassement_montant", "comportemental", Some("2026-11-01T10:00:00"), 5.0),
+            alerte("b", "cen-1", "seuil_reglementaire_especes", "reglementaire", Some("2026-11-03T10:00:00"), 9.0),
+            alerte("c", "pc-kouassi", "depassement_montant", "comportemental", None, 1.0),
+            alerte("d", "cen-2", "horaire_inhabituel", "comportemental", None, 2.0),
+        ];
+        let d = regrouper(&alertes);
+        assert_eq!(d.len(), 2, "le dossier de démonstration reste sur le poste");
+        assert_eq!((d[0].gravite.as_str(), d[0].montant), ("critique", 9.0));
+        assert_eq!(d[0].motifs, ["03/11/2026 : motif b", "01/11/2026 : motif a"]);
+        assert_eq!(d[0].fondement, "art. 4");
+        assert_eq!(d[1].gravite, "moderee");
+        let inverse: Vec<_> = alertes.into_iter().rev().collect();
+        assert_eq!(regrouper(&inverse), d, "l'ordre d'entrée ne change rien");
+    }
+}

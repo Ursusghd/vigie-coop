@@ -566,8 +566,11 @@ dans un journal en ajout seul avec son auteur, son rôle et son agence.
 Le **desktop** accepte les mêmes comptes (`desktop/src-tauri/src/central.rs`) :
 mot de passe puis code à 6 chiffres vérifiés par la base centrale, rôle et
 rattachement lus dans la base. La session s'ouvre ensuite au même point de
-contrôle que les comptes locaux (`auth.rs`) ; les données du poste restent
-dans ses bases SQLite. Sans Internet, les comptes locaux du poste restent
+contrôle que les comptes locaux (`auth.rs`). Les écrans affichent alors les
+données communes avec les téléphones (`desktop/src/views/central/`) : alertes,
+dossiers, clients, pièces ; et le moteur de profilage analyse les opérations de
+la base centrale, puis dépose ses alertes dans la file commune
+(`synchro_centrale.rs`, `central/README.md`). Sans Internet, les comptes locaux du poste restent
 utilisables (bouton « Pas d'Internet ? Compte local du poste »). Adresse et
 clé publique : variables `VIGIE_CENTRAL_URL` et `VIGIE_CENTRAL_CLE`, fichier
 `central.json` du répertoire de données (`{"url": "…", "cle": "…"}`), ou

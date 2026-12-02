@@ -40,6 +40,9 @@ import { renderProfilage } from "./views/conformite/profilage";
 import { renderRegles } from "./views/conformite/regles";
 import { renderCatalogue } from "./views/conformite/catalogue";
 import { renderAssistant } from "./views/conformite/assistant";
+import { oublierAnalyse, renderAccueilCentral, renderAlerteCentrale, renderAlertesCentrales } from "./views/central/alertes";
+import { renderClientCentral, renderClientsCentraux } from "./views/central/clients";
+import { renderDossierCentral, renderDossiersCentraux, renderPiecesCentrales } from "./views/central/dossiers";
 import { renderLogin } from "./views/login";
 import { alertes, dossiers } from "./data/mock";
 import { seDeconnecter, synchroniserSession, type Role, type Session } from "./auth";
@@ -71,6 +74,28 @@ const NAV_PAR_ROLE: Record<Role, NavItem[]> = {
     { path: "/regles", label: "Règles Coopec" },
     { path: "/imports", label: "Import données" },
     { path: "/rapports", label: "Rapports" },
+    { path: "/journal", label: "Journal d'audit" },
+  ],
+};
+
+// Compte de la base centrale : mêmes données que sur les téléphones. Les écrans
+// de démonstration (exemples écrits dans le code) ne sont pas proposés.
+const NAV_CENTRALE: Record<Role, NavItem[]> = {
+  front: [
+    { path: "/front/tableau-bord", label: "Dossiers membres" },
+    { path: "/front/pieces", label: "Pièces des clients" },
+  ],
+  conformite: [
+    { path: "/conformite/tableau-bord", label: "Tableau de bord" },
+    { path: "/alertes", label: "Alertes" },
+    { path: "/validation", label: "Validation" },
+    { path: "/clients", label: "Clients" },
+    { path: "/sanctions", label: "Listes" },
+    { path: "/rapprochements", label: "Rapprochements" },
+    { path: "/profilage", label: "Profilage" },
+    { path: "/catalogue", label: "Catalogue de détection" },
+    { path: "/regles", label: "Règles Coopec" },
+    { path: "/imports", label: "Import données" },
     { path: "/journal", label: "Journal d'audit" },
   ],
 };
@@ -161,11 +186,11 @@ async function majBarreEtat(racine: HTMLElement) {
   }
 }
 
-function renderNav(role: Role, activePath: string) {
+function renderNav({ role, centrale }: Session, activePath: string) {
   const navEl = document.getElementById("nav");
   if (!navEl) return;
 
-  navEl.innerHTML = NAV_PAR_ROLE[role]
+  navEl.innerHTML = (centrale ? NAV_CENTRALE : NAV_PAR_ROLE)[role]
     .map(
       (item) => `
     <button class="sidebar__link${estNavigationActive(item.path, activePath) ? " is-active" : ""}" data-path="${item.path}">
@@ -218,7 +243,21 @@ function afficherApplication(session: Session) {
   registerRoute("/front/membre", renderFicheMembre);
   registerRoute("/front/historique", renderHistorique);
 
-  onRouteChange((path) => renderNav(session.role, path));
+  if (session.centrale) {
+    oublierAnalyse();
+    registerRoute("/conformite/tableau-bord", renderAccueilCentral);
+    registerRoute("/alertes", renderAlertesCentrales);
+    registerRoute("/alerte", renderAlerteCentrale);
+    registerRoute("/validation", renderDossiersCentraux);
+    registerRoute("/validation/dossier", renderDossierCentral);
+    registerRoute("/clients", renderClientsCentraux);
+    registerRoute("/client", renderClientCentral);
+    registerRoute("/front/tableau-bord", renderDossiersCentraux);
+    registerRoute("/front/membre", renderDossierCentral);
+    registerRoute("/front/pieces", renderPiecesCentrales);
+  }
+
+  onRouteChange((path) => renderNav(session, path));
 
   const content = document.getElementById("content")!;
   navigate(ACCUEIL_PAR_ROLE[session.role]);

@@ -1,45 +1,33 @@
--- VIGIE-Coop : jeu de démonstration de la base centrale.
+-- VIGIE-Coop : remise à zéro du jeu de test de la base centrale.
 --
--- TOUT est fictif : noms, numéros de compte, NPI, téléphones, montants. Les
--- quatre alertes reprennent celles de mobile/src/data.ts. Aucune donnée
--- personnelle réelle ne doit être ajoutée à cette base (exigence CIF S08).
---
--- Rejouable : remet les alertes et les dossiers dans leur état de départ et
--- efface les dispositions prises pendant un test. Le journal, lui, n'est
--- jamais effacé.
+-- TOUT est fictif. À rejouer avant chaque séance de test, après schema.sql,
+-- liaison.sql et donnees-enrichies.sql :
+--   - efface les dispositions prises et remet les alertes à « non lue » ;
+--   - supprime les clients nés d'un dossier validé pendant un test ;
+--   - remet les 5 dossiers membres et les pièces dans leur état de départ.
+-- Le journal n'est jamais effacé.
 
 delete from public.vigie_actions;
-delete from public.vigie_alertes;
-delete from public.vigie_dossiers;
+delete from public.vigie_alertes where source in ('demo', 'base');
+update public.vigie_alertes
+   set lue_par_nom = null, lue_le = null, prise_en_charge_nom = null, prise_en_charge_le = null;
+select public.vigie__reprendre_alerte(a) from public.aml_alerts a;
 
-insert into public.vigie_alertes
-  (reference, gravite, categorie, recue_le, echeance, client, comptes, motifs, montant, fondement,
-   lue_par_nom, lue_le, prise_en_charge_nom, prise_en_charge_le)
-values
-  ('AL-010', 'critique', 'compte mule', now() - interval '26 minutes', now() + interval '214 minutes',
-   'AGBODJAN Firmin', 'CP-12044 · CP-12088',
-   array['Huit comptes alimentent un mandataire unique en 36 heures',
-         'Reversement global de 23 180 000 FCFA vers le titulaire',
-         'Aucun lien familial déclaré sur le mandataire pivot'],
-   23180000, 'Concentration de flux par mandataire commun et reversement au dessus du seuil déclaratif.',
-   null, null, null, null),
-  ('AL-001', 'critique', 'sanctions', now() - interval '193 minutes', now() + interval '47 minutes',
-   'KOFFI Jean', 'CP-10245 · CP-10389 · CP-10502',
-   array['Correspondance probable sur liste de sanctions (jeu de démonstration fictif)',
-         'Cumul journalier de 14 850 000 FCFA sur trois comptes'],
-   14850000, 'Correspondance de liste à trancher et cumul proche du seuil déclaratif.',
-   null, null, null, null),
-  ('AL-011', 'elevee', 'compte mule', now() - interval '58 minutes', now() + interval '540 minutes',
-   'MEDJI Constant', 'CP-14900',
-   array['Sept dépôts de mandataires distincts en moins de 4 heures',
-         'Aucun montant unitaire au dessus de 300 000 FCFA'],
-   1530000, 'Fractionnement de versements sous les seuils et mandataires récemment ajoutés.',
-   null, null, null, null),
-  ('AL-003', 'moderee', 'profil', now() - interval '320 minutes', null,
-   'SOGLO Bernard', 'CP-11002',
-   array['Activité 23 fois supérieure au revenu déclaré'],
-   4100000, 'Écart entre le profil déclaré et l''activité constatée.',
-   'ZINSOU M. (fictif)', now() - interval '200 minutes', 'ZINSOU M. (fictif)', now() - interval '190 minutes');
+delete from public.vigie_dossiers;
+delete from public.accounts where company_id in (select id from public.companies where client_number like 'MBR-%');
+delete from public.companies where client_number like 'MBR-%';
+
+-- Pièces renouvelées pendant un test : état de départ.
+update public.kyc_documents k set issued_date = date '2021-10-04', expiry_date = date '2026-10-04', status = 'expired'
+  from public.companies c
+ where c.id = k.company_id and c.client_number in ('VIG-P003', 'VIG-P005') and k.doc_type = 'Pièce d''identité';
+update public.kyc_documents k set issued_date = null, expiry_date = null, status = 'missing'
+  from public.companies c
+ where c.id = k.company_id and c.client_number = 'VIG-P008' and k.doc_type = 'Justificatif de domicile';
+
+update public.kyc_documents k set issued_date = date '2025-01-15', expiry_date = date '2026-06-30', status = 'expired'
+  from public.companies c
+ where c.id = k.company_id and c.legal_name = 'Mono Énergie Solaire SARL' and k.doc_type = 'Bilan N-1';
 
 insert into public.vigie_dossiers
   (reference, agence, statut, nom, prenoms, date_naissance, npi,

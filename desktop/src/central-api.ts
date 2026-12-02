@@ -1,0 +1,177 @@
+import { invoke } from "@tauri-apps/api/core";
+
+// Données communes au téléphone et au poste, lues dans la base centrale par
+// Rust (src-tauri/src/central.rs). Réservé aux sessions ouvertes par un compte
+// de la base centrale ; les droits de chaque rôle sont imposés par le serveur.
+
+export type GraviteCentrale = "critique" | "elevee" | "moderee";
+
+export interface ActionPrise {
+  code: string;
+  libelle: string;
+  motif: string;
+  auteur_nom: string;
+  horodatage: string;
+}
+
+export interface AlerteCentrale {
+  id: string;
+  reference: string;
+  gravite: GraviteCentrale;
+  categorie: string;
+  recue_le: string;
+  echeance: string | null;
+  client: string;
+  comptes: string;
+  motifs: string[];
+  montant: number;
+  fondement: string;
+  lue_par_nom: string | null;
+  lue_le: string | null;
+  prise_en_charge_nom: string | null;
+  company_id: number | null;
+  source: "demo" | "base" | "moteur";
+  vigie_actions: ActionPrise[];
+}
+
+export interface ClientResume {
+  id: number;
+  numero: string;
+  nom: string;
+  particulier: boolean;
+  ville: string | null;
+  activite: string | null;
+  risque: string | null;
+  ppe: boolean;
+  comptes: number;
+  alertes: number;
+}
+
+export interface OperationClient {
+  reference: string;
+  compte: string;
+  date: string;
+  heure: string | null;
+  sens: "credit" | "debit";
+  montant: number;
+  devise: string;
+  type: "depot" | "retrait" | "virement" | null;
+  canal: string | null;
+  libelle: string | null;
+  contrepartie: string | null;
+  pays: string | null;
+}
+
+export interface FicheClient {
+  id: number;
+  numero: string;
+  nom: string;
+  particulier: boolean;
+  nomFamille: string | null;
+  prenoms: string | null;
+  npi: string | null;
+  dateNaissance: string | null;
+  revenuMensuel: number | null;
+  activite: string | null;
+  formeJuridique: string | null;
+  rccm: string | null;
+  chiffreAffaires: number | null;
+  ville: string | null;
+  adresse: string | null;
+  telephone: string | null;
+  entree: string | null;
+  risque: string | null;
+  kyc: string | null;
+  ppe: boolean;
+  comptes: { numero: string; libelle: string | null; devise: string; solde: number; ouvert: string | null; statut: string }[];
+  operations: OperationClient[];
+  beneficiaires: { nom: string; nationalite: string | null; part: number | null; ppe: boolean }[];
+  mandataires: { nom: string; fonction: string | null; compte: string }[];
+  pieces: { type: string; statut: string; expire: string | null }[];
+  alertes: { id: string; reference: string; gravite: GraviteCentrale; categorie: string }[];
+}
+
+export type StatutDossier = "a_completer" | "transmis" | "valide" | "renvoye";
+
+export interface DossierCentral {
+  id: string;
+  reference: string;
+  agence: string;
+  statut: StatutDossier;
+  nom: string;
+  prenoms: string;
+  date_naissance: string | null;
+  npi: string | null;
+  type_piece: string | null;
+  numero_piece: string | null;
+  piece_identite_vue: boolean;
+  justificatif_domicile_vu: boolean;
+  telephone: string | null;
+  adresse: string | null;
+  profession: string | null;
+  employeur: string | null;
+  revenu_mensuel_declare: number | null;
+  sans_mandataire: boolean;
+  mandataire_nom: string | null;
+  mandataire_npi: string | null;
+  mandataire_lien: string | null;
+  transmis_par_nom: string | null;
+  transmis_le: string | null;
+  decide_par_nom: string | null;
+  decide_le: string | null;
+  motif_renvoi: string | null;
+  vigie_manquants: string[];
+}
+
+export interface PieceClient {
+  id: number;
+  client: string;
+  numero: string;
+  type: string;
+  emise: string | null;
+  expire: string | null;
+  statut: "valid" | "expired" | "missing" | "rejected";
+}
+
+export interface BilanSynchro {
+  clients: number;
+  operations: number;
+  alertes: number;
+  nouvelles: number;
+  completees: number;
+}
+
+/** Mêmes dispositions que sur le téléphone (mobile/src/data.ts). */
+export const DISPOSITIONS: { code: string; libelle: string; effetReel: boolean }[] = [
+  { code: "prendre_en_charge", libelle: "Prendre en charge", effetReel: false },
+  { code: "escalader", libelle: "Escalader au responsable", effetReel: false },
+  { code: "demander_complement", libelle: "Demander un complément à l'agence", effetReel: false },
+  { code: "consigner", libelle: "Consigner une instruction", effetReel: false },
+  { code: "surveillance_renforcee", libelle: "Placer sous surveillance renforcée", effetReel: true },
+  { code: "suspendre_operation", libelle: "Suspendre l'opération en cours", effetReel: true },
+  { code: "suspendre_mandataire", libelle: "Suspendre le mandataire", effetReel: true },
+  { code: "geler_avoirs", libelle: "Geler les avoirs", effetReel: true },
+];
+
+const appeler = <T>(fonction: string, parametres: Record<string, unknown> = {}) =>
+  invoke<T>("central_appeler", { fonction, parametres });
+
+/** `fond` : actualisation automatique, qui ne compte pas comme une activité
+ * de l'agent et ne prolonge donc pas sa session. */
+export const lireAlertes = (fond = false) => invoke<AlerteCentrale[]>("central_lire", { ressource: "alertes", fond });
+export const lireDossiers = (fond = false) => invoke<DossierCentral[]>("central_lire", { ressource: "dossiers", fond });
+export const ouvrirAlerte = (id: string) => appeler<unknown>("vigie_ouvrir_alerte", { p_alerte: id });
+export const agir = (id: string, code: string, libelle: string, motif: string) =>
+  appeler<unknown>("vigie_agir", { p_alerte: id, p_code: code, p_libelle: libelle, p_motif: motif });
+export const lireClients = () => appeler<ClientResume[]>("vigie_liste_clients");
+export const lireClient = (id: number) => appeler<FicheClient>("vigie_client", { p_client: id });
+export const deciderDossier = (id: string, decision: "valide" | "renvoye", motif: string | null) =>
+  appeler<unknown>("vigie_decider_dossier", { p_dossier: id, p_decision: decision, p_motif: motif });
+export const enregistrerDossier = (id: string, champs: Record<string, unknown>) =>
+  appeler<unknown>("vigie_enregistrer_dossier", { p_dossier: id, p_champs: champs });
+export const transmettreDossier = (id: string) => appeler<unknown>("vigie_transmettre_dossier", { p_dossier: id });
+export const lirePieces = () => appeler<PieceClient[]>("vigie_pieces");
+export const renouvelerPiece = (id: number, emise: string, expire: string) =>
+  appeler<unknown>("vigie_renouveler_piece", { p_piece: id, p_emise: emise, p_expire: expire });
+export const confirmerIdentite = (motDePasse: string) => invoke<boolean>("central_confirmer_identite", { motDePasse });
+export const synchroniser = () => invoke<BilanSynchro>("central_synchroniser");

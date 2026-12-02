@@ -24,6 +24,7 @@ import {
   type Dossier,
   type StatutDossier,
 } from "./central";
+import { ecranPieces } from "./clients";
 import { formaterFCFA } from "./data";
 import { actualiserRegulierement, app, echapper, estEcranCourant, nouvelEcran } from "./ui";
 
@@ -113,6 +114,7 @@ export function ecranDossiers({ session, sortie }: OptionsListe) {
             dossiers === null
               ? ""
               : `
+            ${pourConformite ? "" : `<button class="carte" id="pieces"><div class="carte__haut"><span class="carte__titre">Pièces des clients à renouveler</span><span>›</span></div></button>`}
             <div class="section">${pourConformite ? "En attente de votre décision" : "À traiter"} (${aTraiter.length})</div>
             ${aTraiter.length ? aTraiter.map((d) => carte(d, pourConformite)).join("") : `<div class="vide"><div class="vide__titre">Rien à traiter</div></div>`}
             ${autres.length ? `<div class="section">${pourConformite ? "Déjà décidés" : "Transmis à la conformité"} (${autres.length})</div>${autres.map((d) => carte(d, pourConformite)).join("")}` : ""}
@@ -121,6 +123,9 @@ export function ecranDossiers({ session, sortie }: OptionsListe) {
         </div>
       </div>`;
     app.querySelector("#sortie")!.addEventListener("click", sortie.action);
+    app.querySelector("#pieces")?.addEventListener("click", () =>
+      ecranPieces(session, () => ecranDossiers({ session, sortie }), surSessionPerdue)
+    );
     app.querySelectorAll<HTMLButtonElement>("[data-id]").forEach((b) => {
       b.addEventListener("click", () => ecranDossier({ session, sortie }, b.dataset.id!));
     });

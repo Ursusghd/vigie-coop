@@ -15,6 +15,8 @@ export interface Session {
   reseau: string;
   coopec: string;
   agence: string;
+  /** Compte de la base centrale : écrans communs avec les téléphones. */
+  centrale: boolean;
 }
 
 export interface Rattachement {

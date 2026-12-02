@@ -23,6 +23,7 @@ import {
 import {
   agirCentrale,
   chargerAlertes,
+  chargerClient,
   compterDossiersTransmis,
   configCentrale,
   connexionCentrale,
@@ -35,6 +36,7 @@ import {
   type ConnexionEnCours,
 } from "./central";
 import { definirRetourConnexion, ecranDossiers } from "./dossiers";
+import { blocsClient } from "./clients";
 import { actualiserRegulierement, app, echapper, estEcranCourant, nouvelEcran } from "./ui";
 
 // Seuil au delà duquel le compte à rebours passe en alerte visuelle.
@@ -579,7 +581,7 @@ function demanderAcces(session: Session, alerteId: string) {
 // --- Détail d'une alerte -----------------------------------------------------
 
 function ecranAlerte(session: Session, alerteId: string, messageLecture = "") {
-  nouvelEcran();
+  const numero = nouvelEcran();
   const alerte = alertes.find((a) => a.id === alerteId);
   if (!alerte) {
     ecranFile(session);
@@ -647,6 +649,8 @@ function ecranAlerte(session: Session, alerteId: string, messageLecture = "") {
             : ""
         }
 
+        ${session.mode === "central" && alerte.clientId ? `<div id="client-central"><div class="bloc">Chargement de la fiche client…</div></div>` : ""}
+
         <div class="bloc">
           <div class="bloc__titre">Instruction du dossier</div>
           <div class="actions">
@@ -705,6 +709,16 @@ function ecranAlerte(session: Session, alerteId: string, messageLecture = "") {
   });
   app.querySelector("#ouvrir-fiche-analyse")?.addEventListener("click", () => ouvrirFicheAnalyse(session, alerte));
   app.querySelector("#ouvrir-declaration")?.addEventListener("click", () => ouvrirDeclaration(session, alerte));
+
+  if (session.mode === "central" && alerte.clientId) {
+    chargerClient(alerte.clientId)
+      .then((c) => blocsClient(c))
+      .catch((err: unknown) => `<div class="erreur">${echapper(texteErreur(err))}</div>`)
+      .then((html) => {
+        const zone = app.querySelector("#client-central");
+        if (zone && estEcranCourant(numero)) zone.innerHTML = html;
+      });
+  }
 }
 
 // Navigation entre les trois écrans du dossier (alerte → fiche d'analyse →

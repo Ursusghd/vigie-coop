@@ -6,14 +6,14 @@ do $$
 declare
   v_front uuid := (select id from public.vigie_profils where identifiant = 'charmant');
   v_conf  uuid := (select id from public.vigie_profils where identifiant = 'thibaut');
-  v_al uuid := (select id from public.vigie_alertes where reference = 'AL-010');
+  v_al uuid := (select id from public.vigie_alertes where reference = 'AL-B002');
   v_d1 uuid := (select id from public.vigie_dossiers where reference = 'DM-001');
   v_n int; v_txt text;
 begin
   perform set_config('role', 'authenticated', true);
 
   -- FRONT OFFICER
-  perform set_config('request.jwt.claims', json_build_object('sub', v_front, 'role', 'authenticated')::text, true);
+  perform set_config('request.jwt.claims', json_build_object('sub', v_front, 'role', 'authenticated', 'aal', 'aal2')::text, true);
   select count(*) into v_n from public.vigie_alertes;
   insert into t_res(verif, resultat) values ('front : alertes visibles (attendu 0)', v_n::text);
   select count(*) into v_n from public.vigie_dossiers;
@@ -40,15 +40,15 @@ begin
   insert into t_res(verif, resultat) values ('front : valider son propre dossier', v_txt);
 
   -- AGENT DE CONFORMITÉ
-  perform set_config('request.jwt.claims', json_build_object('sub', v_conf, 'role', 'authenticated')::text, true);
+  perform set_config('request.jwt.claims', json_build_object('sub', v_conf, 'role', 'authenticated', 'aal', 'aal2')::text, true);
   select count(*) into v_n from public.vigie_alertes;
-  insert into t_res(verif, resultat) values ('conformité : alertes visibles (attendu 4)', v_n::text);
+  insert into t_res(verif, resultat) values ('conformité : alertes visibles (attendu 9)', v_n::text);
   select count(*) into v_n from public.vigie_dossiers;
   insert into t_res(verif, resultat) values ('conformité : dossiers visibles (attendu 2, transmis)', v_n::text);
   perform public.vigie_ouvrir_alerte(v_al);
   perform public.vigie_agir(v_al, 'prendre_en_charge', 'Prendre en charge', 'Schéma de collecte caractérisé');
   select 'lue par ' || lue_par_nom || ', prise en charge par ' || prise_en_charge_nom into v_txt from public.vigie_alertes where id = v_al;
-  insert into t_res(verif, resultat) values ('conformité : ouvrir et prendre en charge AL-010', v_txt);
+  insert into t_res(verif, resultat) values ('conformité : ouvrir et prendre en charge AL-B002', v_txt);
   begin perform public.vigie_agir(v_al, 'prendre_en_charge', 'Prendre en charge', 'bis'); v_txt := 'ACCEPTÉ (anormal)';
   exception when others then v_txt := 'refusé : ' || sqlerrm; end;
   insert into t_res(verif, resultat) values ('conformité : même disposition une 2e fois', v_txt);

@@ -2,12 +2,14 @@
 // double authentification obligatoire. Schéma et règles d'accès : dossier
 // `central/` à la racine du dépôt.
 //
-// Ce module ne fait QUE vérifier une identité : mot de passe, puis code à 6
-// chiffres d'une application d'authentification. Une fois les deux validés,
-// il renvoie le profil (nom, rôle, rattachement) et c'est `auth.rs` qui
-// ouvre la session, exactement comme pour un compte local : les rôles, le
-// journal et le verrouillage ne changent pas. Les données du poste
-// (alertes, profilage, réseau) restent dans ses bases SQLite.
+// Deux rôles. D'abord vérifier une identité : mot de passe, puis code à 6
+// chiffres d'une application d'authentification ; c'est ensuite `auth.rs` qui
+// ouvre la session, exactement comme pour un compte local. Puis, tant que
+// cette session est ouverte, lire et écrire les données communes au téléphone
+// et au poste (alertes, dossiers, clients, pièces) : uniquement par les accès
+// énumérés dans `chemin_lecture` et `FONCTIONS`, dont les droits sont
+// revérifiés par le serveur. Rien de ces données n'est gardé sur le disque,
+// sauf les opérations versées au moteur de profilage (`synchro_centrale.rs`).
 //
 // Les jetons de Supabase restent dans ce processus : le frontend ne les voit
 // jamais. Le poste n'embarque que l'adresse du projet et sa clé PUBLIQUE,
@@ -112,11 +114,57 @@ pub struct CentralState {
     config: Option<ConfigCentrale>,
     http: reqwest::Client,
     attente: Mutex<Option<Attente>>,
+    session: Mutex<Option<SessionDistante>>,
+}
+
+/// Jetons de niveau 2 de la session ouverte sur ce poste.
+#[derive(Clone)]
+struct SessionDistante {
+    jeton: String,
+    rafraichissement: String,
+    expire: Instant,
+}
+
+/// Fonctions du serveur que le frontend peut appeler, et aucune autre.
+const FONCTIONS: &[&str] = &[
+    "vigie_ouvrir_alerte",
+    "vigie_agir",
+    "vigie_liste_clients",
+    "vigie_client",
+    "vigie_decider_dossier",
+    "vigie_enregistrer_dossier",
+    "vigie_transmettre_dossier",
+    "vigie_pieces",
+    "vigie_renouveler_piece",
+];
+
+fn chemin_lecture(ressource: &str) -> Option<&'static str> {
+    match ressource {
+        "alertes" => Some(
+            "/rest/v1/vigie_alertes?select=*,vigie_actions(code,libelle,motif,auteur_nom,horodatage)&order=recue_le.desc",
+        ),
+        "dossiers" => Some("/rest/v1/vigie_dossiers?select=*,vigie_manquants&order=reference.asc"),
+        _ => None,
+    }
 }
 
 #[derive(Deserialize)]
 struct Jetons {
     access_token: String,
+    #[serde(default)]
+    refresh_token: String,
+    #[serde(default)]
+    expires_in: u64,
+}
+
+impl From<Jetons> for SessionDistante {
+    fn from(j: Jetons) -> Self {
+        Self {
+            jeton: j.access_token,
+            rafraichissement: j.refresh_token,
+            expire: Instant::now() + Duration::from_secs(j.expires_in),
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -186,7 +234,7 @@ impl CentralState {
             .timeout(DELAI_RESEAU)
             .build()
             .unwrap_or_else(|_| reqwest::Client::new());
-        Self { config, http, attente: Mutex::new(None) }
+        Self { config, http, attente: Mutex::new(None), session: Mutex::new(None) }
     }
 
     pub fn disponible(&self) -> bool {
@@ -339,9 +387,9 @@ impl CentralState {
         if statut != 200 {
             return Err(message(&corps, "Vérification du code impossible"));
         }
-        let jeton2 = serde_json::from_value::<Jetons>(corps)
-            .map_err(|_| "Réponse inattendue".to_string())?
-            .access_token;
+        let distante: SessionDistante =
+            serde_json::from_value::<Jetons>(corps).map_err(|_| "Réponse inattendue".to_string())?.into();
+        let jeton2 = distante.jeton.clone();
 
         let (statut, corps) = self
             .appel(
@@ -362,7 +410,87 @@ impl CentralState {
         if let Ok(mut garde) = self.attente.lock() {
             *garde = None;
         }
+        *self.session.lock().map_err(|_| "Connexion indisponible".to_string())? = Some(distante);
         Ok((profil, email))
+    }
+
+    /// Oublie les jetons : déconnexion de l'agent.
+    pub fn fermer(&self) {
+        self.abandonner();
+        if let Ok(mut garde) = self.session.lock() {
+            *garde = None;
+        }
+    }
+
+    async fn jeton_courant(&self) -> Result<String, String> {
+        let session = self
+            .session
+            .lock()
+            .map_err(|_| "Connexion indisponible".to_string())?
+            .clone()
+            .ok_or_else(|| "Session de la base centrale terminée : reconnectez-vous".to_string())?;
+        if session.expire.saturating_duration_since(Instant::now()) > Duration::from_secs(60) {
+            return Ok(session.jeton);
+        }
+        let (statut, corps) = self
+            .appel(
+                reqwest::Method::POST,
+                "/auth/v1/token?grant_type=refresh_token",
+                None,
+                Some(serde_json::json!({ "refresh_token": session.rafraichissement })),
+            )
+            .await?;
+        // Deux écrans ont pu renouveler en même temps : le jeton obtenu par
+        // l'autre convient.
+        if statut != 200 {
+            let actuelle = self.session.lock().map_err(|_| "Connexion indisponible".to_string())?.clone();
+            return match actuelle {
+                Some(s) if s.jeton != session.jeton => Ok(s.jeton),
+                _ => Err("Session de la base centrale expirée : reconnectez-vous".to_string()),
+            };
+        }
+        let nouvelle: SessionDistante =
+            serde_json::from_value::<Jetons>(corps).map_err(|_| "Réponse inattendue".to_string())?.into();
+        let jeton = nouvelle.jeton.clone();
+        let mut garde = self.session.lock().map_err(|_| "Connexion indisponible".to_string())?;
+        // Une déconnexion pendant l'appel ne doit pas être annulée.
+        if garde.is_some() {
+            *garde = Some(nouvelle);
+        }
+        Ok(jeton)
+    }
+
+    async fn requete(
+        &self,
+        methode: reqwest::Method,
+        chemin: &str,
+        corps: Option<serde_json::Value>,
+    ) -> Result<serde_json::Value, String> {
+        let jeton = self.jeton_courant().await?;
+        let (statut, corps) = self.appel(methode, chemin, Some(&jeton), corps).await?;
+        match statut {
+            200..=299 => Ok(corps),
+            401 => Err("Session de la base centrale expirée : reconnectez-vous".to_string()),
+            _ => Err(message(&corps, &format!("Refus de la base centrale ({statut})"))),
+        }
+    }
+
+    pub async fn lire(&self, ressource: &str) -> Result<serde_json::Value, String> {
+        let chemin = chemin_lecture(ressource).ok_or_else(|| format!("Ressource inconnue : {ressource}"))?;
+        self.requete(reqwest::Method::GET, chemin, None).await
+    }
+
+    /// Appel d'une fonction demandé par le frontend.
+    pub async fn appeler(&self, fonction: &str, parametres: serde_json::Value) -> Result<serde_json::Value, String> {
+        if !FONCTIONS.contains(&fonction) {
+            return Err(format!("Fonction non autorisée : {fonction}"));
+        }
+        self.fonction(fonction, parametres).await
+    }
+
+    /// Appel d'une fonction par le backend lui-même.
+    pub async fn fonction(&self, fonction: &str, parametres: serde_json::Value) -> Result<serde_json::Value, String> {
+        self.requete(reqwest::Method::POST, &format!("/rest/v1/rpc/{fonction}"), Some(parametres)).await
     }
 
     pub fn abandonner(&self) {
@@ -405,6 +533,19 @@ mod tests {
     }
 
     #[test]
+    fn seuls_les_acces_enumeres_sont_possibles() {
+        let etat = CentralState::new(None);
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        rt.block_on(async {
+            let refus = etat.appeler("vigie_admin_creer_compte", serde_json::json!({})).await.unwrap_err();
+            assert!(refus.contains("non autorisée"), "{refus}");
+            assert!(etat.lire("../auth/v1/user").await.unwrap_err().contains("inconnue"));
+            // Autorisé, mais sans session ouverte : refusé avant tout appel réseau.
+            assert!(etat.lire("alertes").await.unwrap_err().contains("reconnectez-vous"));
+        });
+    }
+
+    #[test]
     fn sans_configuration_la_base_centrale_est_indisponible() {
         let etat = CentralState::new(None);
         assert!(!etat.disponible());
@@ -439,10 +580,24 @@ mod tests {
             let etape = etat.mot_de_passe(&id, &mdp).await.unwrap();
             assert!(!etape.nouveau && etape.qr_code.is_none());
             etat.valider_code(&totp(&secret)).await.unwrap();
+            if std::env::var("VIGIE_ESSAI_SYNCHRO").is_err() {
+                return;
+            }
+            // Liaison des données : le compte d'essai doit être « conformite ».
+            let profilage = crate::profilage::ProfilageState::open(Path::new(":memory:"), false).unwrap();
+            let bilan = crate::synchro_centrale::synchroniser(&etat, &profilage).await.unwrap();
+            println!("{bilan:?}");
+            assert!(bilan.operations > 1000 && bilan.alertes > 0);
+            let second = crate::synchro_centrale::synchroniser(&etat, &profilage).await.unwrap();
+            println!("second passage : {second:?}");
+            assert_eq!((second.nouvelles, second.completees), (0, 0), "une analyse rejouée ne dépose rien");
+            for a in etat.lire("alertes").await.unwrap().as_array().unwrap() {
+                println!("{} | {} | {} | {} | {}", a["reference"], a["gravite"], a["categorie"], a["client"], a["motifs"]);
+            }
         });
     }
 
-    fn totp(secret: &str) -> String {
+    pub(crate) fn totp(secret: &str) -> String {
         let alphabet = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
         let mut bits = 0u64;
         let mut n = 0;

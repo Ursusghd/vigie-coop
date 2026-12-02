@@ -1,0 +1,203 @@
+import {
+  deciderDossier, enregistrerDossier, lireDossiers, lirePieces, renouvelerPiece, transmettreDossier,
+  type DossierCentral, type PieceClient, type StatutDossier,
+} from "../../central-api";
+import { sessionActive } from "../../auth";
+import { navigate } from "../../router";
+import { actualiser, bandeau, champ, e, entete, instant, jour, montant, nouvelleRacine, selection, surface, texteErreur, vide } from "./commun";
+
+// Dossiers membres et pièces des clients, communs au poste et aux téléphones.
+// Le front officer complète et transmet ; la conformité valide ou renvoie.
+
+const STATUT: Record<StatutDossier, string> = { a_completer: "À compléter", renvoye: "Renvoyé", transmis: "Transmis", valide: "Validé" };
+const badge = (s: StatutDossier) => `<span class="severity severity--${s === "renvoye" ? "elevee" : s === "a_completer" ? "moderee" : "info"}">${STATUT[s]}</span>`;
+
+const estFront = () => sessionActive()?.role === "front";
+const routeListe = () => (estFront() ? "/front/tableau-bord" : "/validation");
+const routeDetail = () => (estFront() ? "/front/membre" : "/validation/dossier");
+
+export function renderDossiersCentraux(container: HTMLElement) {
+  const racine = nouvelleRacine(container);
+  const front = estFront();
+  let dossiers: DossierCentral[] | null = null;
+
+  const dessiner = (erreur = "") => {
+    if (!racine.isConnected) return;
+    const aTraiter = (d: DossierCentral) => (front ? d.statut === "a_completer" || d.statut === "renvoye" : d.statut === "transmis");
+    const groupe = (titre: string, liste: DossierCentral[]) => surface(`${titre} (${liste.length})`, liste.length
+      ? liste.map((d) => `
+        <div class="dossier-card">
+          <div class="dossier-card__main">
+            <div class="dossier-card__nom">${e(d.nom)} ${e(d.prenoms)}</div>
+            <div class="dossier-card__meta"><span>${e(d.reference)}</span><span class="dossier-card__dot"></span><span>${e(d.agence)}</span><span class="dossier-card__dot"></span>
+              <span>${d.statut === "renvoye" ? `Renvoyé : ${e(d.motif_renvoi)}` : d.statut === "transmis" ? `Transmis par ${e(d.transmis_par_nom)}` : d.statut === "valide" ? `Validé par ${e(d.decide_par_nom)}` : `${d.vigie_manquants.length} élément(s) manquant(s)`}</span></div>
+          </div>
+          <div class="dossier-card__actions">${badge(d.statut)}<button class="btn btn--sm" data-dossier="${e(d.id)}">Ouvrir</button></div>
+        </div>`).join("")
+      : vide("Rien ici"), true);
+    racine.innerHTML = `${entete("Base centrale · partagée avec les téléphones", front ? "Dossiers membres" : "Validation des dossiers",
+      front ? "Complétez les dossiers, puis transmettez-les à la conformité." : "Dossiers transmis par les front officers. Un dossier validé devient un client, avec un compte.")}
+      ${bandeau("", erreur)}
+      ${dossiers === null ? (erreur ? "" : vide("Chargement…")) : groupe("À traiter", dossiers.filter(aTraiter)) + groupe(front ? "Transmis à la conformité" : "Déjà décidés", dossiers.filter((d) => !aTraiter(d)))}`;
+    racine.querySelectorAll<HTMLElement>("[data-dossier]").forEach((b) =>
+      b.addEventListener("click", () => {
+        selection.dossier = b.dataset.dossier!;
+        navigate(routeDetail());
+      }),
+    );
+  };
+  const charger = async (fond = false) => {
+    try {
+      const recus = await lireDossiers(fond);
+      if (fond && JSON.stringify(recus) === JSON.stringify(dossiers)) return;
+      dossiers = recus;
+      dessiner();
+    } catch (x) {
+      if (!(fond && /verrouillée/i.test(texteErreur(x)))) dessiner(texteErreur(x));
+    }
+  };
+  dessiner();
+  void charger();
+  actualiser(racine, () => void charger(true));
+}
+
+const TEXTES: [keyof DossierCentral, string][] = [
+  ["type_piece", "Type de pièce (CIP, passeport…)"], ["numero_piece", "Numéro de la pièce"], ["telephone", "Téléphone"], ["adresse", "Adresse"],
+  ["profession", "Profession"], ["employeur", "Employeur (facultatif)"], ["revenu_mensuel_declare", "Revenu mensuel déclaré (FCFA)"],
+  ["mandataire_nom", "Mandataire : nom et prénoms"], ["mandataire_npi", "Mandataire : NPI"], ["mandataire_lien", "Mandataire : lien avec le membre"],
+];
+const CASES: [keyof DossierCentral, string][] = [
+  ["piece_identite_vue", "J'ai vu l'original de la pièce d'identité"], ["justificatif_domicile_vu", "J'ai vu un justificatif de domicile"],
+  ["sans_mandataire", "Le membre ne désigne aucun mandataire"],
+];
+
+export function renderDossierCentral(container: HTMLElement) {
+  const racine = nouvelleRacine(container);
+  const id = selection.dossier;
+  let dossier: DossierCentral | undefined;
+
+  const charger = async () => {
+    dossier = (await lireDossiers()).find((d) => d.id === id);
+  };
+
+  function dessiner(info = "", erreur = "") {
+    if (!racine.isConnected) return;
+    if (!dossier) {
+      racine.innerHTML = bandeau(info, erreur) + vide("Dossier introuvable") + `<button class="btn" id="retour">Retour</button>`;
+      racine.querySelector("#retour")!.addEventListener("click", () => navigate(routeListe()));
+      return;
+    }
+    const d = dossier;
+    const modifiable = estFront() && (d.statut === "a_completer" || d.statut === "renvoye");
+    const aDecider = !estFront() && d.statut === "transmis";
+    racine.innerHTML = `
+      ${entete(`${d.reference} · ${d.agence}`, `${d.nom} ${d.prenoms}`, `Né(e) le ${jour(d.date_naissance)} · ${d.npi ?? ""}`, `${badge(d.statut)} <button class="btn" id="retour">← Dossiers</button>`)}
+      ${bandeau(info, erreur)}
+      ${d.statut === "renvoye" ? bandeau("", `Renvoyé par ${d.decide_par_nom} : ${d.motif_renvoi}`) : ""}
+      ${modifiable
+        ? `<form id="saisie">${surface("Compléments", `<div class="field-grid">
+              ${TEXTES.map(([c, l]) => `<label class="field">${e(l)}<input class="login__input" data-champ="${c}" value="${e(d[c])}" autocomplete="off" ${c === "revenu_mensuel_declare" ? 'inputmode="numeric"' : ""} /></label>`).join("")}
+            </div>${CASES.map(([c, l]) => `<label style="display:flex;gap:var(--space-2);margin-top:var(--space-3);"><input type="checkbox" data-case="${c}" ${d[c] ? "checked" : ""} /> ${e(l)}</label>`).join("")}`)}
+           ${surface("Reste à fournir", d.vigie_manquants.length ? `<ul style="margin:0;padding-left:1.2em;">${d.vigie_manquants.map((m) => `<li>${e(m)}</li>`).join("")}</ul>` : "Dossier complet, prêt à transmettre.")}
+           <button class="btn btn--primary" type="submit" data-suite="enregistrer">Enregistrer</button>
+           <button class="btn" type="submit" data-suite="transmettre">Enregistrer et transmettre à la conformité</button></form>`
+        : surface("Dossier", `<div class="field-grid">
+            ${TEXTES.map(([c, l]) => champ(l.replace(/ \(.*/, ""), c === "revenu_mensuel_declare" && d[c] !== null ? montant(Number(d[c])) : d[c])).join("")}
+            ${CASES.map(([c, l]) => champ(l.replace("J'ai vu", "Vu :"), d[c] ? "Oui" : "Non")).join("")}
+            ${champ("Transmis", d.transmis_par_nom ? `${d.transmis_par_nom}, ${instant(d.transmis_le)}` : "")}${champ("Décision", d.decide_par_nom ? `${STATUT[d.statut]} par ${d.decide_par_nom}, ${instant(d.decide_le)}` : "")}
+          </div>`)}
+      ${aDecider ? surface("Votre décision", `<label class="decision-field">Motif (obligatoire pour un renvoi)<textarea id="motif" rows="2"></textarea></label>
+          <div style="margin-top:var(--space-3);"><button class="btn btn--primary" id="valider">Valider et ouvrir le compte</button> <button class="btn" id="renvoyer">Renvoyer au front officer</button></div>`) : ""}`;
+
+    racine.querySelector("#retour")!.addEventListener("click", () => navigate(routeListe()));
+
+    const tenter = async (tache: () => Promise<string>, saisie?: Partial<DossierCentral>) => {
+      racine.querySelectorAll<HTMLButtonElement>(".btn").forEach((b) => (b.disabled = true));
+      try {
+        const message = await tache();
+        await charger();
+        dessiner(message);
+      } catch (x) {
+        if (saisie) dossier = { ...d, ...saisie };
+        dessiner("", texteErreur(x));
+      }
+    };
+
+    racine.querySelector("#saisie")?.addEventListener("submit", (ev) => {
+      ev.preventDefault();
+      const transmettre = ((ev as SubmitEvent).submitter as HTMLElement | null)?.dataset.suite === "transmettre";
+      const champs: Record<string, unknown> = {};
+      racine.querySelectorAll<HTMLInputElement>("[data-champ]").forEach((i) => (champs[i.dataset.champ!] = i.value.trim() || null));
+      racine.querySelectorAll<HTMLInputElement>("[data-case]").forEach((i) => (champs[i.dataset.case!] = i.checked));
+      const revenu = String(champs.revenu_mensuel_declare ?? "").replace(/[\s.]/g, "");
+      if (champs.sans_mandataire) champs.mandataire_nom = champs.mandataire_npi = champs.mandataire_lien = null;
+      void tenter(async () => {
+        if (revenu && !/^\d+$/.test(revenu)) throw new Error("Le revenu mensuel doit être un nombre entier de FCFA.");
+        champs.revenu_mensuel_declare = revenu ? Number(revenu) : null;
+        await enregistrerDossier(d.id, champs);
+        if (!transmettre) return "Enregistré.";
+        await transmettreDossier(d.id);
+        return "Dossier transmis à la conformité. Il n'est plus modifiable.";
+      }, champs as Partial<DossierCentral>);
+    });
+    racine.querySelector("#valider")?.addEventListener("click", () =>
+      void tenter(async () => {
+        await deciderDossier(d.id, "valide", null);
+        return `Dossier validé : ${d.nom} ${d.prenoms} est maintenant client, compte CPT-${d.reference}.`;
+      }),
+    );
+    racine.querySelector("#renvoyer")?.addEventListener("click", () => {
+      const motif = racine.querySelector<HTMLTextAreaElement>("#motif")!.value.trim();
+      if (!motif) return dessiner("", "Indiquez le motif du renvoi.");
+      void tenter(async () => {
+        await deciderDossier(d.id, "renvoye", motif);
+        return "Dossier renvoyé au front officer.";
+      });
+    });
+  }
+
+  racine.innerHTML = vide("Chargement…");
+  charger().then(() => dessiner(), (x) => dessiner("", texteErreur(x)));
+}
+
+// --- Pièces des clients (front officer) ------------------------------------------
+
+const PIECE = { valid: "Valide", expired: "Expirée", missing: "Manquante", rejected: "Rejetée" };
+
+export function renderPiecesCentrales(container: HTMLElement) {
+  const racine = nouvelleRacine(container);
+  let pieces: PieceClient[] = [];
+  let toutes = false;
+
+  const dessiner = (info = "", erreur = "") => {
+    if (!racine.isConnected) return;
+    const vues = pieces.filter((p) => toutes || p.statut !== "valid");
+    racine.innerHTML = `${entete("Base centrale", "Pièces des clients", "Renouvelez une pièce expirée ou manquante après avoir vu l'original.",
+      `<button class="btn" id="bascule">${toutes ? "Seulement à renouveler" : `Voir toutes (${pieces.length})`}</button>`)}
+      ${bandeau(info, erreur)}
+      ${surface(toutes ? "Toutes les pièces" : `À renouveler (${vues.length})`, vues.length ? `<table class="table"><thead><tr><th>Client</th><th>Pièce</th><th>Statut</th><th>Expire le</th><th>Nouvelle pièce</th></tr></thead><tbody>${vues
+        .map((p) => `<tr><td>${e(p.client)}<small>${e(p.numero)}</small></td><td>${e(p.type)}</td><td>${PIECE[p.statut]}</td><td>${jour(p.expire)}</td><td>${p.statut === "valid" ? "" : `
+          <form data-piece="${p.id}" style="display:flex;gap:var(--space-2);flex-wrap:wrap;align-items:end;">
+            <label>Émise le<br><input type="date" name="emise" required /></label><label>Expire le<br><input type="date" name="expire" required /></label>
+            <button class="btn btn--sm btn--primary">Enregistrer</button></form>`}</td></tr>`).join("")}</tbody></table>` : vide("Toutes les pièces sont à jour"), true)}`;
+    racine.querySelector("#bascule")!.addEventListener("click", () => {
+      toutes = !toutes;
+      dessiner();
+    });
+    racine.querySelectorAll<HTMLFormElement>("[data-piece]").forEach((f) =>
+      f.addEventListener("submit", async (ev) => {
+        ev.preventDefault();
+        const valeur = (n: string) => (f.elements.namedItem(n) as HTMLInputElement).value;
+        try {
+          await renouvelerPiece(Number(f.dataset.piece), valeur("emise"), valeur("expire"));
+          pieces = await lirePieces();
+          dessiner("Pièce renouvelée, inscrite au journal à votre nom.");
+        } catch (x) {
+          dessiner("", texteErreur(x));
+        }
+      }),
+    );
+  };
+  racine.innerHTML = vide("Chargement…");
+  lirePieces().then((p) => { pieces = p; dessiner(); }, (x) => dessiner("", texteErreur(x)));
+}
