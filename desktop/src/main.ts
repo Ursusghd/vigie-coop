@@ -102,7 +102,7 @@ function buildShell(session: Session): HTMLElement {
   app.innerHTML = `
     <div class="shell shell--${session.role}">
       <div class="statusbar">
-        <span class="statusbar__item statusbar__agence">VIGIE-Coop · Agence Cotonou-Dantokpa</span>
+        <span class="statusbar__item statusbar__agence">VIGIE-Coop${session.agence ? ` · ${echapperHtml(session.agence)}` : ""}</span>
         <span class="statusbar__spacer"></span>
         <span class="statusbar__item" id="statut-reseau"></span>
         <span class="statusbar__item" id="statut-listes"></span>

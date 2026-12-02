@@ -1,3 +1,4 @@
+import { sessionActive } from "../../auth";
 import { dossiers, attribuerNumeroCompte } from "../../data/mock";
 import { membreCourant } from "../../selection";
 import { navigate } from "../../router";
@@ -143,7 +144,7 @@ export function renderValidationDetail(container: HTMLElement) {
         dossier!.numeroCompte = attribuerNumeroCompte();
         dossier!.statut = "valide";
         dossier!.valideLe = "à l'instant";
-        dossier!.validePar = "KOSSOU A.";
+        dossier!.validePar = sessionActive()?.nom ?? "";
         dessiner();
       });
     }

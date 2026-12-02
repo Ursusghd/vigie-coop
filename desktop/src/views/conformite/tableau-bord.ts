@@ -2,7 +2,12 @@ import { alertes, dossiers } from "../../data/mock";
 import { clientParAlerteId } from "../../data/clients";
 import { selectionnerAlerte, selectionnerMembre } from "../../selection";
 import { navigate } from "../../router";
+import { sessionActive } from "../../auth";
 import { severityBadge } from "../../components/severity";
+
+function echapper(texte: string): string {
+  return texte.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
+}
 
 export function renderTableauBordConformite(container: HTMLElement) {
   const nonLues = alertes.filter((alerte) => !alerte.luePar);
@@ -12,8 +17,8 @@ export function renderTableauBordConformite(container: HTMLElement) {
   container.innerHTML = `
     <div class="content__header">
       <div class="content__title">
-        <span class="content__eyebrow">Poste conformité · 17 septembre 2026</span>
-        <h1>Bonjour, Aminata</h1>
+        <span class="content__eyebrow">Poste conformité · ${new Date().toLocaleDateString("fr-FR", { day: "numeric", month: "long", year: "numeric" })}</span>
+        <h1>Bonjour, ${echapper(sessionActive()?.nom ?? "")}</h1>
         <span class="content__subtitle">Voici les dossiers qui réclament votre attention aujourd’hui.</span>
       </div>
       <button class="btn btn--primary" id="ouvrir-alertes">Ouvrir la file de travail</button>
