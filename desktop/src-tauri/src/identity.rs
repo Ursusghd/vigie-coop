@@ -2759,6 +2759,32 @@ mod tests_import_onu {
         assert!(demo.source.contains("fictif"));
     }
 
+    /// Résultats annoncés aux testeurs (guide de test, écran Listes).
+    #[test]
+    fn guide_testeurs_recherche_sur_la_liste_onu() {
+        let state = IdentityState::open(Path::new(":memory:"), true).expect("base identité");
+        let chercher = |nom: &str, prenoms: &str| {
+            state
+                .cribler_identite(&IdentiteSaisie {
+                    nom: nom.into(),
+                    prenoms: prenoms.into(),
+                    date_naissance: None,
+                    lieu_naissance: None,
+                    nationalite: None,
+                    npi: None,
+                    numero_piece: None,
+                    telephone: None,
+                })
+                .expect("criblage")
+        };
+        // Nom inversé par rapport à la liste officielle : trouvé quand même.
+        for (nom, prenoms) in [("SOLEIMANI", "Qasem"), ("QASEM", "Soleimani")] {
+            let vues = chercher(nom, prenoms);
+            assert!(vues.iter().any(|v| v.type_liste == "sanction"), "{nom} {prenoms} : {} résultat(s)", vues.len());
+        }
+        assert!(chercher("ZINSOUVI", "Mahoutondji").is_empty());
+    }
+
     /// Installation de production (VIGIE_DONNEES_DEMO=0) : aucune identité,
     /// Coopec ni inscription fictive, mais la liste ONU embarquée et sa
     /// source sont bien chargées par le même chemin que l'application.

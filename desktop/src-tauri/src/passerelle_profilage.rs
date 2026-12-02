@@ -218,6 +218,35 @@ mod tests {
         );
     }
 
+    /// Résultat annoncé aux testeurs (guide de test, écran Règles Coopec) :
+    /// seuil de 500 000 FCFA par opération, sur les données de démonstration.
+    #[test]
+    fn guide_testeurs_une_regle_a_500_000_signale_kouassi() {
+        let profilage = ProfilageState::open(Path::new(":memory:"), true).expect("base profilage");
+        let regles = ReglesState::open(Path::new(":memory:")).expect("base règles");
+        regles
+            .creer(
+                crate::regles::RegleLocaleInput {
+                    libelle: "Test".into(),
+                    champ: "montant_operation".into(),
+                    comparateur: "superieur".into(),
+                    valeur: 500_000.0,
+                    valeur_max: None,
+                    periode: "instantanee".into(),
+                    periode_heures: None,
+                    severite: "a_verifier".into(),
+                    motif: "Essai du guide testeurs".into(),
+                },
+                "Testeur",
+            )
+            .expect("création de la règle");
+        regles.evaluer(&profilage.toutes_transactions().expect("transactions")).expect("évaluation");
+        let alertes = regles.alertes().expect("alertes");
+        let noms: Vec<_> = alertes.iter().map(|a| (a.client_nom_complet.clone(), a.montant_constate)).collect();
+        println!("alertes de la règle : {noms:?}");
+        assert!(noms.iter().any(|(n, _)| n.contains("KOUASSI")), "{noms:?}");
+    }
+
     /// S13 : le jeu `docs/exemples/medji_*.csv`, passé par le même chemin que
     /// la commande `import_core_banking_file`, fait produire par le moteur
     /// une alerte de profil pour MEDJI Constant. Rien n'est écrit à la main
