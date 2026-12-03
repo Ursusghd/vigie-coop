@@ -4,8 +4,8 @@
 --   - 18 mois d'opérations ordinaires (mars 2025 à août 2026) sur les comptes
 --     en francs CFA des 7 entreprises, pour que le moteur ait de quoi
 --     apprendre leurs habitudes ;
---   - 9 membres particuliers avec compte, pièces et opérations jusqu'à
---     novembre 2026, dont 5 cas à détecter ;
+--   - 15 membres particuliers avec compte, pièces et opérations jusqu'à
+--     novembre 2026, dont 5 cas à détecter et un réseau de 6 comptes ;
 --   - les opérations qui expliquent l'alerte « Fractionnement suspect » déjà
 --     enregistrée sur Baobab Logistics.
 -- Les cas suspects sont de simples opérations : aucune alerte n'est écrite
@@ -64,7 +64,13 @@ insert into t_membres values
   (6, 'TCHOKPO',  'Clarisse',  '1970-12-01', 'Cotonou',       'Directrice générale d''une société d''État', 1500000, true, 5, 300000, 1400000, '2025-03-03'),
   (7, 'BIOGOU',   'Adamou',    '1985-03-19', 'Parakou',       'Éleveur',                 260000, false,  5,  50000, 260000, '2025-03-03'),
   (8, 'ZANNOU',   'Firmine',   '1996-08-05', 'Bohicon',       'Vendeuse de produits vivriers', 140000, false, 8, 15000, 110000, '2025-03-03'),
-  (9, 'DOSSAVI',  'Irénée',    '2001-01-17', 'Bohicon',       'Réparateur de téléphones', 90000, false,  6,  10000,  70000, '2026-10-05');
+  (9, 'DOSSAVI',  'Irénée',    '2001-01-17', 'Bohicon',       'Réparateur de téléphones', 90000, false,  6,  10000,  70000, '2026-10-05'),
+  (10, 'VIGNON',  'Cédric',    '2003-04-22', 'Cotonou',       'Étudiant',                 45000, false,  3,   5000,  25000, '2026-09-07'),
+  (11, 'ADANDÉ',  'Ghislain',  '2002-06-11', 'Cotonou',       'Sans emploi',              30000, false,  2,   5000,  20000, '2026-09-21'),
+  (12, 'BOSSOU',  'Larissa',   '2004-02-03', 'Cotonou',       'Étudiante',                40000, false,  2,   5000,  20000, '2026-09-21'),
+  (13, 'FASSINOU','Yves',      '1999-10-27', 'Cotonou',       'Apprenti mécanicien',      35000, false,  2,   5000,  20000, '2026-09-28'),
+  (14, 'GBÈNOU',  'Nadège',    '2001-08-15', 'Cotonou',       'Coiffeuse',                50000, false,  2,   5000,  25000, '2026-09-28'),
+  (15, 'MIGAN',   'Orens',     '2003-12-09', 'Cotonou',       'Conducteur de moto-taxi',  55000, false,  2,   5000,  25000, '2026-10-05');
 
 insert into public.companies (client_number, legal_name, legal_form, city, sector, kyc_status, kyc_last_review,
                               kyc_next_review, aml_risk_level, is_pep_related, onboarding_date)
@@ -120,11 +126,38 @@ insert into t_ops values
   -- Personne politiquement exposée : 22 millions en espèces.
   ('CPT-P006', 'VIG-CAS-6-1', '2026-11-24', '09:30', 'credit', 22000000, 'cash_deposit', 'Versement espèces', null, 'depot', 'guichet', 'Cotonou', null),
   -- Éleveur : retrait au guichet un dimanche soir.
-  ('CPT-P007', 'VIG-CAS-7-1', '2026-11-22', '19:40', 'debit', 240000, 'cash_withdrawal', 'Retrait espèces', null, 'retrait', 'guichet', 'Parakou', null);
+  ('CPT-P007', 'VIG-CAS-7-1', '2026-11-22', '19:40', 'debit', 240000, 'cash_withdrawal', 'Retrait espèces', null, 'retrait', 'guichet', 'Parakou', null),
+  -- Réseau de comptes : 8 versements reçus en une journée par un étudiant,
+  -- redistribués le lendemain à 5 comptes récents, dont 4 retirent aussitôt.
+  ('CPT-P010', 'VIG-CAS-10-E1', '2026-11-25', '08:12', 'credit', 395000, 'transfer', 'Virement reçu', 'AGBO Rodrigue', 'virement', 'mobile', 'Cotonou', null),
+  ('CPT-P010', 'VIG-CAS-10-E2', '2026-11-25', '08:47', 'credit', 410000, 'transfer', 'Virement reçu', 'HOUNSOU Estelle', 'virement', 'mobile', 'Cotonou', null),
+  ('CPT-P010', 'VIG-CAS-10-E3', '2026-11-25', '09:31', 'credit', 380000, 'transfer', 'Virement reçu', 'BIO Karim', 'virement', 'mobile', 'Cotonou', null),
+  ('CPT-P010', 'VIG-CAS-10-E4', '2026-11-25', '10:05', 'credit', 425000, 'transfer', 'Virement reçu', 'DJOSSOU Alain', 'virement', 'mobile', 'Cotonou', null),
+  ('CPT-P010', 'VIG-CAS-10-E5', '2026-11-25', '10:58', 'credit', 400000, 'transfer', 'Virement reçu', 'KINDO Awa', 'virement', 'mobile', 'Cotonou', null),
+  ('CPT-P010', 'VIG-CAS-10-E6', '2026-11-25', '12:20', 'credit', 390000, 'transfer', 'Virement reçu', 'LOKOSSOU Prisca', 'virement', 'mobile', 'Cotonou', null),
+  ('CPT-P010', 'VIG-CAS-10-E7', '2026-11-25', '13:42', 'credit', 415000, 'transfer', 'Virement reçu', 'SANNI Ibrahim', 'virement', 'mobile', 'Cotonou', null),
+  ('CPT-P010', 'VIG-CAS-10-E8', '2026-11-25', '15:06', 'credit', 405000, 'transfer', 'Virement reçu', 'TOGNON Judicaël', 'virement', 'mobile', 'Cotonou', null),
+  ('CPT-P010', 'VIG-CAS-10-S1', '2026-11-26', '09:05', 'debit', 640000, 'transfer', 'Virement émis', 'CPT-P011', 'virement', 'mobile', 'Cotonou', null),
+  ('CPT-P011', 'VIG-CAS-10-R1', '2026-11-26', '09:05', 'credit', 640000, 'transfer', 'Virement reçu', 'CPT-P010', 'virement', 'mobile', 'Cotonou', null),
+  ('CPT-P011', 'VIG-CAS-10-X1', '2026-11-26', '10:20', 'debit', 635000, 'cash_withdrawal', 'Retrait espèces', null, 'retrait', 'guichet', 'Cotonou', null),
+  ('CPT-P010', 'VIG-CAS-10-S2', '2026-11-26', '09:18', 'debit', 630000, 'transfer', 'Virement émis', 'CPT-P012', 'virement', 'mobile', 'Cotonou', null),
+  ('CPT-P012', 'VIG-CAS-10-R2', '2026-11-26', '09:18', 'credit', 630000, 'transfer', 'Virement reçu', 'CPT-P010', 'virement', 'mobile', 'Cotonou', null),
+  ('CPT-P012', 'VIG-CAS-10-X2', '2026-11-26', '11:05', 'debit', 625000, 'cash_withdrawal', 'Retrait espèces', null, 'retrait', 'guichet', 'Cotonou', null),
+  ('CPT-P010', 'VIG-CAS-10-S3', '2026-11-26', '09:40', 'debit', 620000, 'transfer', 'Virement émis', 'CPT-P013', 'virement', 'mobile', 'Cotonou', null),
+  ('CPT-P013', 'VIG-CAS-10-R3', '2026-11-26', '09:40', 'credit', 620000, 'transfer', 'Virement reçu', 'CPT-P010', 'virement', 'mobile', 'Cotonou', null),
+  ('CPT-P013', 'VIG-CAS-10-X3', '2026-11-26', '11:45', 'debit', 620000, 'cash_withdrawal', 'Retrait espèces', null, 'retrait', 'guichet', 'Cotonou', null),
+  ('CPT-P010', 'VIG-CAS-10-S4', '2026-11-26', '10:02', 'debit', 625000, 'transfer', 'Virement émis', 'CPT-P014', 'virement', 'mobile', 'Cotonou', null),
+  ('CPT-P014', 'VIG-CAS-10-R4', '2026-11-26', '10:02', 'credit', 625000, 'transfer', 'Virement reçu', 'CPT-P010', 'virement', 'mobile', 'Cotonou', null),
+  ('CPT-P014', 'VIG-CAS-10-X4', '2026-11-26', '14:10', 'debit', 615000, 'cash_withdrawal', 'Retrait espèces', null, 'retrait', 'guichet', 'Cotonou', null),
+  ('CPT-P010', 'VIG-CAS-10-S5', '2026-11-26', '10:15', 'debit', 610000, 'transfer', 'Virement émis', 'CPT-P015', 'virement', 'mobile', 'Cotonou', null),
+  ('CPT-P015', 'VIG-CAS-10-R5', '2026-11-26', '10:15', 'credit', 610000, 'transfer', 'Virement reçu', 'CPT-P010', 'virement', 'mobile', 'Cotonou', null);
 
 insert into public.transactions (reference, account_id, booking_date, value_date, direction, amount, currency, category,
                                  description, counterparty_name, status)
-select o.reference, a.id, o.jour, o.jour, o.sens, o.montant, 'XOF', o.categorie, o.libelle, o.contrepartie, 'booked'
+select o.reference, a.id, o.jour, o.jour, o.sens, o.montant, 'XOF', o.categorie, o.libelle,
+       -- Compte de la base : l'agent lit le nom du titulaire, pas un numéro.
+       coalesce((select c.legal_name from public.accounts b join public.companies c on c.id = b.company_id
+                  where b.account_number = o.contrepartie), o.contrepartie), 'booked'
   from t_ops o join public.accounts a on a.account_number = o.compte
 on conflict (reference) do nothing;
 insert into public.vigie_operations (transaction_id, heure, canal, type_operation, ville, compte_contrepartie, pays_contrepartie)

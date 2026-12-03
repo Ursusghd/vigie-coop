@@ -304,7 +304,7 @@ begin
     'operations', coalesce((select jsonb_agg(jsonb_build_object(
         'reference', t.reference, 'compte', a.account_number,
         'horodatage', t.booking_date::text || 'T' || coalesce(x.heure, time '10:00')::text,
-        'canal', coalesce(x.canal, 'agent'), 'type', coalesce(x.type_operation, 'virement'), 'montant', t.amount,
+        'canal', coalesce(x.canal, 'agent'), 'type', coalesce(x.type_operation, 'virement'), 'sens', t.direction, 'montant', t.amount,
         'ville', x.ville, 'contrepartie', coalesce(x.compte_contrepartie, t.counterparty_iban, t.counterparty_name),
         'pays', x.pays_contrepartie) order by t.id)
       from public.transactions t join public.accounts a on a.id = t.account_id
@@ -354,7 +354,8 @@ begin
     else
       update public.vigie_alertes
          set motifs = v_motifs, montant = coalesce((e ->> 'montant')::numeric, 0)::bigint,
-             gravite = e ->> 'gravite', categorie = left(e ->> 'categorie', 60)
+             gravite = e ->> 'gravite', categorie = left(e ->> 'categorie', 60),
+             fondement = left(coalesce(e ->> 'fondement', ''), 600)
        where id = v_existe and motifs is distinct from v_motifs;
       if found then v_completees := v_completees + 1; end if;
     end if;

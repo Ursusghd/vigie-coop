@@ -4,6 +4,7 @@ import { alertes, type Alerte } from "../../data/mock";
 import { selectionnerAlerte } from "../../selection";
 import { libelleOperation } from "./clients";
 import { instant, jour } from "./commun";
+import { porteSurUnReseau } from "./reseau";
 
 // La fiche d'analyse et la déclaration CENTIF se pré-remplissent depuis une
 // alerte et un client au format des écrans existants. On y traduit l'alerte
@@ -17,7 +18,7 @@ export function preparerInstruction(a: AlerteCentrale, c: FicheClient) {
     id: a.reference,
     gravite: a.gravite,
     client: a.client,
-    categorie: "profil",
+    categorie: porteSurUnReseau(a) ? "compte_mule" : "profil",
     statut: a.prise_en_charge_nom ? "en_analyse" : "nouvelle",
     assignee: a.prise_en_charge_nom,
     motifs: a.motifs,

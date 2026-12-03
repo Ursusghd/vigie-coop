@@ -1,6 +1,6 @@
 import {
-  agir, confirmerIdentite, DISPOSITIONS, lireAlertes, lireClient, lireDossiers, ouvrirAlerte, synchroniser,
-  type AlerteCentrale, type FicheClient,
+  agir, confirmerIdentite, DISPOSITIONS, lireAlertes, lireClient, lireDossiers, lireReseau, ouvrirAlerte, synchroniser,
+  type AlerteCentrale, type FicheClient, type ReseauDetecte,
 } from "../../central-api";
 import { sessionActive } from "../../auth";
 import { severityBadge } from "../../components/severity";
@@ -9,6 +9,7 @@ import { alerteCourante, selectionnerAlerte } from "../../selection";
 import { blocsClient } from "./clients";
 import { actualiser, bandeau, champ, e, entete, instant, montant, nouvelleRacine, surface, texteErreur, vide } from "./commun";
 import { preparerInstruction } from "./instruction";
+import { blocReseau, brancherGraphe, porteSurUnReseau } from "./reseau";
 
 // File d'alertes de la base centrale : la même que sur les téléphones.
 
@@ -87,7 +88,7 @@ export function renderAlertesCentrales(container: HTMLElement) {
     dessiner();
     try {
       const b = await synchroniser();
-      info = `${b.operations.toLocaleString("fr-FR")} opérations analysées sur ${b.clients} comptes : ${b.nouvelles} nouvelle${b.nouvelles > 1 ? "s" : ""} alerte${b.nouvelles > 1 ? "s" : ""}, ${b.alertes} compte${b.alertes > 1 ? "s" : ""} signalé${b.alertes > 1 ? "s" : ""} au total.`;
+      info = `${b.operations.toLocaleString("fr-FR")} opérations analysées sur ${b.clients} comptes : ${b.nouvelles} nouvelle${b.nouvelles > 1 ? "s" : ""} alerte${b.nouvelles > 1 ? "s" : ""}, ${b.alertes} compte${b.alertes > 1 ? "s" : ""} signalé${b.alertes > 1 ? "s" : ""} au total${b.reseaux ? `, dont ${b.reseaux} réseau${b.reseaux > 1 ? "x" : ""} de comptes` : ""}.`;
       erreur = "";
     } catch (x) {
       info = "";
@@ -180,6 +181,7 @@ export function renderAlerteCentrale(container: HTMLElement) {
   const reference = alerteCourante();
   let alerte: AlerteCentrale | undefined;
   let client: FicheClient | null = null;
+  let reseau: ReseauDetecte | null | undefined;
   let info = "";
   let erreur = "";
 
@@ -204,9 +206,10 @@ export function renderAlerteCentrale(container: HTMLElement) {
         <ol style="margin:0;padding-left:1.2em;display:grid;gap:var(--space-2);">${a.motifs.map((m) => `<li>${e(m)}</li>`).join("")}</ol>
         <div class="screening-note" style="margin-top:var(--space-3);">${e(a.fondement)}</div>
         <div class="field-grid" style="margin-top:var(--space-4);">
-          ${champ("Montant le plus élevé", a.montant ? montant(a.montant) : "")}${champ("Comptes", a.comptes)}
+          ${champ(porteSurUnReseau(a) ? "Fonds concernés" : "Montant le plus élevé", a.montant ? montant(a.montant) : "")}${champ("Comptes", a.comptes)}
           ${champ("Première lecture", a.lue_par_nom ? `${a.lue_par_nom}, ${instant(a.lue_le)}` : "")}${champ("Prise en charge", a.prise_en_charge_nom)}
         </div>`)}
+      ${porteSurUnReseau(a) ? blocReseau(reseau) : ""}
       ${surface("Dispositions", `
         ${a.vigie_actions.length
           ? `<table class="table"><thead><tr><th>Disposition</th><th>Motif</th><th>Agent</th><th>Date</th></tr></thead><tbody>${[...a.vigie_actions]
@@ -222,6 +225,7 @@ export function renderAlerteCentrale(container: HTMLElement) {
         </form>`)}
       ${client ? blocsClient(client) : surface("Client", a.company_id ? "Chargement de la fiche…" : "Aucun client rattaché dans la base.")}`;
 
+    if (reseau) brancherGraphe(racine, reseau);
     racine.querySelector("#retour")!.addEventListener("click", () => navigate("/alertes"));
     racine.querySelector("#fiche")!.addEventListener("click", () => {
       preparerInstruction(a, client!);
@@ -272,6 +276,10 @@ export function renderAlerteCentrale(container: HTMLElement) {
       await charger();
       dessiner();
       if (alerte?.company_id) client = await lireClient(alerte.company_id);
+      if (alerte && porteSurUnReseau(alerte)) {
+        dessiner();
+        reseau = await lireReseau(alerte.comptes);
+      }
     } catch (x) {
       erreur = texteErreur(x);
     }

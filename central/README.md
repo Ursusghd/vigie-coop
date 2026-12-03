@@ -16,7 +16,7 @@ A01 et A04).
 | --- | --- |
 | `schema.sql` | Tables `vigie_*`, règles d'accès par rôle, fonctions d'écriture, journal. Rejouable. |
 | `liaison.sql` | Liaison avec les tables bancaires du projet (`companies`, `accounts`, `transactions`, `aml_alerts`, `kyc_documents`…) : fiches clients, pièces, échanges avec le moteur de détection. Rejouable. |
-| `donnees-enrichies.sql` | Données fictives ajoutées : 18 mois d'opérations, 9 membres particuliers, cas à détecter. Rejouable. |
+| `donnees-enrichies.sql` | Données fictives ajoutées : 18 mois d'opérations, 15 membres particuliers, cas à détecter. Rejouable. |
 | `donnees-demo.sql` | Remise à zéro avant une séance de test : alertes non lues, 5 dossiers membres, pièces. |
 | `tests-roles.sql` | Vérifie les règles d'accès sous chaque rôle, puis annule tout (`rollback`). |
 
@@ -43,8 +43,18 @@ vigie_dossiers validé ──(déclencheur)──> companies + accounts (nouveau
   motifs se complètent à chaque analyse. L'analyse se lance à la première
   ouverture de la file sur un poste, ou par le bouton « Analyser les
   opérations » : aucun poste ouvert, aucune analyse.
-- Sur les données fournies, le moteur doit signaler exactement 6 comptes :
-  Baobab Logistics, HOUÉDANOU, ASSIBA, YAROUBA, TCHOKPO et BIOGOU.
+- Sur les données fournies, le moteur doit signaler exactement 7 comptes :
+  Baobab Logistics, HOUÉDANOU, ASSIBA, YAROUBA, TCHOKPO, BIOGOU et VIGNON
+  (compte mule possible).
+- **Réseaux de comptes** (`desktop/src-tauri/src/reseaux.rs`) : sur les 90
+  derniers jours, le moteur cherche les comptes qui reçoivent de 5 personnes
+  ou plus en 24 h, ou qui distribuent à 5 personnes ou plus, et au moins deux
+  fois plus que leur maximum habituel (M01, M02). Il précise si l'argent
+  ressort en 72 h (M04) et si les bénéficiaires le retirent en espèces (M07).
+  Le graphe s'affiche dans l'alerte, sur le poste.
+  Limites : un dépôt d'espèces n'a pas d'émetteur connu et n'est pas compté ;
+  les chaînes de plusieurs relais et les circuits fermés ne sont pas
+  cherchés ; les fichiers importés sur le poste ne sont pas concernés.
 
 ## Qui peut faire quoi (imposé par le serveur, pas par l'écran)
 

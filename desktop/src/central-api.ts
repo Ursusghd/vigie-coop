@@ -137,6 +137,7 @@ export interface BilanSynchro {
   clients: number;
   operations: number;
   alertes: number;
+  reseaux: number;
   nouvelles: number;
   completees: number;
 }
@@ -216,3 +217,12 @@ export const lireJournalCentral = (f: FiltresJournal, apres: ActeCentral | null)
     },
   });
 export const synchroniser = () => invoke<BilanSynchro>("central_synchroniser");
+
+/** Réseau de comptes trouvé par le moteur du poste (src-tauri/src/reseaux.rs). */
+export interface ReseauDetecte {
+  compte: string;
+  regles: string[];
+  noeuds: { id: string; nom: string; compte: string | null; role: string }[];
+  liens: { source: string; cible: string; montant: number; le: string; nombre: number }[];
+}
+export const lireReseau = (compte: string) => invoke<ReseauDetecte | null>("central_reseau", { compte });

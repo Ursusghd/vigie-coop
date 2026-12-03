@@ -15,6 +15,7 @@ mod ppe;
 mod profilage;
 mod regles;
 mod reports;
+mod reseaux;
 mod schema_version;
 mod synchro_centrale;
 mod watchlist_onu;
@@ -923,6 +924,18 @@ async fn central_synchroniser(
     Ok(bilan)
 }
 
+/// Réseau détecté autour du compte d'une alerte, pour l'afficher en graphe.
+#[tauri::command]
+async fn central_reseau(
+    auth: State<'_, AuthState>,
+    central: State<'_, CentralState>,
+    compte: String,
+) -> Result<Option<reseaux::ReseauDetecte>, String> {
+    exiger_session_centrale(&auth)?;
+    auth.exiger_conformite()?;
+    synchro_centrale::reseau(&central, &compte).await
+}
+
 fn exiger_session_centrale(auth: &AuthState) -> Result<auth::Acteur, String> {
     let acteur = auth.exiger_connecte()?;
     auth.email_session_centrale()?
@@ -1241,6 +1254,7 @@ pub fn run() {
             central_journal,
             central_confirmer_identite,
             central_synchroniser,
+            central_reseau,
             accuser_lecture_alerte,
             lister_journal,
             verifier_journal,

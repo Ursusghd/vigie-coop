@@ -11,8 +11,10 @@
 
 use crate::central::CentralState;
 use crate::profilage::{AlerteProfilView, ClientImporte, ProfilageState, TransactionImportee};
+use crate::reseaux::{self, Nature, Operation, ReseauDetecte, Titulaire};
+use chrono::NaiveDateTime;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 const PREFIXE: &str = "cen-";
 /// Au-delà, les motifs les plus anciens ne sont pas repris.
@@ -46,6 +48,9 @@ struct OperationCentrale {
     canal: String,
     #[serde(rename = "type")]
     type_operation: String,
+    /// `credit` ou `debit`. Absent d'une base dont les scripts datent d'avant
+    /// la détection de réseaux : ses virements n'y sont alors pas examinés.
+    sens: Option<String>,
     montant: f64,
     ville: Option<String>,
     contrepartie: Option<String>,
@@ -69,8 +74,38 @@ pub struct BilanSynchro {
     pub operations: usize,
     /// Comptes pour lesquels le moteur a au moins une alerte.
     pub alertes: usize,
+    /// Réseaux de comptes parmi elles.
+    pub reseaux: usize,
     pub nouvelles: u64,
     pub completees: u64,
+}
+
+/// Réseaux de comptes présents dans les opérations reçues.
+fn chercher_reseaux(lot: &Lot) -> Vec<ReseauDetecte> {
+    let titulaires: HashMap<String, Titulaire> = lot
+        .clients
+        .iter()
+        .map(|c| {
+            let nom = format!("{} {}", c.nom, c.prenoms).trim().to_string();
+            (c.compte.clone(), Titulaire { nom, identifiant: c.identifiant.clone() })
+        })
+        .collect();
+    let operations: Vec<Operation> = lot
+        .operations
+        .iter()
+        .filter_map(|o| {
+            let nature = match (o.type_operation.as_str(), o.sens.as_deref()) {
+                ("depot", _) => Nature::Depot,
+                ("retrait", _) => Nature::Retrait,
+                (_, Some("credit")) => Nature::VirementRecu,
+                (_, Some("debit")) => Nature::VirementEmis,
+                _ => return None,
+            };
+            let le = NaiveDateTime::parse_from_str(&o.horodatage, "%Y-%m-%dT%H:%M:%S%.f").ok()?;
+            Some(Operation { compte: o.compte.clone(), le, nature, montant: o.montant, contrepartie: o.contrepartie.clone() })
+        })
+        .collect();
+    reseaux::detecter(&operations, &titulaires)
 }
 
 fn traduire(lot: Lot) -> (Vec<ClientImporte>, Vec<TransactionImportee>) {
@@ -130,7 +165,42 @@ fn date_fr(horodatage: &str) -> Option<String> {
 
 /// Regroupe les alertes du moteur par compte de la base centrale. Les dossiers
 /// de démonstration et d'import du poste n'en font pas partie.
-pub fn regrouper(alertes: &[AlerteProfilView]) -> Vec<AlerteADeposer> {
+/// Un réseau détecté autour d'un compte passe en tête de son alerte.
+pub fn regrouper(alertes: &[AlerteProfilView], reseaux: &[ReseauDetecte]) -> Vec<AlerteADeposer> {
+    let mut a_deposer = regrouper_profils(alertes);
+    for r in reseaux {
+        let fondement = format!(
+            "Indicateurs de risque {} du catalogue, sans obligation légale propre : ils orientent l'analyse de l'agent.",
+            r.regles.join(", ")
+        );
+        match a_deposer.iter_mut().find(|a| a.compte == r.compte) {
+            Some(a) => {
+                let mut motifs = r.motifs.clone();
+                motifs.append(&mut a.motifs);
+                motifs.truncate(MAX_MOTIFS);
+                a.motifs = motifs;
+                a.montant = a.montant.max(r.montant);
+                a.fondement = format!("{fondement} {}", a.fondement);
+                // Une simple convergence ne masque pas un seuil légal franchi.
+                if r.gravite == "critique" || a.gravite != "critique" {
+                    a.gravite = r.gravite.clone();
+                    a.categorie = r.categorie.clone();
+                }
+            }
+            None => a_deposer.push(AlerteADeposer {
+                compte: r.compte.clone(),
+                gravite: r.gravite.clone(),
+                categorie: r.categorie.clone(),
+                motifs: r.motifs.clone(),
+                montant: r.montant,
+                fondement,
+            }),
+        }
+    }
+    a_deposer
+}
+
+fn regrouper_profils(alertes: &[AlerteProfilView]) -> Vec<AlerteADeposer> {
     let mut par_compte: BTreeMap<&str, Vec<&AlerteProfilView>> = BTreeMap::new();
     for alerte in alertes {
         if let Some(compte) = alerte.client_id.strip_prefix(PREFIXE) {
@@ -171,18 +241,31 @@ pub fn regrouper(alertes: &[AlerteProfilView]) -> Vec<AlerteADeposer> {
         .collect()
 }
 
-pub async fn synchroniser(central: &CentralState, profilage: &ProfilageState) -> Result<BilanSynchro, String> {
+async fn lire_lot(central: &CentralState) -> Result<Lot, String> {
     let reponse = central.fonction("vigie_export_moteur", serde_json::json!({})).await?;
-    let lot: Lot = serde_json::from_value(reponse).map_err(|e| format!("Données centrales illisibles : {e}"))?;
+    serde_json::from_value(reponse).map_err(|e| format!("Données centrales illisibles : {e}"))
+}
+
+/// Réseau autour d'un compte, recalculé sur les opérations actuelles : le
+/// graphe n'est enregistré nulle part, il se déduit toujours des faits.
+pub async fn reseau(central: &CentralState, compte: &str) -> Result<Option<ReseauDetecte>, String> {
+    let lot = lire_lot(central).await?;
+    Ok(chercher_reseaux(&lot).into_iter().find(|r| r.compte == compte))
+}
+
+pub async fn synchroniser(central: &CentralState, profilage: &ProfilageState) -> Result<BilanSynchro, String> {
+    let lot = lire_lot(central).await?;
+    let reseaux = chercher_reseaux(&lot);
     let (clients, operations) = traduire(lot);
     let ingestion = profilage.ingerer_import(&clients, &operations)?;
     profilage.detecter_tout()?;
-    let a_deposer = regrouper(&profilage.alertes()?);
+    let a_deposer = regrouper(&profilage.alertes()?, &reseaux);
 
     let mut bilan = BilanSynchro {
         clients: clients.len(),
         operations: ingestion.transactions_transmises,
         alertes: a_deposer.len(),
+        reseaux: reseaux.len(),
         ..BilanSynchro::default()
     };
     if !a_deposer.is_empty() {
@@ -221,13 +304,45 @@ mod tests {
             alerte("c", "pc-kouassi", "depassement_montant", "comportemental", None, 1.0),
             alerte("d", "cen-2", "horaire_inhabituel", "comportemental", None, 2.0),
         ];
-        let d = regrouper(&alertes);
+        let d = regrouper(&alertes, &[]);
         assert_eq!(d.len(), 2, "le dossier de démonstration reste sur le poste");
         assert_eq!((d[0].gravite.as_str(), d[0].montant), ("critique", 9.0));
         assert_eq!(d[0].motifs, ["03/11/2026 : motif b", "01/11/2026 : motif a"]);
         assert_eq!(d[0].fondement, "art. 4");
         assert_eq!(d[1].gravite, "moderee");
         let inverse: Vec<_> = alertes.into_iter().rev().collect();
-        assert_eq!(regrouper(&inverse), d, "l'ordre d'entrée ne change rien");
+        assert_eq!(regrouper(&inverse, &[]), d, "l'ordre d'entrée ne change rien");
+    }
+
+    fn reseau_test(compte: &str, gravite: &str) -> ReseauDetecte {
+        ReseauDetecte {
+            compte: compte.into(), gravite: gravite.into(), categorie: "réseau".into(), regles: vec!["M01".into()],
+            motifs: vec!["convergence".into()], montant: 7.0, noeuds: vec![], liens: vec![],
+        }
+    }
+
+    #[test]
+    fn un_reseau_passe_en_tete_sans_masquer_un_seuil_legal() {
+        let alertes = vec![alerte("a", "cen-1", "seuil_reglementaire_especes", "reglementaire", None, 9.0)];
+        let d = regrouper(&alertes, &[reseau_test("1", "elevee"), reseau_test("2", "critique")]);
+        assert_eq!(d.len(), 2);
+        assert_eq!((d[0].gravite.as_str(), d[0].categorie.as_str()), ("critique", "espèces au-delà du seuil"));
+        assert_eq!(d[0].motifs, ["convergence", "motif a"]);
+        assert!(d[0].fondement.contains("M01") && d[0].fondement.contains("art. 4"));
+        assert_eq!((d[1].compte.as_str(), d[1].montant), ("2", 7.0));
+    }
+
+    #[test]
+    fn sans_le_sens_des_operations_aucun_reseau_nest_invente() {
+        let ops: Vec<_> = (0..8)
+            .map(|i| serde_json::json!({"reference": format!("r{i}"), "compte": "A", "horodatage": format!("2026-11-25T{:02}:00:00", 8 + i),
+                "canal": "mobile", "type": "virement", "montant": 1000.0, "ville": null, "contrepartie": format!("X{i}"), "pays": null}))
+            .collect();
+        let mut brut = serde_json::json!({"clients": [], "operations": ops});
+        assert!(chercher_reseaux(&serde_json::from_value(brut.clone()).unwrap()).is_empty());
+        for o in brut["operations"].as_array_mut().unwrap() {
+            o["sens"] = "credit".into();
+        }
+        assert_eq!(chercher_reseaux(&serde_json::from_value(brut).unwrap()).len(), 1);
     }
 }
