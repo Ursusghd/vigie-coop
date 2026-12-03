@@ -63,7 +63,7 @@ function indicesDepuisTexte(texte: string): IndicesSoupcon {
     resiliationBrusqueSansSouciPenalites: /résiliation/.test(t),
     achatsImmobiliersImportants: /immobilier/.test(t),
     montagesJuridiquesSuccessifs: /montage juridique|société écran/.test(t),
-    prisePaticipationSocieteEnFaillite: /faillite/.test(t),
+    priseParticipationSocieteEnFaillite: /faillite/.test(t),
     autresMotifs: "",
   };
 }
@@ -243,7 +243,7 @@ const INDICES_LIBELLES: { id: keyof IndicesSoupcon; label: string }[] = [
   { id: "resiliationBrusqueSansSouciPenalites", label: "Résiliation brusque d'un contrat sans souci des pénalités" },
   { id: "achatsImmobiliersImportants", label: "Achats successifs de biens immobiliers importants en espèces ou par chèques" },
   { id: "montagesJuridiquesSuccessifs", label: "Montages juridiques successifs de sociétés de valeurs importantes" },
-  { id: "prisePaticipationSocieteEnFaillite", label: "Prise de participation ou acquisition de sociétés en faillite" },
+  { id: "priseParticipationSocieteEnFaillite", label: "Prise de participation ou acquisition de sociétés en faillite" },
 ];
 
 export function renderDeclarationSoupcon(container: HTMLElement) {

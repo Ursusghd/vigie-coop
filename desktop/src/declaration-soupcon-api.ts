@@ -77,7 +77,7 @@ export interface IndicesSoupcon {
   resiliationBrusqueSansSouciPenalites: boolean;
   achatsImmobiliersImportants: boolean;
   montagesJuridiquesSuccessifs: boolean;
-  prisePaticipationSocieteEnFaillite: boolean;
+  priseParticipationSocieteEnFaillite: boolean;
   autresMotifs: string;
 }
 
