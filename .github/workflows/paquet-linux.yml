@@ -1,0 +1,76 @@
+# Paquet Linux VIGIE-Coop (.deb, pour Ubuntu et Debian). Construit sur
+# Ubuntu 22.04 : un paquet construit sur un système récent ne démarre pas sur
+# un système plus ancien. Le paquet est installé et lancé avant d'être déposé
+# comme artefact de l'exécution (onglet Actions > exécution > Artifacts).
+name: Paquet Linux
+
+on:
+  push:
+    branches:
+      - "integration/**"
+      - "sprint2/a09-apk"
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+concurrency:
+  group: linux-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    name: Paquet .deb
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+
+      - name: Dépendances système
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential libxdo-dev \
+            libssl-dev libayatana-appindicator3-dev librsvg2-dev xvfb dbus-x11
+
+      - name: Toolchain Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop/src-tauri -> target
+
+      - name: npm ci
+        working-directory: desktop
+        run: npm ci
+
+      # Adresse de la base centrale et clé PUBLIQUE : voir installateur-windows.yml.
+      - name: Construire le paquet
+        working-directory: desktop
+        env:
+          VIGIE_CENTRAL_URL: ${{ vars.VIGIE_CENTRAL_URL }}
+          VIGIE_CENTRAL_CLE: ${{ vars.VIGIE_CENTRAL_CLE }}
+        run: npm run tauri build -- --bundles deb
+
+      # L'application doit encore tourner au bout de 15 s (124 : arrêtée par timeout).
+      - name: Installer et lancer le paquet
+        run: |
+          sudo apt-get install -y ./desktop/src-tauri/target/release/bundle/deb/*.deb
+          code=0
+          timeout 15 dbus-run-session -- xvfb-run -a vigie-coop || code=$?
+          test "$code" = 124
+
+      - name: Publier le paquet comme artefact
+        uses: actions/upload-artifact@v4
+        with:
+          name: VIGIE-Coop-paquet-linux-${{ github.sha }}
+          path: desktop/src-tauri/target/release/bundle/deb/*.deb
+          if-no-files-found: error
+          retention-days: 30
