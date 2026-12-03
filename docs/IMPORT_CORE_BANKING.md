@@ -17,6 +17,7 @@ Fichiers d'exemple fournis (données entièrement **fictives**) :
 | `docs/exemples/export_colonnes_libres.xlsx`, `.json` | Les mêmes 5 opérations dans un format « maison » (titre, colonnes inhabituelles, montants en texte, 1 ligne invalide) : démonstration du choix des colonnes |
 | `docs/exemples/medji_comptes.csv` | 1 compte (MEDJI Constant, `CF-914900`), avec les colonnes facultatives du profilage (ville, profession, activité, revenu mensuel) |
 | `docs/exemples/medji_transactions.csv` | 25 opérations de MEDJI Constant : 15 mois d'historique, puis sept dépôts en espèces le 18/09/2026 (voir § 6.1) |
+| `docs/exemples/caisse_fictive/` | Une caisse complète en 8 fichiers (XLSX, XLS, CSV, JSON, TXT) : 64 comptes, 23 mois d'opérations, dix situations à examiner. Mode d'emploi dans `LISEZ-MOI.txt`, régénérable par `generer.py` |
 
 ---
 

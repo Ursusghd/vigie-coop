@@ -1,0 +1,448 @@
+{
+ "caisse": "COOPEC MAHOUGNON (caisse fictive)",
+ "journee": "2026-12-02",
+ "operations": [
+  {
+   "reference": "CAL261202-0001",
+   "date_heure": "2026-12-02T08:07:50+01:00",
+   "type_operation": "depot",
+   "client": {
+    "numero_compte": "116-00002036-42",
+    "nom": "BELLO Nafissatou"
+   },
+   "montant": 45000,
+   "devise": "XOF",
+   "beneficiaire": {
+    "compte": null
+   },
+   "canal": "agent",
+   "ville": "Abomey-Calavi",
+   "libelle": "Versement collecte"
+  },
+  {
+   "reference": "OUI261202-0001",
+   "date_heure": "2026-12-02T08:10:36+01:00",
+   "type_operation": "retrait",
+   "client": {
+    "numero_compte": "117-00002739-18",
+    "nom": "DAH-GBETO Germain"
+   },
+   "montant": 62000,
+   "devise": "XOF",
+   "beneficiaire": {
+    "compte": null
+   },
+   "canal": "guichet",
+   "ville": "Ouidah",
+   "libelle": "Retrait espèces"
+  },
+  {
+   "reference": "CAL261202-0002",
+   "date_heure": "2026-12-02T08:17:39+01:00",
+   "type_operation": "retrait",
+   "client": {
+    "numero_compte": "116-00001370-03",
+    "nom": "SOGLONOU Mathieu"
+   },
+   "montant": 45000,
+   "devise": "XOF",
+   "beneficiaire": {
+    "compte": null
+   },
+   "canal": "guichet",
+   "ville": "Abomey-Calavi",
+   "libelle": "Retrait espèces"
+  },
+  {
+   "reference": "DTK261202-0001",
+   "date_heure": "2026-12-02T08:39:11+01:00",
+   "type_operation": "depot",
+   "client": {
+    "numero_compte": "115-00001962-22",
+    "nom": "LAWANI Risikatou"
+   },
+   "montant": 86000,
+   "devise": "XOF",
+   "beneficiaire": {
+    "compte": null
+   },
+   "canal": "guichet",
+   "ville": "Cotonou",
+   "libelle": "Versement recettes"
+  },
+  {
+   "reference": "CAL261202-0003",
+   "date_heure": "2026-12-02T08:51:30+01:00",
+   "type_operation": "retrait",
+   "client": {
+    "numero_compte": "116-00002776-53",
+    "nom": "KOUTCHIKA Merveille"
+   },
+   "montant": 17000,
+   "devise": "XOF",
+   "beneficiaire": {
+    "compte": null
+   },
+   "canal": "guichet",
+   "ville": "Abomey-Calavi",
+   "libelle": "Retrait espèces"
+  },
+  {
+   "reference": "GDM261202-0001",
+   "date_heure": "2026-12-02T09:05:21+01:00",
+   "type_operation": "retrait",
+   "client": {
+    "numero_compte": "114-00002924-95",
+    "nom": "TOGNISSO Blandine"
+   },
+   "montant": 11500,
+   "devise": "XOF",
+   "beneficiaire": {
+    "compte": null
+   },
+   "canal": "guichet",
+   "ville": "Godomey",
+   "libelle": "Retrait espèces"
+  },
+  {
+   "reference": "CAL261202-0004",
+   "date_heure": "2026-12-02T09:29:49+01:00",
+   "type_operation": "retrait",
+   "client": {
+    "numero_compte": "116-00002887-11",
+    "nom": "MEDENOU Carine"
+   },
+   "montant": 19000,
+   "devise": "XOF",
+   "beneficiaire": {
+    "compte": null
+   },
+   "canal": "guichet",
+   "ville": "Abomey-Calavi",
+   "libelle": "Retrait espèces"
+  },
+  {
+   "reference": "GDM261202-0002",
+   "date_heure": "2026-12-02T09:47:20+01:00",
+   "type_operation": "depot",
+   "client": {
+    "numero_compte": "114-00002221-70",
+    "nom": "YESSOUFOU Moutiou"
+   },
+   "montant": 4900000,
+   "devise": "XOF",
+   "beneficiaire": {
+    "compte": null
+   },
+   "canal": "guichet",
+   "ville": "Godomey",
+   "libelle": "Versement espèces"
+  },
+  {
+   "reference": "DTK261202-0002",
+   "date_heure": "2026-12-02T10:06:12+01:00",
+   "type_operation": "depot",
+   "client": {
+    "numero_compte": "115-00002517-06",
+    "nom": "ASSOGBA Prudence"
+   },
+   "montant": 18500,
+   "devise": "XOF",
+   "beneficiaire": {
+    "compte": null
+   },
+   "canal": "guichet",
+   "ville": "Cotonou",
+   "libelle": "Versement recettes"
+  },
+  {
+   "reference": "CAL261202-0005",
+   "date_heure": "2026-12-02T10:14:40+01:00",
+   "type_operation": "depot",
+   "client": {
+    "numero_compte": "116-00002591-26",
+    "nom": "DJOSSA Ulrich"
+   },
+   "montant": 23000,
+   "devise": "XOF",
+   "beneficiaire": {
+    "compte": null
+   },
+   "canal": "guichet",
+   "ville": "Abomey-Calavi",
+   "libelle": "Versement recettes"
+  },
+  {
+   "reference": "OUI261202-0002",
+   "date_heure": "2026-12-02T10:29:54+01:00",
+   "type_operation": "depot",
+   "client": {
+    "numero_compte": "117-00001259-93",
+    "nom": "GROUPEMENT DES MARAICHERS DE PAHOU"
+   },
+   "montant": 210000,
+   "devise": "XOF",
+   "beneficiaire": {
+    "compte": null
+   },
+   "canal": "guichet",
+   "ville": "Ouidah",
+   "libelle": "Cotisations des membres"
+  },
+  {
+   "reference": "OUI261202-0003",
+   "date_heure": "2026-12-02T10:37:36+01:00",
+   "type_operation": "retrait",
+   "client": {
+    "numero_compte": "117-00002739-18",
+    "nom": "DAH-GBETO Germain"
+   },
+   "montant": 54000,
+   "devise": "XOF",
+   "beneficiaire": {
+    "compte": null
+   },
+   "canal": "guichet",
+   "ville": "Ouidah",
+   "libelle": "Retrait espèces"
+  },
+  {
+   "reference": "CAL261202-0006",
+   "date_heure": "2026-12-02T11:33:10+01:00",
+   "type_operation": "depot",
+   "client": {
+    "numero_compte": "116-00003109-24",
+    "nom": "MONTCHO Pierrette"
+   },
+   "montant": 24000,
+   "devise": "XOF",
+   "beneficiaire": {
+    "compte": null
+   },
+   "canal": "guichet",
+   "ville": "Abomey-Calavi",
+   "libelle": "Versement espèces"
+  },
+  {
+   "reference": "DTK261202-0003",
+   "date_heure": "2026-12-02T11:34:13+01:00",
+   "type_operation": "retrait",
+   "client": {
+    "numero_compte": "115-00001814-78",
+    "nom": "AKPOVO Thérèse"
+   },
+   "montant": 38000,
+   "devise": "XOF",
+   "beneficiaire": {
+    "compte": null
+   },
+   "canal": "guichet",
+   "ville": "Cotonou",
+   "libelle": "Retrait espèces"
+  },
+  {
+   "reference": "DTK261202-0004",
+   "date_heure": "2026-12-02T11:59:45+01:00",
+   "type_operation": "retrait",
+   "client": {
+    "numero_compte": "115-00001740-09",
+    "nom": "SAKA Aboubacar"
+   },
+   "montant": 37000,
+   "devise": "XOF",
+   "beneficiaire": {
+    "compte": null
+   },
+   "canal": "guichet",
+   "ville": "Cotonou",
+   "libelle": "Retrait espèces"
+  },
+  {
+   "reference": "CAL261202-0007",
+   "date_heure": "2026-12-02T12:21:17+01:00",
+   "type_operation": "depot",
+   "client": {
+    "numero_compte": "116-00002591-26",
+    "nom": "DJOSSA Ulrich"
+   },
+   "montant": 48000,
+   "devise": "XOF",
+   "beneficiaire": {
+    "compte": null
+   },
+   "canal": "guichet",
+   "ville": "Abomey-Calavi",
+   "libelle": "Versement espèces"
+  },
+  {
+   "reference": "OUI261202-0004",
+   "date_heure": "2026-12-02T12:21:27+01:00",
+   "type_operation": "depot",
+   "client": {
+    "numero_compte": "117-00002702-32",
+    "nom": "AVOCEGAMOU Lazare"
+   },
+   "montant": 16000,
+   "devise": "XOF",
+   "beneficiaire": {
+    "compte": null
+   },
+   "canal": "guichet",
+   "ville": "Ouidah",
+   "libelle": "Versement espèces"
+  },
+  {
+   "reference": "CAL261202-0008",
+   "date_heure": "2026-12-02T14:40:07+01:00",
+   "type_operation": "retrait",
+   "client": {
+    "numero_compte": "116-00001407-86",
+    "nom": "ALAPINI Ganiou"
+   },
+   "montant": 40000,
+   "devise": "XOF",
+   "beneficiaire": {
+    "compte": null
+   },
+   "canal": "guichet",
+   "ville": "Abomey-Calavi",
+   "libelle": "Retrait espèces"
+  },
+  {
+   "reference": "DTK261202-0005",
+   "date_heure": "2026-12-02T15:03:52+01:00",
+   "type_operation": "depot",
+   "client": {
+    "numero_compte": "114-00002221-70",
+    "nom": "YESSOUFOU Moutiou"
+   },
+   "montant": 4800000,
+   "devise": "XOF",
+   "beneficiaire": {
+    "compte": null
+   },
+   "canal": "guichet",
+   "ville": "Cotonou",
+   "libelle": "Versement espèces"
+  },
+  {
+   "reference": "DTK261202-0006",
+   "date_heure": "2026-12-02T15:25:37+01:00",
+   "type_operation": "retrait",
+   "client": {
+    "numero_compte": "115-00002517-06",
+    "nom": "ASSOGBA Prudence"
+   },
+   "montant": 30000,
+   "devise": "XOF",
+   "beneficiaire": {
+    "compte": null
+   },
+   "canal": "guichet",
+   "ville": "Cotonou",
+   "libelle": "Retrait espèces"
+  },
+  {
+   "reference": "DTK261202-0007",
+   "date_heure": "2026-12-02T15:36:54+01:00",
+   "type_operation": "depot",
+   "client": {
+    "numero_compte": "115-00002850-74",
+    "nom": "ODJO Waliou"
+   },
+   "montant": 50000,
+   "devise": "XOF",
+   "beneficiaire": {
+    "compte": null
+   },
+   "canal": "guichet",
+   "ville": "Cotonou",
+   "libelle": "Versement espèces"
+  },
+  {
+   "reference": "CAL261202-0009",
+   "date_heure": "2026-12-02T16:34:10+01:00",
+   "type_operation": "retrait",
+   "client": {
+    "numero_compte": "116-00001333-17",
+    "nom": "HOUNSA Coffi Parfait"
+   },
+   "montant": 35000,
+   "devise": "XOF",
+   "beneficiaire": {
+    "compte": null
+   },
+   "canal": "guichet",
+   "ville": "Abomey-Calavi",
+   "libelle": "Retrait espèces"
+  },
+  {
+   "reference": "DTK261202-0008",
+   "date_heure": "2026-12-02T16:46:11+01:00",
+   "type_operation": "depot",
+   "client": {
+    "numero_compte": "115-00002110-63",
+    "nom": "KINDJI Odette"
+   },
+   "montant": 22000,
+   "devise": "XOF",
+   "beneficiaire": {
+    "compte": null
+   },
+   "canal": "agent",
+   "ville": "Cotonou",
+   "libelle": "Versement collecte"
+  },
+  {
+   "reference": "OUI261202-0005",
+   "date_heure": "2026-12-02T16:47:52+01:00",
+   "type_operation": "depot",
+   "client": {
+    "numero_compte": "117-00002628-60",
+    "nom": "HOUNTONDJI Sylvain"
+   },
+   "montant": 52000,
+   "devise": "XOF",
+   "beneficiaire": {
+    "compte": null
+   },
+   "canal": "guichet",
+   "ville": "Ouidah",
+   "libelle": "Versement recettes"
+  },
+  {
+   "reference": "GDM261202-0003",
+   "date_heure": "2026-12-02T16:50:29+01:00",
+   "type_operation": "depot",
+   "client": {
+    "numero_compte": "114-00001185-74",
+    "nom": "PHARMACIE SOURCE DE GRACE"
+   },
+   "montant": 895000,
+   "devise": "XOF",
+   "beneficiaire": {
+    "compte": null
+   },
+   "canal": "guichet",
+   "ville": "Godomey",
+   "libelle": "Versement recettes"
+  },
+  {
+   "reference": "CAL261202-0010",
+   "date_heure": "2026-12-02T16:53:29+01:00",
+   "type_operation": "retrait",
+   "client": {
+    "numero_compte": "116-00002813-39",
+    "nom": "LOKOSSI Brunel"
+   },
+   "montant": 21000,
+   "devise": "XOF",
+   "beneficiaire": {
+    "compte": null
+   },
+   "canal": "guichet",
+   "ville": "Abomey-Calavi",
+   "libelle": "Retrait espèces"
+  }
+ ]
+}

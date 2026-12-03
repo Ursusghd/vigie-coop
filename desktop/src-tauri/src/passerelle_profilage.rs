@@ -321,6 +321,53 @@ mod tests {
         );
     }
 
+    /// Jeu « Coopec Mahougnon » (docs/exemples/caisse_fictive) : les huit
+    /// fichiers, dans l'ordre du mode d'emploi, avec les colonnes proposées
+    /// d'office. Les nombres sont ceux annoncés dans son LISEZ-MOI.
+    #[test]
+    fn la_caisse_fictive_simporte_sans_reglage() {
+        use CoreImportKind::{Accounts, Transactions};
+        let (network, profilage, regles) = bases();
+        // Fichier, lignes lues, rejetées, écartées du profilage, nouvelles alertes.
+        for (genre, fichier, lues, rejetees, ecartees, alertes) in [
+            (Accounts, "1_comptes_des_membres.xlsx", 60, 0, 0, 0),
+            (Transactions, "2_historique_janvier_2025_a_octobre_2026.csv", 6508, 0, 0, 7),
+            (Transactions, "3_operations_novembre_2026.xls", 378, 0, 2, 28),
+            (Transactions, "4_journee_du_01_decembre_2026.xlsx", 31, 0, 0, 1),
+            (Transactions, "5_agences_du_02_decembre_2026.json", 26, 0, 0, 3),
+            (Transactions, "6_mobile_money_du_02_decembre_2026.txt", 10, 0, 0, 4),
+            (Accounts, "7_nouveaux_comptes_du_02_decembre_2026.csv", 4, 0, 0, 0),
+            (Transactions, "8_saisie_manuelle_avec_erreurs.xlsx", 13, 6, 0, 0),
+        ] {
+            let (r, b) = importer(&network, &profilage, &regles, genre, &format!("caisse_fictive/{fichier}"));
+            assert_eq!(
+                (r.total_rows, r.rejected_rows, b.transactions_ecartees, b.alertes_profilage),
+                (lues, rejetees, ecartees, alertes),
+                "{fichier} : {:?}",
+                r.errors
+            );
+        }
+
+        let alertes = profilage.alertes().expect("alertes");
+        for (nom, type_alerte) in [
+            ("AGOSSOU Rachidi", "cumul_consolide_declaration"),
+            ("DAH-GBETO Germain", "seuil_reglementaire_especes"),
+            ("LOKOSSI Brunel", "depassement_montant"),
+            ("GLOBAL NOKOUE IMPORT SARL", "juridiction_surveillance_renforcee"),
+            ("TCHIAKPE Alphonse", "horaire_inhabituel"),
+            ("DOVONON Clémence", "depassement_montant"),
+            ("HOUNTONDJI Sylvain", "depassement_montant"),
+            ("SOCIETE TOVALOU BATIMENT SARL", "cumul_consolide_identification_renforcee"),
+            ("YESSOUFOU Moutiou", "cumul_consolide_identification_renforcee"),
+            ("HOUESSOU Romaric", "depassement_montant"),
+        ] {
+            assert!(
+                alertes.iter().any(|a| a.client_nom_complet.trim() == nom && a.type_alerte == type_alerte),
+                "{nom} : {type_alerte} attendu"
+            );
+        }
+    }
+
     #[test]
     fn les_exemples_historiques_alimentent_aussi_le_profilage() {
         let (network, profilage, regles) = bases();

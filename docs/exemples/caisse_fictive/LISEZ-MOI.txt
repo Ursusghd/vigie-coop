@@ -1,0 +1,76 @@
+DONNÉES D'UNE CAISSE À IMPORTER : « COOPEC MAHOUGNON »
+======================================================
+
+Tout est inventé : la caisse, les personnes, les entreprises, les numéros et
+les opérations. Le fonctionnement, lui, imite une vraie caisse : quatre agences
+(Godomey, Dantokpa, Abomey-Calavi, Ouidah) ouvertes en janvier 2025, des
+commerçantes suivies par un agent collecteur, des salaires virés le 25, des
+taxis-motos, des artisans, des entreprises, la rentrée, les jours fériés.
+Personne ne retire plus que son solde.
+
+Chaque fichier a un format différent, comme s'il venait d'un autre logiciel.
+
+
+COMMENT IMPORTER
+----------------
+Poste, menu « Import données ». Importez les fichiers DANS L'ORDRE des numéros.
+Les colonnes sont déjà reconnues : « Vérifier le résultat », puis « Importer ».
+
+ N°  Fichier                          Bouton                     Lignes  Alertes
+ 1   comptes_des_membres (.xlsx)      Nouveaux comptes               60        0
+ 2   historique (.csv)                Opérations de la journée     6508        7
+ 3   operations_novembre (.xls)       Opérations de la journée      378       28
+ 4   journee_du_01_decembre (.xlsx)   Opérations de la journée       31        1
+ 5   agences_du_02_decembre (.json)   Opérations de la journée       26        3
+ 6   mobile_money_du_02 (.txt)        Opérations de la journée       10        4
+ 7   nouveaux_comptes_du_02 (.csv)    Nouveaux comptes                4        0
+ 8   saisie_manuelle (.xlsx)          Opérations de la journée       13        0
+
+Les fichiers 1 et 2 sont indispensables : ils apprennent à l'application les
+habitudes de chaque membre. Sans eux, elle ne peut pas voir un changement.
+Importer deux fois le même fichier ne crée pas de doublon.
+Les résultats se lisent dans le menu « Profilage ». Tout reste sur le poste.
+
+
+CE QU'IL FAUT TROUVER
+---------------------
+En novembre (fichier 3)
+ - AGOSSOU Rachidi, tissus : 16 000 000 FCFA en quatre dépôts, le même jour,
+   dans trois agences. Le lendemain, 15 500 000 FCFA repartent.
+ - DAH-GBETO Germain, retraité : 22 500 000 FCFA en espèces pour un terrain,
+   au-dessus de la limite de 20 000 000.
+ - LOKOSSI Brunel, étudiant : sept personnes aux comptes très récents lui
+   envoient 2 350 000 FCFA le 23. Le 24, presque tout est ressorti.
+ - DOVONON Clémence, couturière : trois dépôts de 780 000 à 920 000 FCFA, pour
+   un revenu déclaré de 95 000.
+ - GLOBAL NOKOUE IMPORT : paiements vers la Côte d'Ivoire et le Cameroun, pays
+   sous surveillance du GAFI. Ses achats au Nigéria ne sont pas signalés.
+ - SOCIETE TOVALOU BATIMENT : 10 300 000 FCFA d'espèces en une journée.
+ - TCHIAKPE Alphonse : un retrait au guichet à 19 h 42, agence fermée.
+ - HOUNTONDJI Sylvain, agriculteur : 640 000 FCFA d'un coup. C'est sa récolte,
+   bordereau joint : une alerte à classer, pas un suspect.
+
+Le 2 décembre (fichiers 5 et 6)
+ - YESSOUFOU Moutiou, quincaillier : deux dépôts, 9 700 000 FCFA au total.
+ - HOUESSOU Romaric, taxi-moto : quatre recharges de moins de 100 000 FCFA en
+   douze minutes, le soir.
+
+Les autres alertes sont de petits écarts ordinaires (une grosse recette, un
+retrait de rentrée). Il y en a aussi dans une vraie caisse : l'agent les classe.
+
+Le fichier 3 contient aussi un dépôt annulé et une remise en euros : ces deux
+lignes sont enregistrées, mais « écartées du profilage ».
+
+Le fichier 8 est un cahier recopié à la main. Six lignes sont refusées, avec le
+motif : date impossible, montant en lettres, montant oublié, bénéficiaire
+oublié, frais de tenue de compte, compte oublié. Une ligne recopiée deux fois
+n'est comptée qu'une fois.
+
+
+À SAVOIR
+--------
+ - Les virements reçus par LOKOSSI ne créent pas d'alerte sur le poste : c'est
+   la sortie de l'argent qui la déclenche. Le graphe « Réseau de comptes » ne
+   fonctionne que sur la base commune.
+ - L'application apprend les habitudes entre le 4e et le 18e mois du compte.
+   C'est pourquoi la caisse est ouverte depuis janvier 2025.
