@@ -46,6 +46,15 @@ create unique index if not exists vigie_alertes_cle_source on public.vigie_alert
 create sequence if not exists public.vigie_alertes_moteur_seq;
 revoke all on sequence public.vigie_alertes_moteur_seq from anon, authenticated;
 
+-- Graphe du réseau de comptes joint à une alerte du moteur, pour le téléphone
+-- (le poste, lui, le recalcule). À part de vigie_alertes : la file, relue
+-- toutes les 20 secondes, reste légère et ne nomme pas les contreparties.
+create table if not exists public.vigie_reseaux (
+  alerte_id  uuid primary key references public.vigie_alertes (id) on delete cascade,
+  graphe     jsonb not null,
+  etabli_le  timestamptz not null default now()
+);
+
 alter table public.vigie_dossiers add column if not exists company_id bigint references public.companies (id) on delete set null;
 
 -- ---------------------------------------------------------------------------
@@ -54,7 +63,8 @@ alter table public.vigie_dossiers add column if not exists company_id bigint ref
 
 alter table public.vigie_membres enable row level security;
 alter table public.vigie_operations enable row level security;
-revoke all on public.vigie_membres, public.vigie_operations from anon, authenticated;
+alter table public.vigie_reseaux enable row level security;
+revoke all on public.vigie_membres, public.vigie_operations, public.vigie_reseaux from anon, authenticated;
 
 -- Leurs règles d'origine laissent lire tout compte connecté, même sans second
 -- facteur. Une règle RESTRICTIVE s'y ajoute (les deux doivent être vraies) :
@@ -359,6 +369,17 @@ begin
        where id = v_existe and motifs is distinct from v_motifs;
       if found then v_completees := v_completees + 1; end if;
     end if;
+    -- Clé absente : poste d'une version antérieure, le graphe connu est gardé.
+    if e ? 'reseau' then
+      select id into v_existe from public.vigie_alertes where cle_source = 'moteur:' || a.account_number;
+      if jsonb_typeof(e -> 'reseau') = 'object' and octet_length((e -> 'reseau')::text) <= 200000 then
+        insert into public.vigie_reseaux as r (alerte_id, graphe) values (v_existe, e -> 'reseau')
+        on conflict (alerte_id) do update set graphe = excluded.graphe, etabli_le = now()
+         where r.graphe is distinct from excluded.graphe;
+      else
+        delete from public.vigie_reseaux where alerte_id = v_existe;
+      end if;
+    end if;
   end loop;
   perform public.vigie__journaliser(v_profil, 'analyse_operations', 'moteur de détection',
     jsonb_build_object('nouvelles', v_nouvelles, 'completees', v_completees));
@@ -366,14 +387,28 @@ begin
 end
 $$;
 
+-- Graphe joint à une alerte, ou null. L'ouverture de l'alerte est déjà
+-- inscrite au journal par vigie_ouvrir_alerte.
+create or replace function public.vigie_reseau(p_alerte uuid)
+returns jsonb
+language plpgsql security definer set search_path = ''
+as $$
+begin
+  perform public.vigie__exiger_role('conformite');
+  return (select r.graphe || jsonb_build_object('etabliLe', r.etabli_le) from public.vigie_reseaux r where r.alerte_id = p_alerte);
+end
+$$;
+
 revoke all on function
   public.vigie__reprendre_alerte(public.aml_alerts), public.vigie__sur_aml_alerte(), public.vigie__ouvrir_client(),
   public.vigie_liste_clients(), public.vigie_client(bigint), public.vigie_pieces(),
-  public.vigie_renouveler_piece(bigint, date, date), public.vigie_export_moteur(), public.vigie_deposer_alertes(jsonb)
+  public.vigie_renouveler_piece(bigint, date, date), public.vigie_export_moteur(), public.vigie_deposer_alertes(jsonb),
+  public.vigie_reseau(uuid)
 from public, anon, authenticated;
 grant execute on function
   public.vigie_liste_clients(), public.vigie_client(bigint), public.vigie_pieces(),
-  public.vigie_renouveler_piece(bigint, date, date), public.vigie_export_moteur(), public.vigie_deposer_alertes(jsonb)
+  public.vigie_renouveler_piece(bigint, date, date), public.vigie_export_moteur(), public.vigie_deposer_alertes(jsonb),
+  public.vigie_reseau(uuid)
 to authenticated;
 
 notify pgrst, 'reload schema';

@@ -458,6 +458,18 @@ export function chargerClient(id: number): Promise<FicheClient> {
   return rpc<FicheClient>("vigie_client", { p_client: id });
 }
 
+/** Réseau de comptes joint à une alerte par le moteur du poste. Le compte
+ * étudié porte l'identifiant « pivot ». */
+export interface GrapheReseau {
+  noeuds: { id: string; nom: string; compte: string | null; role: string }[];
+  liens: { source: string; cible: string; montant: number; le: string; nombre: number }[];
+  etabliLe: string;
+}
+
+export function chargerReseau(alerteId: string): Promise<GrapheReseau | null> {
+  return rpc<GrapheReseau | null>("vigie_reseau", { p_alerte: alerteId });
+}
+
 export interface PieceClient {
   id: number;
   client: string;

@@ -51,7 +51,9 @@ vigie_dossiers validé ──(déclencheur)──> companies + accounts (nouveau
   ou plus en 24 h, ou qui distribuent à 5 personnes ou plus, et au moins deux
   fois plus que leur maximum habituel (M01, M02). Il précise si l'argent
   ressort en 72 h (M04) et si les bénéficiaires le retirent en espèces (M07).
-  Le graphe s'affiche dans l'alerte, sur le poste.
+  Le graphe s'affiche dans l'alerte. Le poste le recalcule à chaque
+  ouverture et le dépose avec l'alerte (`vigie_reseaux`) ; le téléphone lit ce
+  dernier état par `vigie_reseau`, réservée à la conformité.
   Limites : un dépôt d'espèces n'a pas d'émetteur connu et n'est pas compté ;
   les chaînes de plusieurs relais et les circuits fermés ne sont pas
   cherchés ; les fichiers importés sur le poste ne sont pas concernés.

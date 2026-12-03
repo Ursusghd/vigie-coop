@@ -11,7 +11,7 @@
 
 use crate::central::CentralState;
 use crate::profilage::{AlerteProfilView, ClientImporte, ProfilageState, TransactionImportee};
-use crate::reseaux::{self, Nature, Operation, ReseauDetecte, Titulaire};
+use crate::reseaux::{self, Lien, Nature, Noeud, Operation, ReseauDetecte, Titulaire};
 use chrono::NaiveDateTime;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
@@ -57,6 +57,14 @@ struct OperationCentrale {
     pays: Option<String>,
 }
 
+/// Graphe joint à l'alerte : le téléphone n'a pas le moteur et l'affiche tel
+/// quel. Le poste, lui, le recalcule à chaque ouverture.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Graphe {
+    pub noeuds: Vec<Noeud>,
+    pub liens: Vec<Lien>,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct AlerteADeposer {
     pub compte: String,
@@ -65,6 +73,8 @@ pub struct AlerteADeposer {
     pub motifs: Vec<String>,
     pub montant: f64,
     pub fondement: String,
+    /// Toujours transmis, même vide : un réseau qui n'existe plus est retiré.
+    pub reseau: Option<Graphe>,
 }
 
 #[derive(Debug, Default, Serialize)]
@@ -173,6 +183,7 @@ pub fn regrouper(alertes: &[AlerteProfilView], reseaux: &[ReseauDetecte]) -> Vec
             "Indicateurs de risque {} du catalogue, sans obligation légale propre : ils orientent l'analyse de l'agent.",
             r.regles.join(", ")
         );
+        let graphe = Some(Graphe { noeuds: r.noeuds.clone(), liens: r.liens.clone() });
         match a_deposer.iter_mut().find(|a| a.compte == r.compte) {
             Some(a) => {
                 let mut motifs = r.motifs.clone();
@@ -181,6 +192,7 @@ pub fn regrouper(alertes: &[AlerteProfilView], reseaux: &[ReseauDetecte]) -> Vec
                 a.motifs = motifs;
                 a.montant = a.montant.max(r.montant);
                 a.fondement = format!("{fondement} {}", a.fondement);
+                a.reseau = graphe;
                 // Une simple convergence ne masque pas un seuil légal franchi.
                 if r.gravite == "critique" || a.gravite != "critique" {
                     a.gravite = r.gravite.clone();
@@ -194,6 +206,7 @@ pub fn regrouper(alertes: &[AlerteProfilView], reseaux: &[ReseauDetecte]) -> Vec
                 motifs: r.motifs.clone(),
                 montant: r.montant,
                 fondement,
+                reseau: graphe,
             }),
         }
     }
@@ -236,6 +249,7 @@ fn regrouper_profils(alertes: &[AlerteProfilView]) -> Vec<AlerteADeposer> {
                 } else {
                     references.join(" ; ")
                 },
+                reseau: None,
             }
         })
         .collect()
@@ -330,6 +344,7 @@ mod tests {
         assert_eq!(d[0].motifs, ["convergence", "motif a"]);
         assert!(d[0].fondement.contains("M01") && d[0].fondement.contains("art. 4"));
         assert_eq!((d[1].compte.as_str(), d[1].montant), ("2", 7.0));
+        assert!(d.iter().all(|a| a.reseau.is_some()), "le téléphone lit le graphe dans l'alerte");
     }
 
     #[test]

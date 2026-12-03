@@ -577,3 +577,29 @@ button { cursor: pointer; }
 
 textarea.saisie { min-height: 90px; resize: vertical; font-family: inherit; font-size: inherit; }
 select.saisie { font-family: inherit; font-size: inherit; }
+
+/* --- Réseau de comptes --- */
+.reseau__svg { display: block; width: 100%; height: auto; margin: 4px 0 8px; }
+.reseau__svg text { font-family: var(--font); font-size: 11px; font-weight: 500; fill: var(--gray-800); }
+.reseau__svg .reseau__titre { font-weight: 700; fill: var(--gray-500); }
+.reseau__flux {
+  fill: none;
+  stroke: var(--danger-800);
+  stroke-width: 1.5;
+  stroke-opacity: 0.7;
+  stroke-dasharray: 6 5;
+  animation: reseau-flux 900ms linear infinite;
+}
+#reseau-fleche path { fill: var(--danger-800); }
+.reseau__zone { fill: transparent; }
+.reseau__noeud { cursor: pointer; outline: none; }
+.reseau__noeud circle { fill: var(--danger-50); stroke: var(--danger-800); stroke-width: 2; }
+.reseau__noeud--pivot circle { fill: var(--accent-700); stroke: var(--accent-100); stroke-width: 4; }
+.reseau__svg .reseau__noeud--pivot text { font-weight: 700; fill: var(--accent-900); paint-order: stroke; stroke: var(--white); stroke-width: 4px; }
+.reseau__noeud--choisi circle, .reseau__noeud:focus-visible circle { stroke: var(--accent-600); stroke-width: 4; }
+.reseau__svg .reseau__noeud--choisi text { font-weight: 700; fill: var(--accent-900); }
+.reseau__detail { background: var(--accent-50); border-radius: 8px; padding: 10px 12px; font-size: 13px; color: var(--gray-700); }
+.reseau__detail .ligne { border-bottom-color: var(--accent-100); }
+.reseau__mouvements summary { min-height: var(--touche); display: flex; align-items: center; color: var(--accent-700); font-size: 14px; text-decoration: underline; }
+@keyframes reseau-flux { to { stroke-dashoffset: -11; } }
+@media (prefers-reduced-motion: reduce) { .reseau__flux { animation: none; } }

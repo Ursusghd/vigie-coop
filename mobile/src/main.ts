@@ -29,6 +29,7 @@ import {
   connexionCentrale,
   enregistrerConfigCentrale,
   ErreurCentrale,
+  chargerReseau,
   ouvrirAlerteCentrale,
   reglagesCentraleSaisis,
   tracerActe,
@@ -38,6 +39,7 @@ import {
 } from "./central";
 import { definirRetourConnexion, ecranDossiers } from "./dossiers";
 import { blocsClient } from "./clients";
+import { blocReseau, brancherReseau, porteSurUnReseau } from "./reseau";
 import { ecranJournal } from "./journal";
 import { actualiserRegulierement, app, echapper, estEcranCourant, nouvelEcran } from "./ui";
 
@@ -643,6 +645,8 @@ function ecranAlerte(session: Session, alerteId: string, messageLecture = "") {
           <div class="fondement" style="margin-top:12px;">${echapper(alerte.fondement)}</div>
         </div>
 
+        ${session.mode === "central" && porteSurUnReseau(alerte.fondement) ? `<div id="reseau-central"><div class="bloc">Chargement du réseau de comptes…</div></div>` : ""}
+
         ${
           alerte.actionsPrises.length > 0
             ? `<div class="bloc">
@@ -717,6 +721,19 @@ function ecranAlerte(session: Session, alerteId: string, messageLecture = "") {
   });
   app.querySelector("#ouvrir-fiche-analyse")?.addEventListener("click", () => ouvrirFicheAnalyse(session, alerte));
   app.querySelector("#ouvrir-declaration")?.addEventListener("click", () => ouvrirDeclaration(session, alerte));
+
+  const zoneReseau = app.querySelector<HTMLElement>("#reseau-central");
+  if (zoneReseau) {
+    chargerReseau(alerte.id)
+      .then((g) => {
+        if (!estEcranCourant(numero)) return;
+        zoneReseau.innerHTML = blocReseau(g) || `<div class="bloc">Graphe du réseau : lancez « Analyser les opérations » sur un poste à jour.</div>`;
+        if (g) brancherReseau(zoneReseau, g);
+      })
+      .catch((err: unknown) => {
+        if (estEcranCourant(numero)) zoneReseau.innerHTML = `<div class="erreur">${echapper(texteErreur(err))}</div>`;
+      });
+  }
 
   if (session.mode === "central" && alerte.clientId) {
     chargerClient(alerte.clientId)
