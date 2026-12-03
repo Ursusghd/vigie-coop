@@ -14,6 +14,7 @@ Fichiers d'exemple fournis (données entièrement **fictives**) :
 | `docs/exemples/comptes.csv` | 11 comptes (8 personnes physiques, 2 personnes morales, un titulaire avec 2 comptes, un compte fermé) |
 | `docs/exemples/transactions.csv` | 12 transactions entre ces comptes (dont une annulée) |
 | `docs/exemples/transactions_avec_erreurs.csv` | 4 lignes volontairement invalides (voir § 7) |
+| `docs/exemples/export_colonnes_libres.xlsx`, `.json` | Les mêmes 5 opérations dans un format « maison » (titre, colonnes inhabituelles, montants en texte, 1 ligne invalide) : démonstration du choix des colonnes |
 | `docs/exemples/medji_comptes.csv` | 1 compte (MEDJI Constant, `CF-914900`), avec les colonnes facultatives du profilage (ville, profession, activité, revenu mensuel) |
 | `docs/exemples/medji_transactions.csv` | 25 opérations de MEDJI Constant : 15 mois d'historique, puis sept dépôts en espèces le 18/09/2026 (voir § 6.1) |
 
@@ -21,7 +22,7 @@ Fichiers d'exemple fournis (données entièrement **fictives**) :
 
 ## 1. Chaîne d'import en bref
 
-1. Écran **Conformité → Import core banking** (`desktop/src/views/conformite/imports.ts`). Deux emplacements : « Nouveaux comptes » (`accounts`) et « Transactions de la journée » (`transactions`). Le sélecteur accepte `.csv,.xlsx,.xls` (imports.ts:78).
+1. Écran **Conformité → Import core banking** (`desktop/src/views/conformite/imports.ts`). Deux emplacements : « Nouveaux comptes » (`accounts`) et « Transactions de la journée » (`transactions`). Le sélecteur accepte CSV, Excel et JSON.
 2. Le fichier est lu en entier côté interface et envoyé en octets à la commande Tauri `import_core_banking_file` (`desktop/src/import-api.ts:29-36`, `lib.rs:67-75`), avec le nom et le rôle de l'agent connecté.
 3. **Contrôle du rôle** : seul le rôle `conformite` peut importer, sinon erreur `Import réservé aux agents de conformité` (network.rs:191-193).
 4. Lecture du fichier (`parse_import_file`, network.rs:495) → tableau `en-têtes + lignes`.
@@ -31,23 +32,26 @@ Fichiers d'exemple fournis (données entièrement **fictives**) :
 8. Retour à l'écran : lignes lues, créées, mises à jour, rejetées, nombre de liens réseau, au plus **30** erreurs détaillées, puis opérations transmises au profilage, opérations écartées, nouvelles alertes de profil et nouvelles alertes de règles locales (`imports.ts`, `renderResult`).
 9. Journal d'audit : une entrée `import_core_banking` par lot (objet `lot:<batch_id>`), qui reprend ces compteurs. Si le profilage échoue alors que le lot réseau est validé, l'entrée le dit et l'écran affiche une erreur ; réimporter le même fichier est sans risque (§ 5.2).
 
-## 2. Format de fichier
+## 2. Lecture du fichier et choix des colonnes
 
-| Aspect | Règle constatée | Source |
-|---|---|---|
-| Formats acceptés | `.csv`, `.xlsx`, `.xls`, détectés **uniquement par l'extension** du nom de fichier (insensible à la casse). Toute autre extension : `Format non supporté. Utilisez CSV, XLSX ou XLS.` | network.rs:495-506 |
-| Séparateur CSV | Détecté sur la **première ligne** : `;` si elle contient plus de `;` que de `,`, sinon `,`. Tabulation et `|` non gérés. | network.rs:509-515 |
-| Ligne d'en-tête | Obligatoire : la 1re ligne est toujours l'en-tête (CSV et Excel). | network.rs:519-524, 557-563 |
-| Nombre de colonnes | Variable toléré (`flexible(true)`) : une colonne manquante en fin de ligne vaut « vide ». | network.rs:518, 624-629 |
-| Ordre des colonnes | Libre : les colonnes sont retrouvées par leur nom. | network.rs:617-622 |
-| Colonnes en trop | Ignorées. | (aucune lecture) |
-| Espaces | Chaque valeur est rognée (début/fin). | network.rs:572-577, 627 |
-| Encodage CSV | **UTF-8 obligatoire en pratique.** La détection du séparateur tolère tout encodage (`from_utf8_lossy`), mais la lecture des enregistrements passe par `StringRecord`, qui exige de l'UTF-8 valide : un fichier Windows-1252/Latin-1 contenant des accents devrait provoquer `Ligne CSV illisible : …` ou `En-tête CSV illisible : …` et **l'abandon du fichier entier**. | network.rs:509, 519-530 — **À vérifier** par exécution |
-| BOM UTF-8 | Non traité explicitement par le code. Si la bibliothèque `csv` ne le retire pas, la première colonne ne serait pas reconnue (toutes les lignes rejetées pour champ obligatoire absent). **Recommandation : UTF-8 sans BOM.** | **À vérifier** (comportement de la crate `csv` 1.3) |
-| Excel | Seule la **première feuille** est lue ; les lignes entièrement vides sont ignorées. | network.rs:553-568 |
-| Cellules Excel | Texte rogné ; nombres entiers écrits sans décimale (`250000`), nombres décimaux en notation à point (`1500.5`) ; dates converties par `to_string()`. | network.rs:579-597 |
+Code : `desktop/src-tauri/src/import_fichier.rs`. Trois étapes, la troisième seule écrit :
 
-> **Recommandation canevas** : CSV, UTF-8 sans BOM, séparateur `;`, en-têtes canoniques (anglais, tels que dans les exemples), dates au format `AAAA-MM-JJ HH:MM:SS`, montants entiers en XOF sans séparateur.
+1. `analyser_fichier_import` : colonnes du fichier, exemples de valeurs, correspondance proposée ;
+2. `apercu_fichier_import` : tout le fichier est converti avec les colonnes choisies par l'agent ; lignes prêtes, lignes rejetées et motifs ;
+3. `import_core_banking_file` : même conversion, puis enregistrement. La correspondance retenue est inscrite au journal.
+
+| Aspect | Règle |
+|---|---|
+| Formats | `.csv`, `.txt`, `.xlsx`, `.xls`, `.json` (d'après l'extension) |
+| Séparateur CSV | `;`, tabulation, `\|` ou `,` : celui qui découpe le plus les premières lignes |
+| Encodage | UTF-8 (avec ou sans BOM), UTF-16 avec BOM, sinon Windows-1252 |
+| En-têtes | Les lignes de titre au-dessus du tableau sont sautées |
+| Excel | Première feuille non vide ; les cellules de date sont lues comme des dates |
+| JSON | Liste d'objets, objet contenant une seule liste, ou un objet par ligne ; objets imbriqués mis à plat (`client.compte`) |
+| Colonnes | Choisies par l'agent. Les noms des tableaux ci-dessous, et des variantes proches, sont proposés d'office. Une même colonne peut servir deux fois |
+| Mémoire | Le dernier choix est repris pour un fichier aux mêmes en-têtes (noms de colonnes seulement, sur le poste) |
+
+Les références `network.rs:NNN` des sections suivantes datent d'avant ce module ; en cas d'écart, le code fait foi.
 
 ### 2.1 Normalisation des en-têtes
 
@@ -88,7 +92,6 @@ Colonnes **facultatives**, lues uniquement pour le profilage comportemental (la 
 | `activity` | `activite`, `secteur_activite` | Informatif | `Vente de recharges téléphoniques` |
 | `monthly_income` | `revenu_mensuel`, `revenu_mensuel_declare`, `revenu` | Revenu mensuel déclaré, en FCFA entiers (même lecture que les montants, § 4.2). Sert à la catégorie de rattachement. Illisible → ligne rejetée `Revenu mensuel invalide : …` | `95000` |
 
-> Attention : `Clôturé` est normalisé en `cloture`, qui ne contient pas `clos` → le compte est enregistré **actif**. Utiliser `fermé` ou `closed`.
 > L'écran (imports.ts:16-22) n'affiche pas la colonne `status`, qui est pourtant lue.
 
 ### 3.2 Ce que fait chaque ligne valide
@@ -129,45 +132,29 @@ Colonnes **facultatives**, lues uniquement pour le profilage comportemental (la 
 
 Un dépôt ou un retrait en espèces n'a pas de second compte : **renseigner le compte du client à la fois en source et en destination** (c'est ce que fait `medji_transactions.csv`). Une telle ligne ne crée aucun lien réseau (E1 exclut les transferts d'un titulaire vers lui-même ; E2 et E3 exigent deux titulaires distincts).
 
-### 4.2 Montants (`parse_amount`, network.rs:897-913)
+### 4.2 Montants
 
-Algorithme exact :
+Un montant écrit en texte est converti en entier ; la mention du franc CFA est retirée (`convertir_montant`, puis `parse_amount`, qui documente les cas ambigus).
 
-1. suppression de tous les blancs (espaces, insécables, tabulations) ;
-2. **suppression de tous les points `.`** (considérés comme séparateurs de milliers) ;
-3. remplacement de la virgule `,` par un point (virgule = séparateur décimal) ;
-4. conversion en nombre ; échec → `Montant invalide : <valeur>` ;
-5. montant `<= 0` → `Le montant doit être strictement positif` ;
-6. arrondi à l'entier le plus proche (stocké en `INTEGER`, `CHECK (amount > 0)`, schema:74).
-
-| Valeur saisie | Résultat |
+| Valeur | Résultat |
 |---|---|
-| `250000` | 250 000 |
-| `1 250 000` | 1 250 000 |
-| `1.250.000` | 1 250 000 |
-| `1500,50` | 1 501 (arrondi) |
-| `1,500,000` | rejet `Montant invalide : 1,500,000` |
-| `1500.50` | **150 050 — piège** (le point est supprimé) |
-| `150000 FCFA` | rejet `Montant invalide : 150000 FCFA` |
-| `-15000` ou `0` | rejet `Le montant doit être strictement positif` |
-
-> **Piège Excel** : une cellule numérique décimale (ex. `1500.5`) est convertie en texte `1500.5` (network.rs:583-588) puis le point est supprimé → **15 005**. Les montants XOF doivent être des entiers.
-> Cas limites non testés (**À vérifier**) : `NaN` donnerait 0 puis un rejet SQLite `CHECK constraint failed` ; `1e6` serait accepté comme 1 000 000.
+| `1 250 000`, `1.250.000`, `1,250,000`, `1 250 000 FCFA` | 1 250 000 |
+| `1500,50`, `1500.50` | 1 501 (arrondi) |
+| `1.500` | 1 500 (trois chiffres après un séparateur unique : milliers) |
+| `1500 EUR`, `abc` | ligne rejetée, `Montant invalide : …` |
+| `-15000`, `0` | ligne rejetée, `Le montant doit être strictement positif` |
 
 ### 4.3 Comptes inconnus : création automatique, pas de rejet
 
 Si un numéro de compte source ou destination n'existe pas, **la ligne n'est pas rejetée** : `ensure_account` (network.rs:951-990) crée silencieusement un titulaire fictif `Titulaire inconnu <numéro>` (identifiant `UNKNOWN-<numéro>`, personne physique) et un compte actif ouvert à la date du jour. Un import ultérieur des comptes rattache ensuite ce compte au vrai titulaire (mise à jour du compte), mais le titulaire `Titulaire inconnu …` reste dans la base. La clé étrangère `transactions → accounts` (schema:72-73) ne peut donc pas échouer pour un compte absent.
 
-### 4.4 Dates des transactions
+### 4.4 Dates
 
-Le code n'analyse pas la date. Elle est utilisée ensuite par la projection réseau (`migrations/003_refresh_network_edges.sql`) :
+Toutes les dates sont converties en `AAAA-MM-JJ`, suivies de `HH:MM:SS` si l'heure est connue (dans la même colonne ou dans une colonne « Heure »). Sont lus : `2026-09-18T09:20:00Z`, `18/09/2026 10h05`, `18-09-26`, `20260918`, `18 septembre 2026`, les dates Excel, les horodatages Unix.
 
-- filtre des 90 derniers jours par **comparaison de chaînes** : `occurred_at >= datetime('now', '-90 days')` (003:173, 197-198, 223-224), où `datetime()` produit `AAAA-MM-JJ HH:MM:SS` ;
-- fenêtre de 48 h par `julianday(...)` (003:199, 225), qui ne comprend que les formats ISO.
+`03/04/2026` est lu jour/mois, sauf si la colonne contient une date impossible dans ce sens et aucune dans l'autre : elle est alors lue mois/jour, et l'aperçu le signale. Une date non comprise fait rejeter la ligne. Le décalage horaire éventuel (`+01:00`) n'est pas appliqué.
 
-Conséquences : une date `16/10/2026` est **acceptée à l'import** mais la transaction n'alimentera jamais correctement les liens E1/E2/E3 (comparaison texte faussée, `julianday` = NULL). Seul le format `AAAA-MM-JJ HH:MM:SS` (ou `AAAA-MM-JJTHH:MM:SS`) est fiable. Les dates des exemples (octobre 2026) sortiront de la fenêtre de 90 jours vers mi-janvier 2027.
-
-Pour Excel, une cellule de type date est convertie par `to_string()` (network.rs:592) : la représentation obtenue n'est pas garantie ISO — **À vérifier** (calamine 0.24) ; saisir les dates comme **texte** au format ISO.
+Les liens réseau E1 à E3 ne portent que sur les 90 derniers jours.
 
 ---
 
@@ -244,7 +231,7 @@ Les numéros (`CF-9000xx`, `CF-914900`), NPI (`99900000xx`) et RCCM (`RCCM-FICTI
 | Ligne | Référence | Défaut introduit | Message attendu |
 |---|---|---|---|
 | 2 | `VCF-ERR-0001` | montant `-15000` | `Le montant doit être strictement positif` |
-| 3 | `VCF-ERR-0002` | montant `150000 FCFA` (unité dans la cellule) | `Montant invalide : 150000 FCFA` |
+| 3 | `VCF-ERR-0002` | montant `cent mille` (texte non numérique) | `Montant invalide : cent mille` |
 | 4 | *(vide)* | référence absente | `Champ obligatoire absent : reference` |
 | 5 | `VCF-ERR-0004` | date d'opération vide | `Champ obligatoire absent : date_operation` |
 

@@ -1,9 +1,7 @@
-use calamine::{Data, Reader, Xls, Xlsx};
+use crate::import_fichier::{convertir, Correspondance, LotConverti};
 use chrono::Utc;
-use csv::StringRecord;
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::Serialize;
-use std::io::Cursor;
 use std::path::Path;
 use std::sync::Mutex;
 use uuid::Uuid;
@@ -106,7 +104,7 @@ pub struct CoreImportActor {
     pub role: String,
 }
 
-#[derive(Debug, serde::Deserialize)]
+#[derive(Debug, Clone, Copy, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum CoreImportKind {
     Accounts,
@@ -133,6 +131,8 @@ pub struct CoreImportResult {
     pub rejected_rows: usize,
     pub projection_edge_count: usize,
     pub errors: Vec<CoreImportErrorView>,
+    /// Colonnes du fichier retenues pour chaque information (journal d'audit).
+    pub correspondance: String,
     /// Opérations versées au profilage comportemental par la passerelle
     /// (passerelle_profilage.rs). Renseigné par la commande Tauri, 0 ici :
     /// ce module ne connaît pas le profilage.
@@ -253,6 +253,7 @@ impl NetworkState {
         kind: CoreImportKind,
         file_name: &str,
         bytes: &[u8],
+        correspondance: Option<&Correspondance>,
     ) -> Result<CoreImportResult, String> {
         if actor.role != "conformite" {
             return Err("Import réservé aux agents de conformité".to_string());
@@ -261,7 +262,7 @@ impl NetworkState {
             .connection
             .lock()
             .map_err(|_| "La base réseau est indisponible".to_string())?;
-        import_core_file(&mut connection, actor, kind, file_name, bytes)
+        import_core_file(&mut connection, actor, kind, file_name, bytes, correspondance)
     }
 }
 
@@ -459,12 +460,6 @@ fn relation_label(code: &str) -> &'static str {
 }
 
 #[derive(Debug)]
-struct ParsedSheet {
-    headers: Vec<String>,
-    rows: Vec<Vec<String>>,
-}
-
-#[derive(Debug)]
 struct ImportCounters {
     total_rows: usize,
     inserted_rows: usize,
@@ -479,8 +474,9 @@ fn import_core_file(
     kind: CoreImportKind,
     file_name: &str,
     bytes: &[u8],
+    correspondance: Option<&Correspondance>,
 ) -> Result<CoreImportResult, String> {
-    let sheet = parse_import_file(file_name, bytes)?;
+    let sheet = convertir(kind, file_name, bytes, correspondance)?;
     let batch_id = format!("batch_{}", Uuid::new_v4().simple());
     let file_type = match kind {
         CoreImportKind::Accounts => "accounts",
@@ -555,12 +551,13 @@ fn import_core_file(
         batch_id,
         file_name: file_name.to_string(),
         file_type: file_type.to_string(),
-        total_rows: sheet.rows.len(),
+        total_rows: sheet.lignes.len(),
         inserted_rows: counters.inserted_rows,
         updated_rows: counters.updated_rows,
         rejected_rows,
         projection_edge_count,
         errors,
+        correspondance: sheet.description,
         profilage_transactions_transmises: 0,
         profilage_transactions_ecartees: 0,
         alertes_profilage: 0,
@@ -612,111 +609,7 @@ fn comptes_des_operations(
     Ok(comptes)
 }
 
-fn parse_import_file(file_name: &str, bytes: &[u8]) -> Result<ParsedSheet, String> {
-    let lower_name = file_name.to_lowercase();
-    if lower_name.ends_with(".csv") {
-        parse_csv(bytes)
-    } else if lower_name.ends_with(".xlsx") {
-        parse_xlsx(bytes)
-    } else if lower_name.ends_with(".xls") {
-        parse_xls(bytes)
-    } else {
-        Err("Format non supporté. Utilisez CSV, XLSX ou XLS.".to_string())
-    }
-}
-
-fn parse_csv(bytes: &[u8]) -> Result<ParsedSheet, String> {
-    let sample = String::from_utf8_lossy(bytes);
-    let first_line = sample.lines().next().unwrap_or_default();
-    let delimiter = if first_line.matches(';').count() > first_line.matches(',').count() {
-        b';'
-    } else {
-        b','
-    };
-    let mut reader = csv::ReaderBuilder::new()
-        .delimiter(delimiter)
-        .flexible(true)
-        .from_reader(bytes);
-    let headers = reader
-        .headers()
-        .map_err(|error| format!("En-tête CSV illisible : {error}"))?
-        .iter()
-        .map(normalize_header)
-        .collect::<Vec<_>>();
-    let mut rows = Vec::new();
-    for record in reader.records() {
-        let record = record.map_err(|error| format!("Ligne CSV illisible : {error}"))?;
-        rows.push(record_to_vec(&record));
-    }
-    Ok(ParsedSheet { headers, rows })
-}
-
-fn parse_xlsx(bytes: &[u8]) -> Result<ParsedSheet, String> {
-    let cursor = Cursor::new(bytes.to_vec());
-    let mut workbook =
-        Xlsx::new(cursor).map_err(|error| format!("Fichier XLSX illisible : {error}"))?;
-    workbook_to_sheet(&mut workbook)
-}
-
-fn parse_xls(bytes: &[u8]) -> Result<ParsedSheet, String> {
-    let cursor = Cursor::new(bytes.to_vec());
-    let mut workbook =
-        Xls::new(cursor).map_err(|error| format!("Fichier XLS illisible : {error}"))?;
-    workbook_to_sheet(&mut workbook)
-}
-
-fn workbook_to_sheet<R, RS>(workbook: &mut R) -> Result<ParsedSheet, String>
-where
-    R: Reader<RS>,
-    RS: std::io::Read + std::io::Seek,
-{
-    let range = workbook
-        .worksheet_range_at(0)
-        .ok_or_else(|| "Le fichier Excel ne contient aucune feuille".to_string())?
-        .map_err(|error| format!("Feuille Excel illisible : {error:?}"))?;
-    let mut rows = range.rows();
-    let headers = rows
-        .next()
-        .ok_or_else(|| "Le fichier ne contient aucune ligne d'en-tête".to_string())?
-        .iter()
-        .map(cell_to_string)
-        .map(|value| normalize_header(&value))
-        .collect::<Vec<_>>();
-    let rows = rows
-        .map(|row| row.iter().map(cell_to_string).collect::<Vec<_>>())
-        .filter(|row| row.iter().any(|value| !value.trim().is_empty()))
-        .collect::<Vec<_>>();
-    Ok(ParsedSheet { headers, rows })
-}
-
-fn record_to_vec(record: &StringRecord) -> Vec<String> {
-    record
-        .iter()
-        .map(|value| value.trim().to_string())
-        .collect()
-}
-
-fn cell_to_string(cell: &Data) -> String {
-    match cell {
-        Data::Empty => String::new(),
-        Data::String(value) => value.trim().to_string(),
-        Data::Float(value) => {
-            if value.fract() == 0.0 {
-                format!("{value:.0}")
-            } else {
-                value.to_string()
-            }
-        }
-        Data::Int(value) => value.to_string(),
-        Data::Bool(value) => value.to_string(),
-        Data::DateTime(value) => value.to_string(),
-        Data::DateTimeIso(value) => value.to_string(),
-        Data::DurationIso(value) => value.to_string(),
-        Data::Error(value) => format!("{value:?}"),
-    }
-}
-
-fn normalize_header(value: &str) -> String {
+pub(crate) fn normalize_header(value: &str) -> String {
     value
         .trim()
         .to_lowercase()
@@ -757,13 +650,9 @@ fn required_value(row: &[String], index: Option<usize>, label: &str) -> Result<S
     }
 }
 
-fn raw_row(row: &[String]) -> String {
-    row.join(" | ")
-}
-
-fn import_accounts(connection: &Connection, sheet: &ParsedSheet) -> Result<ImportCounters, String> {
+fn import_accounts(connection: &Connection, sheet: &LotConverti) -> Result<ImportCounters, String> {
     let account_idx = header_index(
-        &sheet.headers,
+        &sheet.en_tetes,
         &[
             "account_number",
             "numero_compte",
@@ -773,7 +662,7 @@ fn import_accounts(connection: &Connection, sheet: &ParsedSheet) -> Result<Impor
         ],
     );
     let owner_id_idx = header_index(
-        &sheet.headers,
+        &sheet.en_tetes,
         &[
             "owner_identifier",
             "identifiant_client",
@@ -784,7 +673,7 @@ fn import_accounts(connection: &Connection, sheet: &ParsedSheet) -> Result<Impor
         ],
     );
     let owner_name_idx = header_index(
-        &sheet.headers,
+        &sheet.en_tetes,
         &[
             "owner_name",
             "nom_client",
@@ -794,7 +683,7 @@ fn import_accounts(connection: &Connection, sheet: &ParsedSheet) -> Result<Impor
         ],
     );
     let party_type_idx = header_index(
-        &sheet.headers,
+        &sheet.en_tetes,
         &[
             "party_type",
             "type_client",
@@ -803,31 +692,31 @@ fn import_accounts(connection: &Connection, sheet: &ParsedSheet) -> Result<Impor
         ],
     );
     let opened_at_idx = header_index(
-        &sheet.headers,
+        &sheet.en_tetes,
         &["opened_at", "date_ouverture", "ouverture"],
     );
-    let status_idx = header_index(&sheet.headers, &["status", "statut"]);
+    let status_idx = header_index(&sheet.en_tetes, &["status", "statut"]);
     // Colonnes facultatives, lues pour le seul profilage comportemental (la
     // base réseau ne les conserve pas) : voir docs/IMPORT_CORE_BANKING.md § 3.
-    let city_idx = header_index(&sheet.headers, &["city", "ville", "ville_domicile", "localite"]);
-    let profession_idx = header_index(&sheet.headers, &["profession", "metier"]);
-    let activity_idx = header_index(&sheet.headers, &["activity", "activite", "secteur_activite"]);
+    let city_idx = header_index(&sheet.en_tetes, &["city", "ville", "ville_domicile", "localite"]);
+    let profession_idx = header_index(&sheet.en_tetes, &["profession", "metier"]);
+    let activity_idx = header_index(&sheet.en_tetes, &["activity", "activite", "secteur_activite"]);
     let income_idx = header_index(
-        &sheet.headers,
+        &sheet.en_tetes,
         &["monthly_income", "revenu_mensuel", "revenu_mensuel_declare", "revenu"],
     );
 
     let mut counters = ImportCounters {
-        total_rows: sheet.rows.len(),
+        total_rows: sheet.lignes.len(),
         inserted_rows: 0,
         updated_rows: 0,
         errors: Vec::new(),
         lot: LotImporte::default(),
     };
 
-    for (offset, row) in sheet.rows.iter().enumerate() {
-        let row_number = offset + 2;
+    for ligne in &sheet.lignes {
         let result = (|| {
+            let row = ligne.valeurs.as_ref().map_err(Clone::clone)?;
             let account_number = required_value(row, account_idx, "numero_compte")?;
             let owner_identifier =
                 required_value(row, owner_id_idx, "identifiant_client / NPI / RCCM")?;
@@ -895,9 +784,9 @@ fn import_accounts(connection: &Connection, sheet: &ParsedSheet) -> Result<Impor
                 counters.lot.comptes.push(compte);
             }
             Err(message) => counters.errors.push(CoreImportErrorView {
-                row_number,
+                row_number: ligne.numero,
                 message,
-                raw_row: raw_row(row),
+                raw_row: ligne.brute.clone(),
             }),
         }
     }
@@ -907,14 +796,14 @@ fn import_accounts(connection: &Connection, sheet: &ParsedSheet) -> Result<Impor
 
 fn import_transactions(
     connection: &Connection,
-    sheet: &ParsedSheet,
+    sheet: &LotConverti,
 ) -> Result<ImportCounters, String> {
     let reference_idx = header_index(
-        &sheet.headers,
+        &sheet.en_tetes,
         &["reference", "ref", "id_transaction", "transaction_id"],
     );
     let source_idx = header_index(
-        &sheet.headers,
+        &sheet.en_tetes,
         &[
             "source_account_number",
             "compte_source",
@@ -924,7 +813,7 @@ fn import_transactions(
         ],
     );
     let destination_idx = header_index(
-        &sheet.headers,
+        &sheet.en_tetes,
         &[
             "destination_account_number",
             "compte_destination",
@@ -933,37 +822,37 @@ fn import_transactions(
             "beneficiaire_compte",
         ],
     );
-    let amount_idx = header_index(&sheet.headers, &["amount", "montant", "somme"]);
-    let currency_idx = header_index(&sheet.headers, &["currency", "devise"]);
+    let amount_idx = header_index(&sheet.en_tetes, &["amount", "montant", "somme"]);
+    let currency_idx = header_index(&sheet.en_tetes, &["currency", "devise"]);
     let occurred_at_idx = header_index(
-        &sheet.headers,
+        &sheet.en_tetes,
         &["occurred_at", "date_operation", "date_transaction", "date"],
     );
-    let status_idx = header_index(&sheet.headers, &["status", "statut"]);
+    let status_idx = header_index(&sheet.en_tetes, &["status", "statut"]);
     // Colonnes facultatives, lues pour le seul profilage comportemental (la
     // base réseau ne les conserve pas) : voir docs/IMPORT_CORE_BANKING.md § 4.
     let operation_type_idx = header_index(
-        &sheet.headers,
+        &sheet.en_tetes,
         &["operation_type", "type_operation", "nature_operation", "type_op"],
     );
-    let channel_idx = header_index(&sheet.headers, &["channel", "canal"]);
-    let city_idx = header_index(&sheet.headers, &["city", "ville", "lieu_operation"]);
+    let channel_idx = header_index(&sheet.en_tetes, &["channel", "canal"]);
+    let city_idx = header_index(&sheet.en_tetes, &["city", "ville", "lieu_operation"]);
     let country_idx = header_index(
-        &sheet.headers,
+        &sheet.en_tetes,
         &["counterparty_country", "pays_contrepartie", "pays_beneficiaire"],
     );
 
     let mut counters = ImportCounters {
-        total_rows: sheet.rows.len(),
+        total_rows: sheet.lignes.len(),
         inserted_rows: 0,
         updated_rows: 0,
         errors: Vec::new(),
         lot: LotImporte::default(),
     };
 
-    for (offset, row) in sheet.rows.iter().enumerate() {
-        let row_number = offset + 2;
+    for ligne in &sheet.lignes {
         let result = (|| {
+            let row = ligne.valeurs.as_ref().map_err(Clone::clone)?;
             let reference = required_value(row, reference_idx, "reference")?;
             let source_account = required_value(row, source_idx, "compte_source")?;
             let destination_account = required_value(row, destination_idx, "compte_destination")?;
@@ -1041,9 +930,9 @@ fn import_transactions(
                 counters.lot.operations.push(operation);
             }
             Err(message) => counters.errors.push(CoreImportErrorView {
-                row_number,
+                row_number: ligne.numero,
                 message,
-                raw_row: raw_row(row),
+                raw_row: ligne.brute.clone(),
             }),
         }
     }
@@ -1051,12 +940,13 @@ fn import_transactions(
     Ok(counters)
 }
 
-fn normalize_party_type(value: &str) -> &'static str {
+pub(crate) fn normalize_party_type(value: &str) -> &'static str {
     let normalized = normalize_header(value);
     if normalized.contains("morale")
         || normalized.contains("societe")
         || normalized.contains("entreprise")
         || normalized.contains("legal")
+        || normalized == "pm"
     {
         "legal_entity"
     } else {
@@ -1068,15 +958,15 @@ fn normalize_party_type(value: &str) -> &'static str {
 /// (la passerelle retient alors un virement, seul sens connu du canevas
 /// historique). Valeur non reconnue : la ligne est rejetée plutôt que
 /// devinée, car un dépôt lu comme un virement échapperait au seuil espèces.
-fn normalize_operation_type(value: &str) -> Result<Option<&'static str>, String> {
+pub(crate) fn normalize_operation_type(value: &str) -> Result<Option<&'static str>, String> {
     let normalized = normalize_header(value);
     if normalized.is_empty() {
         Ok(None)
-    } else if normalized.contains("depot") || normalized.contains("versement") {
+    } else if normalized.contains("depot") || normalized.contains("versement") || normalized.contains("deposit") {
         Ok(Some("depot"))
-    } else if normalized.contains("retrait") {
+    } else if normalized.contains("retrait") || normalized.contains("withdraw") {
         Ok(Some("retrait"))
-    } else if normalized.contains("virement") || normalized.contains("transfert") {
+    } else if normalized.contains("virement") || normalized.contains("transfer") {
         Ok(Some("virement"))
     } else {
         Err(format!(
@@ -1086,7 +976,7 @@ fn normalize_operation_type(value: &str) -> Result<Option<&'static str>, String>
 }
 
 /// Canal de l'opération pour le profilage, même logique que le type.
-fn normalize_channel(value: &str) -> Result<Option<&'static str>, String> {
+pub(crate) fn normalize_channel(value: &str) -> Result<Option<&'static str>, String> {
     let normalized = normalize_header(value);
     if normalized.is_empty() {
         Ok(None)
@@ -1101,18 +991,18 @@ fn normalize_channel(value: &str) -> Result<Option<&'static str>, String> {
     }
 }
 
-fn normalize_account_status(value: &str) -> &'static str {
+pub(crate) fn normalize_account_status(value: &str) -> &'static str {
     let normalized = normalize_header(value);
-    if normalized.contains("clos") || normalized.contains("ferme") || normalized == "closed" {
+    if normalized.contains("clos") || normalized.contains("clotur") || normalized.contains("ferme") || normalized == "closed" {
         "closed"
     } else {
         "active"
     }
 }
 
-fn normalize_transaction_status(value: &str) -> &'static str {
+pub(crate) fn normalize_transaction_status(value: &str) -> &'static str {
     let normalized = normalize_header(value);
-    if normalized.contains("annul") || normalized.contains("revers") {
+    if normalized.contains("annul") || normalized.contains("revers") || normalized.contains("extourn") {
         "reversed"
     } else {
         "posted"
@@ -1153,7 +1043,7 @@ const MONTANT_MAXIMAL: u64 = 1_000_000_000_000_000;
 /// Le calcul se fait en entiers (pas de `f64`), ce qui exclut d'office NaN et
 /// l'infini. Arrondi à l'unité la plus proche, demi vers le haut. Un montant
 /// nul après arrondi est rejeté comme un montant négatif.
-fn parse_amount(value: &str) -> Result<i64, String> {
+pub(crate) fn parse_amount(value: &str) -> Result<i64, String> {
     let invalid = || format!("Montant invalide : {value}");
     let too_large = || format!("Montant trop élevé (maximum 10^15) : {value}");
 

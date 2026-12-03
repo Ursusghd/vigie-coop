@@ -51,9 +51,10 @@ const LONGUEUR_MIN_MOT_DE_PASSE: usize = 12;
 /// Comptes de démonstration, créés uniquement si les données de démo sont
 /// actives (`VIGIE_DONNEES_DEMO`, README §16). Mot de passe documenté dans
 /// `desktop/IDENTIFIANTS_DEMO.md`.
-const COMPTES_DEMO: [(&str, &str, Role); 2] = [
+const COMPTES_DEMO: [(&str, &str, Role); 3] = [
     ("front.dantokpa", "AHOUANSOU Rachidatou", Role::Front),
     ("conformite.dantokpa", "KOSSOU A.", Role::Conformite),
+    ("superadmin.dantokpa", "Superadmin de démonstration", Role::Superadmin),
 ];
 /// Rattachement fictif des comptes de démo ; la Coopec est celle des
 /// données de démonstration (`005_identity_matching_seed.sql`).
@@ -69,6 +70,10 @@ const MOT_DE_PASSE_DEMO: &str = "demo";
 pub enum Role {
     Front,
     Conformite,
+    /// Lit le journal des actions, et rien d'autre : ni clients, ni alertes.
+    /// Celui qui contrôle n'agit pas, et ceux qui agissent ne lisent pas le
+    /// journal.
+    Superadmin,
 }
 
 impl Role {
@@ -76,6 +81,7 @@ impl Role {
         match valeur {
             "front" => Ok(Role::Front),
             "conformite" => Ok(Role::Conformite),
+            "superadmin" => Ok(Role::Superadmin),
             autre => Err(format!("Rôle inconnu en base : {autre}")),
         }
     }
@@ -84,6 +90,7 @@ impl Role {
         match self {
             Role::Front => "front",
             Role::Conformite => "conformite",
+            Role::Superadmin => "superadmin",
         }
     }
 }
@@ -160,6 +167,7 @@ impl AuthState {
     fn initialiser(connection: Connection, donnees_demo: bool) -> Result<Self, String> {
         connection.execute_batch(SCHEMA).map_err(db_error)?;
         ajouter_colonnes_rattachement(&connection)?;
+        admettre_superadmin(&connection)?;
         if donnees_demo {
             for (identifiant, nom, role) in COMPTES_DEMO {
                 let existe: bool = connection
@@ -325,8 +333,20 @@ impl AuthState {
         self.exiger(&[Role::Conformite])
     }
 
-    pub fn exiger_connecte(&self) -> Result<Acteur, String> {
+    /// Agents qui traitent des dossiers : le superadmin en est exclu.
+    pub fn exiger_agent(&self) -> Result<Acteur, String> {
         self.exiger(&[Role::Front, Role::Conformite])
+    }
+
+    /// Lecture du journal des actions.
+    pub fn exiger_superadmin(&self) -> Result<Acteur, String> {
+        self.exiger(&[Role::Superadmin])
+    }
+
+    /// Toute session ouverte. À réserver à ce qui ne montre aucune donnée de
+    /// client : connexion, verrouillage, état des listes.
+    pub fn exiger_connecte(&self) -> Result<Acteur, String> {
+        self.exiger(&[Role::Front, Role::Conformite, Role::Superadmin])
     }
 
     pub fn comptes_existent(&self) -> Result<bool, String> {
@@ -485,6 +505,31 @@ fn ajouter_colonnes_rattachement(connection: &Connection) -> Result<(), String> 
     Ok(())
 }
 
+/// Les bases créées avant le rôle superadmin le refusent par une contrainte,
+/// que SQLite ne sait pas modifier : la table est recopiée, comptes compris.
+fn admettre_superadmin(connection: &Connection) -> Result<(), String> {
+    let definition: String = connection
+        .query_row("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'comptes'", [], |row| row.get(0))
+        .map_err(db_error)?;
+    if definition.contains("'superadmin'") {
+        return Ok(());
+    }
+    let nouvelle = definition.replace("'conformite')", "'conformite', 'superadmin')");
+    if nouvelle == definition {
+        return Err("Base des comptes : contrainte de rôle inattendue".to_string());
+    }
+    let transaction = connection.unchecked_transaction().map_err(db_error)?;
+    transaction
+        .execute_batch(&format!(
+            "ALTER TABLE comptes RENAME TO comptes_anciens;
+             {nouvelle};
+             INSERT INTO comptes SELECT * FROM comptes_anciens;
+             DROP TABLE comptes_anciens;"
+        ))
+        .map_err(db_error)?;
+    transaction.commit().map_err(db_error)
+}
+
 fn calculer_empreinte(mot_de_passe: &str) -> Result<String, String> {
     let mut sel = [0u8; LONGUEUR_SEL];
     SystemRandom::new()
@@ -609,6 +654,38 @@ mod tests {
         etat.se_connecter("front.dantokpa", "demo").unwrap();
         assert!(etat.exiger_connecte().is_ok());
         assert!(etat.exiger_conformite().is_err());
+    }
+
+    #[test]
+    fn le_superadmin_lit_le_journal_et_rien_dautre() {
+        let etat = etat_demo();
+        etat.se_connecter("superadmin.dantokpa", "demo").unwrap();
+        assert!(etat.exiger_superadmin().is_ok());
+        assert!(etat.exiger_connecte().is_ok());
+        assert!(etat.exiger_conformite().is_err());
+        assert!(etat.exiger_agent().is_err());
+        assert!(etat.exiger_en_fond().is_err());
+        for autre in ["conformite.dantokpa", "front.dantokpa"] {
+            etat.se_connecter(autre, "demo").unwrap();
+            assert!(etat.exiger_superadmin().is_err(), "{autre}");
+        }
+    }
+
+    #[test]
+    fn une_base_creee_avant_le_superadmin_est_migree_une_seule_fois() {
+        let connection = Connection::open_in_memory().unwrap();
+        connection.execute_batch(&SCHEMA.replace(", 'superadmin'", "")).unwrap();
+        connection
+            .execute(
+                "INSERT INTO comptes (identifiant, nom, role, empreinte) VALUES ('agent', 'AGENT', 'conformite', ?1)",
+                params![calculer_empreinte("secret").unwrap()],
+            )
+            .unwrap();
+        let etat = AuthState::initialiser(connection, true).unwrap();
+        assert!(etat.se_connecter("agent", "secret").is_ok());
+        assert_eq!(etat.se_connecter("superadmin.dantokpa", "demo").unwrap().role, Role::Superadmin);
+        let connection = etat.connection.into_inner().unwrap();
+        assert!(AuthState::initialiser(connection, true).unwrap().se_connecter("agent", "secret").is_ok());
     }
 
     #[test]

@@ -23,13 +23,18 @@ create table if not exists public.vigie_profils (
   id          uuid primary key references auth.users (id) on delete cascade,
   identifiant text not null unique,
   nom         text not null,
-  role        text not null check (role in ('front', 'conformite')),
+  role        text not null check (role in ('front', 'conformite', 'superadmin')),
   reseau      text not null default 'Réseau de démonstration',
   coopec      text not null default 'Coopec de démonstration',
   agence      text not null,
   actif       boolean not null default true,
   cree_le     timestamptz not null default now()
 );
+
+-- Base créée avant le rôle superadmin (lecture du journal, rien d'autre).
+alter table public.vigie_profils drop constraint if exists vigie_profils_role_check;
+alter table public.vigie_profils add constraint vigie_profils_role_check
+  check (role in ('front', 'conformite', 'superadmin'));
 
 create table if not exists public.vigie_alertes (
   id                    uuid primary key default gen_random_uuid(),
@@ -198,18 +203,19 @@ create policy vigie_dossiers_lecture on public.vigie_dossiers
     )
   );
 
--- Journal : la conformité lit tout, chacun lit ses propres actes.
+-- Journal : le superadmin seul. Ceux dont les actes sont tracés ne le lisent
+-- pas, pas même leurs propres lignes.
 drop policy if exists vigie_journal_lecture on public.vigie_journal;
 create policy vigie_journal_lecture on public.vigie_journal
   for select to authenticated
-  using ((select public.vigie_aal2())
-         and ((select public.vigie_role()) = 'conformite' or auteur_id = (select auth.uid())));
+  using ((select public.vigie_aal2()) and (select public.vigie_role()) = 'superadmin');
 
 -- ---------------------------------------------------------------------------
 -- 3. Fonctions internes
 -- ---------------------------------------------------------------------------
 
--- Profil du compte connecté, ou erreur si le rôle attendu n'est pas le sien.
+-- Profil du compte connecté, ou erreur si le rôle attendu n'est pas le sien
+-- (null : tout rôle).
 create or replace function public.vigie__exiger_role(p_role text)
 returns public.vigie_profils
 language plpgsql stable security definer set search_path = ''
@@ -224,7 +230,7 @@ begin
   if not public.vigie_aal2() then
     raise exception 'Double authentification requise.' using errcode = '42501';
   end if;
-  if v.role <> p_role then
+  if p_role is not null and v.role <> p_role then
     raise exception 'Action réservée au rôle « % ».', p_role using errcode = '42501';
   end if;
   return v;
@@ -429,6 +435,95 @@ end
 $$;
 
 -- ---------------------------------------------------------------------------
+-- Journal des actions : inscription par les applications, lecture
+-- ---------------------------------------------------------------------------
+
+-- Actes que seul le téléphone ou le poste connaît : connexion, déconnexion,
+-- import d'un fichier, export d'un document… L'auteur est toujours le compte
+-- connecté. `p_identifiant` est celui au nom duquel l'application a inscrit
+-- l'acte : s'il diffère (changement de session entre-temps), l'acte est refusé
+-- plutôt qu'attribué à une autre personne. `origine` distingue ces actes
+-- déclarés par une application de ceux que la base a constatés elle-même.
+create or replace function public.vigie_tracer(
+  p_identifiant text, p_type text, p_objet text, p_detail text, p_origine text)
+returns void
+language plpgsql security definer set search_path = ''
+as $$
+declare
+  v_profil public.vigie_profils := public.vigie__exiger_role(null);
+begin
+  if v_profil.identifiant is distinct from p_identifiant then
+    raise exception 'Acte d''un autre compte.' using errcode = '42501';
+  end if;
+  if p_origine is null or p_origine not in ('poste', 'telephone')
+     or p_type is null or p_type !~ '^[a-z0-9_]{3,60}$' then
+    raise exception 'Acte mal formé.' using errcode = '22023';
+  end if;
+  perform public.vigie__journaliser(v_profil, p_type, left(coalesce(p_objet, ''), 300),
+    jsonb_build_object('origine', p_origine, 'texte', left(coalesce(p_detail, ''), 2000)));
+end
+$$;
+
+-- Lecture par pages, du plus récent au plus ancien. La page suivante se
+-- demande avec l'horodatage et l'identifiant de la dernière ligne reçue.
+create or replace function public.vigie_lire_journal(
+  p_avant timestamptz default null, p_avant_id uuid default null, p_limite integer default 100,
+  p_auteur text default null, p_type text default null, p_texte text default null,
+  p_du date default null, p_au date default null)
+returns jsonb
+language plpgsql security definer set search_path = ''
+as $$
+declare
+  v_profil public.vigie_profils := public.vigie__exiger_role('superadmin');
+  v_limite integer := least(greatest(coalesce(p_limite, 100), 1), 500);
+  v_texte text := nullif(btrim(p_texte), '');
+  v_total bigint;
+  v_lignes jsonb;
+begin
+  -- Lire le journal est aussi un acte ; une ligne par séance de lecture.
+  if p_avant is null and not exists (
+    select 1 from public.vigie_journal j
+     where j.auteur_id = v_profil.id and j.type = 'journal_consulte'
+       and j.horodatage > now() - interval '10 minutes') then
+    perform public.vigie__journaliser(v_profil, 'journal_consulte', 'journal');
+  end if;
+
+  with filtre as materialized (
+    select j.* from public.vigie_journal j
+     where (p_auteur is null or j.auteur_nom = p_auteur)
+       and (p_type is null or j.type = p_type)
+       and (p_du is null or j.horodatage >= (p_du::timestamp at time zone 'Africa/Porto-Novo'))
+       and (p_au is null or j.horodatage < ((p_au + 1)::timestamp at time zone 'Africa/Porto-Novo'))
+       and (v_texte is null or strpos(lower(concat_ws(' ', j.auteur_nom, j.objet, j.type, j.detail::text)), lower(v_texte)) > 0)
+  ), page as (
+    select * from filtre f
+     where p_avant is null or (f.horodatage, f.id) < (p_avant, p_avant_id)
+     order by f.horodatage desc, f.id desc
+     limit v_limite
+  )
+  select (select count(*) from filtre),
+         (select coalesce(jsonb_agg(to_jsonb(page) - 'auteur_id' order by page.horodatage desc, page.id desc), '[]') from page)
+    into v_total, v_lignes;
+
+  return jsonb_build_object(
+    'total', v_total,
+    'lignes', v_lignes,
+    'auteurs', (select coalesce(jsonb_agg(distinct j.auteur_nom), '[]') from public.vigie_journal j),
+    'types', (select coalesce(jsonb_agg(distinct j.type), '[]') from public.vigie_journal j));
+end
+$$;
+
+-- Actes faits directement dans la base par son administrateur.
+create or replace function public.vigie__journaliser_administration(p_type text, p_objet text, p_detail jsonb)
+returns void
+language sql security definer set search_path = ''
+as $$
+  insert into public.vigie_journal (auteur_id, auteur_nom, role, reseau, coopec, agence, type, objet, detail)
+  values ('00000000-0000-0000-0000-000000000000', 'Administration de la base', 'administration', '', '', '',
+          p_type, p_objet, p_detail)
+$$;
+
+-- ---------------------------------------------------------------------------
 -- 5. Création d'un compte (administration, jamais depuis l'application)
 -- ---------------------------------------------------------------------------
 
@@ -477,6 +572,8 @@ begin
   values (v_id, v_identifiant, p_nom, p_role, p_agence)
   on conflict (id) do update
     set nom = excluded.nom, role = excluded.role, agence = excluded.agence, actif = true;
+  perform public.vigie__journaliser_administration('compte_enregistre', v_identifiant,
+    jsonb_build_object('role', p_role, 'agence', p_agence));
   return v_id;
 end
 $$;
@@ -500,6 +597,7 @@ begin
   delete from auth.mfa_factors where user_id = v_id;
   get diagnostics v_n = row_count;
   delete from auth.sessions where user_id = v_id;
+  perform public.vigie__journaliser_administration('second_facteur_reinitialise', lower(btrim(p_identifiant)), '{}');
   return v_n;
 end
 $$;
@@ -520,6 +618,9 @@ revoke all on function
   public.vigie_enregistrer_dossier(uuid, jsonb),
   public.vigie_transmettre_dossier(uuid),
   public.vigie_decider_dossier(uuid, text, text),
+  public.vigie_tracer(text, text, text, text, text),
+  public.vigie_lire_journal(timestamptz, uuid, integer, text, text, text, date, date),
+  public.vigie__journaliser_administration(text, text, jsonb),
   public.vigie_admin_creer_compte(text, text, text, text, text)
 from public, anon, authenticated;
 
@@ -531,7 +632,9 @@ grant execute on function
   public.vigie_agir(uuid, text, text, text),
   public.vigie_enregistrer_dossier(uuid, jsonb),
   public.vigie_transmettre_dossier(uuid),
-  public.vigie_decider_dossier(uuid, text, text)
+  public.vigie_decider_dossier(uuid, text, text),
+  public.vigie_tracer(text, text, text, text, text),
+  public.vigie_lire_journal(timestamptz, uuid, integer, text, text, text, date, date)
 to authenticated;
 
 -- Fait relire à l'API (PostgREST) les nouvelles tables et fonctions.

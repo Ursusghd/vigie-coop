@@ -14,7 +14,7 @@ const COMPTE = { motDePasse: "demo", nom: "KOSSOU A." };
 
 const CLE = "vigiecoop.mobile.session";
 
-export type Role = "front" | "conformite";
+export type Role = "front" | "conformite" | "superadmin";
 
 export interface Session {
   nom: string;

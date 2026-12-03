@@ -1,0 +1,60 @@
+{
+ "caisse": "Caisse fictive",
+ "mouvements": [
+  {
+   "id": "OP-7001",
+   "client": {
+    "cpte": "CF-914900"
+   },
+   "vers": null,
+   "mvt": "1 250 000 FCFA",
+   "quand": "2026-09-18T09:20:00",
+   "libelle": "Versement espèces",
+   "via": "Agence"
+  },
+  {
+   "id": "OP-7002",
+   "client": {
+    "cpte": "CF-914900"
+   },
+   "vers": "CF-900003",
+   "mvt": "85 000",
+   "quand": "2026-09-18T11:05:00",
+   "libelle": "Transfert",
+   "via": "Mobile money"
+  },
+  {
+   "id": "OP-7003",
+   "client": {
+    "cpte": "CF-914900"
+   },
+   "vers": null,
+   "mvt": 45000,
+   "quand": "2026-09-19T16:10:00",
+   "libelle": "Retrait",
+   "via": "Agence"
+  },
+  {
+   "id": "OP-7004",
+   "client": {
+    "cpte": "CF-914900"
+   },
+   "vers": null,
+   "mvt": "montant illisible",
+   "quand": "2026-09-19T17:00:00",
+   "libelle": "Retrait",
+   "via": "Agence"
+  },
+  {
+   "id": "OP-7005",
+   "client": {
+    "cpte": "CF-914900"
+   },
+   "vers": null,
+   "mvt": 60000.5,
+   "quand": "20/09/2026 08h45",
+   "libelle": "Dépôt",
+   "via": "Collecteur agent"
+  }
+ ]
+}

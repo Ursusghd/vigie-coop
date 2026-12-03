@@ -13,7 +13,7 @@ PRAGMA journal_mode = WAL;
 CREATE TABLE IF NOT EXISTS comptes (
     identifiant TEXT PRIMARY KEY,
     nom TEXT NOT NULL,
-    role TEXT NOT NULL CHECK (role IN ('front', 'conformite')),
+    role TEXT NOT NULL CHECK (role IN ('front', 'conformite', 'superadmin')),
     empreinte TEXT NOT NULL,
     actif INTEGER NOT NULL DEFAULT 1 CHECK (actif IN (0, 1)),
     cree_le TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP

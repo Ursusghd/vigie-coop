@@ -18,6 +18,7 @@
 
 use serde::{Deserialize, Serialize};
 use std::path::Path;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -115,6 +116,8 @@ pub struct CentralState {
     http: reqwest::Client,
     attente: Mutex<Option<Attente>>,
     session: Mutex<Option<SessionDistante>>,
+    /// Actes du journal en cours d'envoi à la base centrale.
+    actes: AtomicUsize,
 }
 
 /// Jetons de niveau 2 de la session ouverte sur ce poste.
@@ -234,7 +237,7 @@ impl CentralState {
             .timeout(DELAI_RESEAU)
             .build()
             .unwrap_or_else(|_| reqwest::Client::new());
-        Self { config, http, attente: Mutex::new(None), session: Mutex::new(None) }
+        Self { config, http, attente: Mutex::new(None), session: Mutex::new(None), actes: AtomicUsize::new(0) }
     }
 
     pub fn disponible(&self) -> bool {
@@ -414,6 +417,40 @@ impl CentralState {
         Ok((profil, email))
     }
 
+    /// Recopie un acte du poste dans le journal commun.
+    pub async fn transmettre_acte(&self, acte: &crate::journal::ActeATransmettre) -> Result<(), String> {
+        let parametres = serde_json::json!({
+            "p_identifiant": acte.identifiant,
+            "p_type": acte.action,
+            "p_objet": acte.objet,
+            "p_detail": acte.details,
+            "p_origine": "poste",
+        });
+        self.fonction("vigie_tracer", parametres).await.map(|_| ())
+    }
+
+    pub fn session_ouverte(&self) -> bool {
+        self.session.lock().is_ok_and(|garde| garde.is_some())
+    }
+
+    pub fn acte_en_attente(&self) {
+        self.actes.fetch_add(1, Ordering::SeqCst);
+    }
+
+    pub fn acte_traite(&self) {
+        self.actes.fetch_sub(1, Ordering::SeqCst);
+    }
+
+    /// Déconnexion : laisse partir les actes en attente (3 secondes au plus,
+    /// pour ne pas bloquer un poste sans réseau), puis oublie les jetons.
+    pub async fn fermer_apres_envoi(&self) {
+        let limite = Instant::now() + Duration::from_secs(3);
+        while self.actes.load(Ordering::SeqCst) > 0 && Instant::now() < limite {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        self.fermer();
+    }
+
     /// Oublie les jetons : déconnexion de l'agent.
     pub fn fermer(&self) {
         self.abandonner();
@@ -580,6 +617,16 @@ mod tests {
             let etape = etat.mot_de_passe(&id, &mdp).await.unwrap();
             assert!(!etape.nouveau && etape.qr_code.is_none());
             etat.valider_code(&totp(&secret)).await.unwrap();
+            let mut acte = crate::journal::ActeATransmettre {
+                identifiant: id.clone(),
+                action: "import_core_banking".into(),
+                objet: "lot:essai".into(),
+                details: "colonnes : Montant <- Mvt".into(),
+            };
+            etat.transmettre_acte(&acte).await.unwrap();
+            acte.identifiant = "quelqu.un.dautre".into();
+            assert!(etat.transmettre_acte(&acte).await.is_err());
+            assert!(etat.fonction("vigie_lire_journal", serde_json::json!({})).await.is_err(), "réservé au superadmin");
             if std::env::var("VIGIE_ESSAI_SYNCHRO").is_err() {
                 return;
             }

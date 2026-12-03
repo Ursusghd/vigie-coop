@@ -2775,6 +2775,64 @@ button.metric-panel:hover {
   font-size: var(--text-xs);
 }
 
+.import-result--trois {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.import-colonnes small {
+  display: block;
+  color: var(--gray-500);
+}
+
+.import-colonnes select {
+  min-width: 220px;
+}
+
+.import-obligatoire {
+  color: var(--danger-800);
+  font-size: var(--text-xs);
+}
+
+.import-manque td {
+  background: var(--danger-50);
+}
+
+.import-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-2);
+  margin-top: var(--space-4);
+}
+
+.journal-onglets {
+  margin-bottom: var(--space-4);
+}
+
+.journal-filtres {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--space-3);
+  margin-bottom: var(--space-4);
+}
+
+.journal-filtres label {
+  display: grid;
+  gap: var(--space-1);
+  color: var(--gray-500);
+  font-size: var(--text-xs);
+}
+
+.journal-filtres .login__input,
+.journal-filtres .select-control {
+  margin: 0;
+}
+
+.journal-detail {
+  max-width: 420px;
+  overflow-wrap: anywhere;
+}
+
 .import-guide {
   margin-top: var(--space-4);
 }

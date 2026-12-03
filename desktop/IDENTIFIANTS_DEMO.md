@@ -14,6 +14,7 @@
 |---|---|---|---|
 | Front officer | `front.dantokpa` | `demo` | AHOUANSOU Rachidatou |
 | Agent de conformité | `conformite.dantokpa` | `demo` | KOSSOU A. |
+| Superadmin (journal des actions seulement) | `superadmin.dantokpa` | `demo` | Superadmin de démonstration |
 
 Après connexion, chacun est redirigé automatiquement vers l'accueil de son rôle : le front officer
 sur la file des nouveaux membres, l'agent de conformité sur la file des alertes.

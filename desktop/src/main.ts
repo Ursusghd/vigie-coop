@@ -74,8 +74,8 @@ const NAV_PAR_ROLE: Record<Role, NavItem[]> = {
     { path: "/regles", label: "Règles Coopec" },
     { path: "/imports", label: "Import données" },
     { path: "/rapports", label: "Rapports" },
-    { path: "/journal", label: "Journal d'audit" },
   ],
+  superadmin: [{ path: "/journal", label: "Journal des actions" }],
 };
 
 // Compte de la base centrale : mêmes données que sur les téléphones. Les écrans
@@ -96,18 +96,20 @@ const NAV_CENTRALE: Record<Role, NavItem[]> = {
     { path: "/catalogue", label: "Catalogue de détection" },
     { path: "/regles", label: "Règles Coopec" },
     { path: "/imports", label: "Import données" },
-    { path: "/journal", label: "Journal d'audit" },
   ],
+  superadmin: [{ path: "/journal", label: "Journal des actions" }],
 };
 
 const ACCUEIL_PAR_ROLE: Record<Role, string> = {
   front: "/front/tableau-bord",
   conformite: "/conformite/tableau-bord",
+  superadmin: "/journal",
 };
 
 const NOM_ROLE: Record<Role, string> = {
   front: "Front officer",
   conformite: "Conformité",
+  superadmin: "Superadmin",
 };
 
 function echapperHtml(texte: string): string {

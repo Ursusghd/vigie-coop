@@ -48,19 +48,24 @@ vigie_dossiers validé ──(déclencheur)──> companies + accounts (nouveau
 
 ## Qui peut faire quoi (imposé par le serveur, pas par l'écran)
 
-| | Front officer | Agent de conformité |
-| --- | --- | --- |
-| Alertes et dispositions | ne voit rien | lit, ouvre, prend des dispositions |
-| Clients, comptes, opérations | ne voit rien | lit ; chaque fiche ouverte est journalisée |
-| Pièces des clients | voit et renouvelle | lit dans la fiche client |
-| Dossiers membres | voit tout, complète, transmet | ne voit que les dossiers transmis ; valide ou renvoie |
-| Journal | ses propres actes | tout |
+| | Front officer | Agent de conformité | Superadmin |
+| --- | --- | --- | --- |
+| Alertes et dispositions | ne voit rien | lit, ouvre, prend des dispositions | ne voit rien |
+| Clients, comptes, opérations | ne voit rien | lit ; chaque fiche ouverte est journalisée | ne voit rien |
+| Pièces des clients | voit et renouvelle | lit dans la fiche client | ne voit rien |
+| Dossiers membres | voit tout, complète, transmet | ne voit que les dossiers transmis ; valide ou renvoie | ne voit rien |
+| Journal des actions | ne voit rien | ne voit rien | lit tout |
 
 - L'application ne peut **rien écrire directement** dans les tables : chaque
   écriture passe par une fonction (`vigie_agir`, `vigie_transmettre_dossier`…)
   qui revérifie le rôle et inscrit l'acte au journal dans la même transaction.
 - Le journal (`vigie_journal`) est en ajout seul : auteur, rôle, réseau,
   Coopec, agence, horodatage. Il enregistre aussi chaque consultation d'alerte.
+  Les actes que seule l'application connaît (connexion, déconnexion, import,
+  export) y sont recopiés par `vigie_tracer`, avec leur origine (poste ou
+  téléphone). Le superadmin le lit par `vigie_lire_journal`, sur le poste ou
+  sur le téléphone. Un acte fait sans réseau, ou une connexion refusée, ne
+  figure que dans le journal du poste.
 - Celui qui complète un dossier ne peut pas le valider (séparation des tâches).
 - Un visiteur non connecté n'a accès à rien.
 - **Double authentification obligatoire.** Le mot de passe seul ne donne
@@ -82,7 +87,7 @@ vigie_dossiers validé ──(déclencheur)──> companies + accounts (nouveau
      'prenom', 'NOM Prénom', 'front', 'Agence Dantokpa', 'un mot de passe long');
    ```
 
-   Rôles : `front` ou `conformite`.
+   Rôles : `front`, `conformite` ou `superadmin`.
 
    Téléphone perdu ou application d'authentification réinstallée :
 

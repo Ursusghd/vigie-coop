@@ -5,7 +5,7 @@ import { invoke } from "@tauri-apps/api/core";
 // Le frontend ne garde qu'une copie de la session pour l'affichage ; il ne
 // l'envoie jamais aux commandes, qui lisent l'agent connecté côté Rust.
 
-export type Role = "front" | "conformite";
+export type Role = "front" | "conformite" | "superadmin";
 
 export interface Session {
   identifiant: string;

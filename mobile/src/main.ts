@@ -31,12 +31,14 @@ import {
   ErreurCentrale,
   ouvrirAlerteCentrale,
   reglagesCentraleSaisis,
+  tracerActe,
   validerSecondFacteur,
   verifierMotDePasseCentral,
   type ConnexionEnCours,
 } from "./central";
 import { definirRetourConnexion, ecranDossiers } from "./dossiers";
 import { blocsClient } from "./clients";
+import { ecranJournal } from "./journal";
 import { actualiserRegulierement, app, echapper, estEcranCourant, nouvelEcran } from "./ui";
 
 // Seuil au delà duquel le compte à rebours passe en alerte visuelle.
@@ -64,6 +66,7 @@ const SAISIE_SECRETE = 'type="password" autocomplete="current-password" autocapi
 
 function quitter() {
   arreterSynchronisationContinue();
+  tracerActe("deconnexion", "session");
   seDeconnecter();
   ecranConnexion();
 }
@@ -72,6 +75,11 @@ function quitter() {
 function accueil(session: Session) {
   if (session.role === "front") {
     ecranDossiers({ session, sortie: { libelle: "Quitter", action: quitter } });
+  } else if (session.role === "superadmin") {
+    ecranJournal(session, quitter, (message) => {
+      seDeconnecter();
+      ecranConnexion(message);
+    });
   } else {
     ecranFile(session);
   }

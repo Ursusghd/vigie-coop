@@ -34,7 +34,7 @@ function afficherVoile(session: Session) {
       </p>
       <div class="verrouillage__identite">
         <span class="sidebar__user-name">${echapper(session.nom)}</span>
-        <span class="sidebar__user-role">${session.role === "front" ? "Front officer" : "Conformité"}</span>
+        <span class="sidebar__user-role">${{ front: "Front officer", conformite: "Conformité", superadmin: "Superadmin" }[session.role]}</span>
       </div>
       <label class="login__label" for="mdp-verrou">Mot de passe</label>
       <input class="login__input" id="mdp-verrou" type="password" autocomplete="current-password" />

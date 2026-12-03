@@ -1,43 +1,77 @@
-import { sessionActive } from "../../auth";
-import { importerFichierCore, type CoreImportKind, type CoreImportResult } from "../../import-api";
+import {
+  analyserFichier,
+  apercuFichier,
+  importerFichierCore,
+  lireFichier,
+  type AnalyseFichier,
+  type ApercuFichier,
+  type Correspondance,
+  type CoreImportKind,
+  type CoreImportResult,
+  type FichierLu,
+} from "../../import-api";
 import { renouvelerJetonApi } from "../../appairage-api";
 
-type ImportSlot = {
-  kind: CoreImportKind;
-  title: string;
-  meta: string;
-  expected: string[];
-};
+// Import en trois temps : choisir le fichier, dire quelle colonne contient
+// quelle information, vérifier le résultat de la conversion. Rien n'est
+// enregistré avant la dernière confirmation.
 
-const SLOTS: ImportSlot[] = [
-  {
-    kind: "accounts",
-    title: "Nouveaux comptes",
-    meta: "CSV, XLSX ou XLS exporté du core banking",
-    expected: [
-      "numero_compte",
-      "identifiant_client / npi / rccm",
-      "nom_client / titulaire",
-      "type_personne",
-      "date_ouverture",
-      "ville, profession, activite, revenu_mensuel (facultatifs)",
-    ],
-  },
-  {
-    kind: "transactions",
-    title: "Transactions de la journée",
-    meta: "Batch journalier, traité dès réception",
-    expected: [
-      "reference",
-      "compte_source",
-      "compte_destination",
-      "montant",
-      "date_operation",
-      "devise",
-      "type_operation, canal, ville, pays_contrepartie (facultatifs)",
-    ],
-  },
+const SLOTS: { kind: CoreImportKind; title: string; meta: string }[] = [
+  { kind: "accounts", title: "Nouveaux comptes", meta: "Titulaires et comptes de la caisse" },
+  { kind: "transactions", title: "Opérations de la journée", meta: "Dépôts, retraits et virements" },
 ];
+
+/** Import en cours de préparation. */
+interface Preparation {
+  kind: CoreImportKind;
+  fichier: FichierLu;
+  analyse: AnalyseFichier;
+  choix: Correspondance;
+  memorisee: boolean;
+  apercu: ApercuFichier | null;
+  erreur: string;
+  occupe: string;
+}
+
+// Les fichiers d'une caisse ont les mêmes colonnes tous les jours : le dernier
+// choix est repris pour un fichier aux mêmes en-têtes. Seuls les noms de
+// colonnes sont retenus, jamais le contenu.
+const cleMemoire = (kind: CoreImportKind, a: AnalyseFichier) =>
+  `vigiecoop.import.${kind}.${JSON.stringify(a.colonnes.map((c) => c.nom))}`;
+
+function choixMemorise(kind: CoreImportKind, a: AnalyseFichier): Correspondance | null {
+  try {
+    const brut = localStorage.getItem(cleMemoire(kind, a));
+    return brut ? (JSON.parse(brut) as Correspondance) : null;
+  } catch {
+    return null;
+  }
+}
+
+function memoriserChoix(p: Preparation) {
+  try {
+    localStorage.setItem(cleMemoire(p.kind, p.analyse), JSON.stringify(p.choix));
+  } catch {
+    /* stockage indisponible : la correspondance sera à refaire */
+  }
+}
+
+const texteErreur = (erreur: unknown) => (erreur instanceof Error ? erreur.message : String(erreur));
+
+function listeErreurs(erreurs: CoreImportResult["errors"], total: number): string {
+  return `<div class="import-errors">
+    <div class="surface__meta">Lignes rejetées affichées : ${erreurs.length}${total > erreurs.length ? ` sur ${total}` : ""}</div>
+    ${erreurs
+      .map(
+        (e) => `<div class="import-error">
+          <strong>Ligne ${e.rowNumber}</strong>
+          <span>${echapper(e.message)}</span>
+          <code>${echapper(e.rawRow)}</code>
+        </div>`,
+      )
+      .join("")}
+  </div>`;
+}
 
 function renderResult(result: CoreImportResult): string {
   return `
@@ -57,24 +91,12 @@ function renderResult(result: CoreImportResult): string {
     ${
       result.errors.length === 0
         ? `<div class="feedback-bar">Import terminé sans erreur bloquante.</div>`
-        : `<div class="import-errors">
-            <div class="surface__meta">Erreurs affichées : ${result.errors.length}${result.rejectedRows > result.errors.length ? ` sur ${result.rejectedRows}` : ""}</div>
-            ${result.errors
-              .map(
-                (error) => `
-                  <div class="import-error">
-                    <strong>Ligne ${error.rowNumber}</strong>
-                    <span>${error.message}</span>
-                    <code>${error.rawRow}</code>
-                  </div>`
-              )
-              .join("")}
-          </div>`
+        : listeErreurs(result.errors, result.rejectedRows)
     }
   `;
 }
 
-function renderSlot(slot: ImportSlot, state: string): string {
+function renderSlot(slot: (typeof SLOTS)[number], state: string): string {
   return `
     <section class="surface import-card" data-kind="${slot.kind}">
       <div class="surface__header">
@@ -83,20 +105,101 @@ function renderSlot(slot: ImportSlot, state: string): string {
           <div class="surface__meta">${slot.meta}</div>
         </div>
         <label class="btn btn--primary import-picker">
-          Choisir fichier
-          <input class="import-input" type="file" accept=".csv,.xlsx,.xls" data-file-kind="${slot.kind}" />
+          Choisir un fichier
+          <input class="import-input" type="file" accept=".csv,.txt,.xlsx,.xls,.json" data-file-kind="${slot.kind}" />
         </label>
       </div>
       <div class="surface__body">
-        <div class="import-schema">
-          ${slot.expected.map((column) => `<span>${column}</span>`).join("")}
-        </div>
-        <div class="import-state" id="import-state-${slot.kind}">
-          ${state}
-        </div>
+        <div class="import-state" id="import-state-${slot.kind}">${state}</div>
       </div>
     </section>
   `;
+}
+
+function renderColonnes(p: Preparation): string {
+  const { analyse, choix } = p;
+  const utilisees = new Set(Object.values(choix));
+  const ignorees = analyse.colonnes.filter((_, i) => !utilisees.has(i)).map((c) => c.nom);
+  return `
+    <section class="surface">
+      <div class="surface__header">
+        <div>
+          <div class="surface__title">Quelle colonne contient quoi ?</div>
+          <div class="surface__meta">${echapper(p.fichier.fileName)} · ${analyse.totalLignes} lignes · ${analyse.colonnes.length} colonnes. ${
+            p.memorisee
+              ? "Votre dernier choix pour ce type de fichier est repris."
+              : "Les colonnes reconnues sont proposées : vérifiez-les et complétez."
+          }</div>
+        </div>
+      </div>
+      <div class="surface__body surface__body--flush table-scroll">
+        <table class="table import-colonnes">
+          <thead><tr><th>Information attendue</th><th>Colonne de votre fichier</th><th>Exemples lus dans cette colonne</th></tr></thead>
+          <tbody>
+            ${analyse.champs
+              .map((c) => {
+                const colonne = choix[c.code];
+                const manque = c.obligatoire && colonne === undefined;
+                return `<tr class="${manque ? "import-manque" : ""}">
+                  <td><label for="champ-${c.code}"><strong>${echapper(c.libelle)}</strong>${c.obligatoire ? ` <span class="import-obligatoire">obligatoire</span>` : ""}</label>${c.aide ? `<small>${echapper(c.aide)}</small>` : ""}</td>
+                  <td><select class="select-control" id="champ-${c.code}" data-champ="${c.code}">
+                    <option value="">${c.obligatoire ? "Choisir une colonne" : "Aucune colonne"}</option>
+                    ${analyse.colonnes.map((col, i) => `<option value="${i}" ${i === colonne ? "selected" : ""}>${echapper(col.nom)}</option>`).join("")}
+                  </select></td>
+                  <td>${colonne === undefined ? "" : echapper(analyse.colonnes[colonne].exemples.join("  ·  ") || "Colonne vide")}</td>
+                </tr>`;
+              })
+              .join("")}
+          </tbody>
+        </table>
+      </div>
+      <div class="surface__body">
+        ${ignorees.length ? `<p class="surface__meta">Colonnes non utilisées : ${ignorees.map(echapper).join(", ")}</p>` : ""}
+        ${p.erreur ? `<div class="form-error">${echapper(p.erreur)}</div>` : ""}
+        <div class="import-actions">
+          <button class="btn" id="annuler-import" ${p.occupe ? "disabled" : ""}>Annuler</button>
+          <button class="btn btn--primary" id="verifier-import" ${p.occupe ? "disabled" : ""}>${p.occupe || "Vérifier le résultat"}</button>
+        </div>
+      </div>
+    </section>`;
+}
+
+function renderApercu(p: Preparation, a: ApercuFichier): string {
+  return `
+    <section class="surface">
+      <div class="surface__header">
+        <div>
+          <div class="surface__title">Vérifiez avant d'importer</div>
+          <div class="surface__meta">${echapper(p.fichier.fileName)} · rien n'est encore enregistré</div>
+        </div>
+      </div>
+      <div class="surface__body">
+        <div class="import-result import-result--trois">
+          <div><span>Lignes lues</span><strong>${a.totalLignes}</strong></div>
+          <div><span>Prêtes à importer</span><strong>${a.lignesValides}</strong></div>
+          <div><span>Rejetées</span><strong>${a.lignesRejetees}</strong></div>
+        </div>
+        ${a.avertissements.map((t) => `<div class="screening-note">${echapper(t)}</div>`).join("")}
+      </div>
+      ${
+        a.lignes.length
+          ? `<div class="surface__body surface__body--flush table-scroll"><table class="table">
+              <thead><tr><th>Ligne</th>${a.enTetes.map((t) => `<th>${echapper(t)}</th>`).join("")}</tr></thead>
+              <tbody>${a.lignes.map((l) => `<tr><td>${l.numero}</td>${l.valeurs.map((v) => `<td>${echapper(v)}</td>`).join("")}</tr>`).join("")}</tbody>
+            </table></div>`
+          : ""
+      }
+      <div class="surface__body">
+        ${a.erreurs.length ? listeErreurs(a.erreurs, a.lignesRejetees) : ""}
+        ${p.erreur ? `<div class="form-error">${echapper(p.erreur)}</div>` : ""}
+        <div class="import-actions">
+          <button class="btn" id="modifier-colonnes" ${p.occupe ? "disabled" : ""}>Modifier les colonnes</button>
+          <button class="btn btn--primary" id="confirmer-import" ${p.occupe || a.lignesValides === 0 ? "disabled" : ""}>${
+            p.occupe || `Importer ${a.lignesValides} ligne${a.lignesValides > 1 ? "s" : ""}`
+          }</button>
+        </div>
+      </div>
+    </section>`;
 }
 
 function echapper(texte: string): string {
@@ -107,6 +210,7 @@ export function renderImports(container: HTMLElement) {
   // Résultat du dernier renouvellement du jeton mobile : le chemin du
   // fichier (jamais la valeur du jeton), ou l'erreur.
   let etatJeton = "";
+  let preparation: Preparation | null = null;
   const states: Record<CoreImportKind, string> = {
     accounts: `<div class="empty empty--compact"><div class="empty__title">Aucun fichier de comptes importé</div></div>`,
     transactions: `<div class="empty empty--compact"><div class="empty__title">Aucun fichier de transactions importé</div></div>`,
@@ -122,21 +226,26 @@ export function renderImports(container: HTMLElement) {
         </div>
       </div>
 
-      <div class="import-layout">
-        ${SLOTS.map((slot) => renderSlot(slot, states[slot.kind])).join("")}
-      </div>
+      ${
+        preparation
+          ? preparation.apercu
+            ? renderApercu(preparation, preparation.apercu)
+            : renderColonnes(preparation)
+          : `<div class="import-layout">${SLOTS.map((slot) => renderSlot(slot, states[slot.kind])).join("")}</div>`
+      }
 
       <section class="surface import-guide">
         <div class="surface__header">
           <div>
             <div class="surface__title">Règles d'intégration</div>
-            <div class="surface__meta">Formats tolérés par l'import batch</div>
+            <div class="surface__meta">Ce que fait l'application avec votre fichier</div>
           </div>
         </div>
         <div class="surface__body">
           <div class="import-guide__grid">
-            <div><strong>CSV</strong><span>Séparateur virgule ou point-virgule détecté automatiquement.</span></div>
-            <div><strong>Excel</strong><span>Première feuille utilisée, première ligne considérée comme en-tête.</span></div>
+            <div><strong>Formats</strong><span>CSV, Excel (XLSX, XLS) et JSON. Séparateur, accents et ligne d'en-têtes sont reconnus automatiquement.</span></div>
+            <div><strong>Colonnes</strong><span>Vous indiquez quelle colonne contient quelle information. Votre choix est repris au prochain fichier identique.</span></div>
+            <div><strong>Conversion</strong><span>Un montant écrit en texte (« 1 500 000 FCFA ») devient un nombre, les dates sont mises au même format. Une valeur incomprise fait rejeter sa ligne, avec le motif.</span></div>
             <div><strong>Réseau</strong><span>Les transactions importées alimentent les liens E1, E2 et E3.</span></div>
             <div><strong>Profilage</strong><span>Un dossier par compte. Dépôt rattaché au compte crédité, retrait et virement au compte débité ; sans type_operation, l'opération est lue comme un virement. Les alertes apparaissent dans Profilage et Alertes.</span></div>
             <div><strong>Temps réel</strong><span>Sans API core banking, les traitements démarrent dès que le fichier est reçu.</span></div>
@@ -173,20 +282,75 @@ export function renderImports(container: HTMLElement) {
       input.addEventListener("change", async () => {
         const file = input.files?.[0];
         const kind = input.dataset.fileKind as CoreImportKind;
-        const session = sessionActive();
-        if (!file || !session) return;
-
-        const stateEl = container.querySelector<HTMLElement>(`#import-state-${kind}`)!;
-        stateEl.innerHTML = `<div class="import-progress">Import de ${file.name}...</div>`;
+        if (!file) return;
+        container.querySelector<HTMLElement>(`#import-state-${kind}`)!.innerHTML =
+          `<div class="import-progress">Lecture de ${echapper(file.name)}…</div>`;
         try {
-          const result = await importerFichierCore(kind, file);
-          states[kind] = renderResult(result);
+          const fichier = await lireFichier(file);
+          const analyse = await analyserFichier(kind, fichier);
+          const memorise = choixMemorise(kind, analyse);
+          const propose = Object.fromEntries(
+            analyse.champs.flatMap((c) => (c.proposition === null ? [] : [[c.code, c.proposition] as const])),
+          );
+          preparation = { kind, fichier, analyse, choix: memorise ?? propose, memorisee: memorise !== null, apercu: null, erreur: "", occupe: "" };
         } catch (error) {
-          states[kind] = `<div class="form-error">${error instanceof Error ? error.message : String(error)}</div>`;
+          states[kind] = `<div class="form-error">${echapper(texteErreur(error))}</div>`;
         }
         repeindre();
       });
     });
+
+    const p = preparation;
+    if (!p) return;
+
+    /** Exécute une étape en bloquant les boutons, et affiche son erreur. */
+    const etape = async (libelle: string, tache: () => Promise<void>) => {
+      p.occupe = libelle;
+      p.erreur = "";
+      repeindre();
+      try {
+        await tache();
+      } catch (error) {
+        p.erreur = texteErreur(error);
+      }
+      p.occupe = "";
+      repeindre();
+      // Étape suivante ou compte rendu : à lire depuis le haut.
+      if (!p.erreur) container.scrollIntoView({ block: "start" });
+    };
+
+    container.querySelectorAll<HTMLSelectElement>("[data-champ]").forEach((select) => {
+      select.addEventListener("change", () => {
+        const code = select.dataset.champ!;
+        if (select.value === "") delete p.choix[code];
+        else p.choix[code] = Number(select.value);
+        p.erreur = "";
+        repeindre();
+        container.querySelector<HTMLElement>(`#champ-${code}`)?.focus();
+      });
+    });
+    container.querySelector("#annuler-import")?.addEventListener("click", () => {
+      preparation = null;
+      repeindre();
+    });
+    container.querySelector("#modifier-colonnes")?.addEventListener("click", () => {
+      p.apercu = null;
+      p.erreur = "";
+      repeindre();
+    });
+    container.querySelector("#verifier-import")?.addEventListener("click", () =>
+      etape("Vérification…", async () => {
+        p.apercu = await apercuFichier(p.kind, p.fichier, p.choix);
+      }),
+    );
+    container.querySelector("#confirmer-import")?.addEventListener("click", () =>
+      etape("Import en cours…", async () => {
+        const resultat = await importerFichierCore(p.kind, p.fichier, p.choix);
+        memoriserChoix(p);
+        states[p.kind] = renderResult(resultat);
+        preparation = null;
+      }),
+    );
   }
 
   repeindre();

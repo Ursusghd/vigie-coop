@@ -7,6 +7,7 @@ mod declaration_soupcon;
 mod demo_mode;
 mod fiche_analyse;
 mod identity;
+mod import_fichier;
 mod journal;
 mod network;
 mod passerelle_profilage;
@@ -31,6 +32,7 @@ use declaration_soupcon::{
 use fiche_analyse::{
     FicheAnalyseExport, FicheAnalyseInput, ReportActor as FicheAnalyseActor,
 };
+use import_fichier::{AnalyseFichier, Apercu, Correspondance};
 use identity::{
     GroupeIdentite, IdentiteSaisie, IdentityState, ReconciliationView, SanctionsMatchView,
     SignalModuleAval, WatchlistHealthView,
@@ -83,6 +85,33 @@ fn refresh_network_projection(
     Ok(nombre)
 }
 
+/// Étape 1 d'un import : colonnes du fichier et correspondance proposée.
+/// Rien n'est enregistré.
+#[tauri::command(rename_all = "camelCase")]
+fn analyser_fichier_import(
+    auth: State<'_, AuthState>,
+    kind: CoreImportKind,
+    file_name: String,
+    bytes: Vec<u8>,
+) -> Result<AnalyseFichier, String> {
+    auth.exiger_conformite()?;
+    import_fichier::analyser(kind, &file_name, &bytes)
+}
+
+/// Étape 2 : résultat de la conversion avec les colonnes choisies par
+/// l'agent. Rien n'est enregistré.
+#[tauri::command(rename_all = "camelCase")]
+fn apercu_fichier_import(
+    auth: State<'_, AuthState>,
+    kind: CoreImportKind,
+    file_name: String,
+    bytes: Vec<u8>,
+    correspondance: Correspondance,
+) -> Result<Apercu, String> {
+    auth.exiger_conformite()?;
+    import_fichier::apercu(kind, &file_name, &bytes, &correspondance)
+}
+
 /// Import d'un fichier du core banking. Après l'écriture dans la base
 /// réseau, le lot est versé au profilage (passerelle_profilage.rs), dont la
 /// détection est relancée, puis les règles locales sont réévaluées : un
@@ -99,10 +128,11 @@ fn import_core_banking_file(
     kind: CoreImportKind,
     file_name: String,
     bytes: Vec<u8>,
+    correspondance: Option<Correspondance>,
 ) -> Result<CoreImportResult, String> {
     let acteur = auth.exiger_conformite()?;
     let actor = CoreImportActor { nom: acteur.nom.clone(), role: acteur.role.code().to_string() };
-    let mut resultat = state.import_core_file(&actor, kind, &file_name, &bytes)?;
+    let mut resultat = state.import_core_file(&actor, kind, &file_name, &bytes, correspondance.as_ref())?;
     let bilan = match passerelle_profilage::alimenter_profilage(&resultat.lot, &profilage, &regles) {
         Ok(bilan) => bilan,
         Err(erreur) => {
@@ -136,11 +166,11 @@ fn import_core_banking_file(
         &format!(
             "{} ({}) : {} lignes, {} insérées, {} mises à jour, {} rejetées ; profilage : \
              {} opérations transmises, {} écartées, {} nouvelles alertes de profil, \
-             {} nouvelles alertes de règles locales",
+             {} nouvelles alertes de règles locales ; colonnes : {}",
             resultat.file_name, resultat.file_type, resultat.total_rows,
             resultat.inserted_rows, resultat.updated_rows, resultat.rejected_rows,
             bilan.transactions_transmises, bilan.transactions_ecartees,
-            bilan.alertes_profilage, bilan.alertes_regles_locales
+            bilan.alertes_profilage, bilan.alertes_regles_locales, resultat.correspondance
         ),
     )?;
     Ok(resultat)
@@ -223,7 +253,7 @@ fn cribler_identite(
     state: State<'_, Arc<IdentityState>>,
     saisie: IdentiteSaisie,
 ) -> Result<Vec<SanctionsMatchView>, String> {
-    let acteur = auth.exiger_connecte()?;
+    let acteur = auth.exiger_agent()?;
     let resultats = state.cribler_identite(&saisie)?;
     journal.tracer(&acteur, "recherche_criblage", &objet_recherche(&saisie), &format!("{} résultats", resultats.len()))?;
     Ok(resultats)
@@ -236,7 +266,7 @@ fn rechercher_identite_doublons(
     state: State<'_, Arc<IdentityState>>,
     saisie: IdentiteSaisie,
 ) -> Result<Vec<ReconciliationView>, String> {
-    let acteur = auth.exiger_connecte()?;
+    let acteur = auth.exiger_agent()?;
     let resultats = state.rechercher_identite_doublons(&saisie)?;
     journal.tracer(&acteur, "recherche_doublons", &objet_recherche(&saisie), &format!("{} résultats", resultats.len()))?;
     Ok(resultats)
@@ -553,19 +583,19 @@ fn decider_reevaluation(
 /// (obligation légale citée, ou simple indicateur de risque).
 #[tauri::command]
 fn list_catalogue_regles(auth: State<'_, AuthState>) -> Result<Vec<RegleCatalogue>, String> {
-    auth.exiger_connecte()?;
+    auth.exiger_agent()?;
     Ok(catalogue::REGLES.to_vec())
 }
 
 #[tauri::command]
 fn list_catalogue_scenarios(auth: State<'_, AuthState>) -> Result<Vec<ScenarioCatalogue>, String> {
-    auth.exiger_connecte()?;
+    auth.exiger_agent()?;
     Ok(catalogue::SCENARIOS.to_vec())
 }
 
 #[tauri::command]
 fn get_catalogue_synthese(auth: State<'_, AuthState>) -> Result<SyntheseCatalogue, String> {
-    auth.exiger_connecte()?;
+    auth.exiger_agent()?;
     Ok(catalogue::synthese())
 }
 
@@ -687,16 +717,20 @@ fn se_connecter(
 }
 
 #[tauri::command]
-fn se_deconnecter(
+async fn se_deconnecter(
     auth: State<'_, AuthState>,
     central: State<'_, CentralState>,
     journal: State<'_, JournalState>,
 ) -> Result<(), String> {
-    central.fermer();
-    if let Ok(acteur) = auth.exiger_connecte() {
-        journal.tracer(&acteur, "deconnexion", "session", "")?;
-    }
-    auth.se_deconnecter()
+    let trace = match auth.exiger_connecte() {
+        Ok(acteur) => journal.tracer(&acteur, "deconnexion", "session", ""),
+        Err(_) => Ok(()),
+    };
+    auth.se_deconnecter()?;
+    // Les jetons sont oubliés quoi qu'il arrive, après un court délai laissé
+    // aux derniers actes pour atteindre le journal central.
+    central.fermer_apres_envoi().await;
+    trace
 }
 
 #[tauri::command]
@@ -805,6 +839,7 @@ async fn central_lire(
     if fond {
         auth.exiger_en_fond()?;
     } else {
+        auth.exiger_agent()?;
         exiger_session_centrale(&auth)?;
     }
     central.lire(&ressource).await
@@ -821,6 +856,7 @@ async fn central_appeler(
     fonction: String,
     parametres: serde_json::Value,
 ) -> Result<serde_json::Value, String> {
+    auth.exiger_agent()?;
     let acteur = exiger_session_centrale(&auth)?;
     let objet = ["p_alerte", "p_dossier", "p_client", "p_piece"]
         .iter()
@@ -836,6 +872,19 @@ async fn central_appeler(
     let reponse = central.appeler(&fonction, parametres).await?;
     journal.tracer(&acteur, &fonction, &format!("base centrale:{objet}"), &details)?;
     Ok(reponse)
+}
+
+/// Journal commun à tous les téléphones et postes, par pages. Le serveur
+/// revérifie le rôle et inscrit la consultation.
+#[tauri::command]
+async fn central_journal(
+    auth: State<'_, AuthState>,
+    central: State<'_, CentralState>,
+    filtres: serde_json::Value,
+) -> Result<serde_json::Value, String> {
+    auth.exiger_superadmin()?;
+    exiger_session_centrale(&auth)?;
+    central.fonction("vigie_lire_journal", filtres).await
 }
 
 /// Confirmation d'identité avant une disposition à effet réel.
@@ -935,7 +984,7 @@ fn lister_journal(
     limite: Option<usize>,
     objet: Option<String>,
 ) -> Result<Vec<EntreeJournal>, String> {
-    auth.exiger_conformite()?;
+    auth.exiger_superadmin()?;
     journal.lister(limite.unwrap_or(200), objet.as_deref())
 }
 
@@ -944,7 +993,7 @@ fn verifier_journal(
     auth: State<'_, AuthState>,
     journal: State<'_, JournalState>,
 ) -> Result<VerificationJournal, String> {
-    auth.exiger_conformite()?;
+    auth.exiger_superadmin()?;
     journal.verifier()
 }
 
@@ -953,7 +1002,7 @@ async fn ai_health(
     auth: State<'_, AuthState>,
     state: State<'_, AssistantState>,
 ) -> Result<AiHealth, String> {
-    auth.exiger_connecte()?;
+    auth.exiger_agent()?;
     Ok(state.health().await)
 }
 
@@ -966,7 +1015,7 @@ async fn warm_up_ai(
     auth: State<'_, AuthState>,
     state: State<'_, AssistantState>,
 ) -> Result<(), String> {
-    auth.exiger_connecte()?;
+    auth.exiger_agent()?;
     state.warm_up().await;
     Ok(())
 }
@@ -1082,6 +1131,30 @@ pub fn run() {
 
             let journal_state = JournalState::open(&app_data_dir.join("vigie-coop-journal.sqlite"))
                 .map_err(|error| format!("Initialisation du journal d'audit impossible : {error}"))?;
+            // Chaque acte d'une session centrale est recopié dans le journal
+            // commun, dans l'ordre. Le serveur refuse un acte dont l'auteur
+            // n'est pas le compte connecté.
+            let (envoi, mut reception) = tokio::sync::mpsc::unbounded_channel::<journal::ActeATransmettre>();
+            let poignee = app.handle().clone();
+            journal_state.brancher_centrale(move |acte| {
+                let central = poignee.state::<CentralState>();
+                if central.session_ouverte() {
+                    central.acte_en_attente();
+                    if envoi.send(acte).is_err() {
+                        central.acte_traite();
+                    }
+                }
+            });
+            let poignee = app.handle().clone();
+            tauri::async_runtime::spawn(async move {
+                while let Some(acte) = reception.recv().await {
+                    let central = poignee.state::<CentralState>();
+                    if let Err(erreur) = central.transmettre_acte(&acte).await {
+                        eprintln!("Acte « {} » gardé sur ce poste seulement : {erreur}", acte.action);
+                    }
+                    central.acte_traite();
+                }
+            });
             app.manage(journal_state);
 
             let database_path = app_data_dir.join("vigie-coop-network.sqlite");
@@ -1165,6 +1238,7 @@ pub fn run() {
             abandonner_connexion_centrale,
             central_lire,
             central_appeler,
+            central_journal,
             central_confirmer_identite,
             central_synchroniser,
             accuser_lecture_alerte,
@@ -1174,6 +1248,8 @@ pub fn run() {
             get_network,
             list_network_parties,
             refresh_network_projection,
+            analyser_fichier_import,
+            apercu_fichier_import,
             import_core_banking_file,
             export_alert_report_pdf,
             export_fiche_analyse_pdf,

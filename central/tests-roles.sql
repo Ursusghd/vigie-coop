@@ -8,6 +8,7 @@ declare
   v_conf  uuid := (select id from public.vigie_profils where identifiant = 'thibaut');
   v_al uuid := (select id from public.vigie_alertes where reference = 'AL-B002');
   v_d1 uuid := (select id from public.vigie_dossiers where reference = 'DM-001');
+  v_sup uuid; v_j jsonb;
   v_n int; v_txt text;
 begin
   perform set_config('role', 'authenticated', true);
@@ -61,8 +62,43 @@ begin
   begin delete from public.vigie_journal; get diagnostics v_n = row_count; v_txt := 'ACCEPTÉ, lignes=' || v_n;
   exception when others then v_txt := 'refusé : ' || sqlerrm; end;
   insert into t_res(verif, resultat) values ('conformité : effacer le journal', v_txt);
-  select count(*) || ' lignes : ' || string_agg(auteur_nom || '/' || type, ', ' order by horodatage, type) into v_txt from public.vigie_journal;
-  insert into t_res(verif, resultat) values ('journal', v_txt);
+  select count(*) into v_n from public.vigie_journal;
+  insert into t_res(verif, resultat) values ('conformité : lignes du journal visibles (attendu 0)', v_n::text);
+  begin perform public.vigie_lire_journal(); v_txt := 'ACCEPTÉ (anormal)';
+  exception when others then v_txt := 'refusé : ' || sqlerrm; end;
+  insert into t_res(verif, resultat) values ('conformité : lire le journal', v_txt);
+  perform public.vigie_tracer('thibaut', 'import_core_banking', 'lot:essai', 'fichier.csv', 'poste');
+  begin perform public.vigie_tracer('ursus', 'connexion', 'session', '', 'poste'); v_txt := 'ACCEPTÉ (anormal)';
+  exception when others then v_txt := 'refusé : ' || sqlerrm; end;
+  insert into t_res(verif, resultat) values ('conformité : inscrire un acte au nom d''un autre', v_txt);
+
+  -- SUPERADMIN (compte créé pour l'essai, annulé avec le reste)
+  perform set_config('role', 'postgres', true);
+  v_sup := public.vigie_admin_creer_compte('essai.superadmin', 'Essai Superadmin', 'superadmin', 'Siège', 'motdepasse-essai');
+  perform set_config('role', 'authenticated', true);
+  perform set_config('request.jwt.claims', json_build_object('sub', v_sup, 'role', 'authenticated', 'aal', 'aal1')::text, true);
+  begin perform public.vigie_lire_journal(); v_txt := 'ACCEPTÉ (anormal)';
+  exception when others then v_txt := 'refusé : ' || sqlerrm; end;
+  insert into t_res(verif, resultat) values ('superadmin sans code à 6 chiffres : lire le journal', v_txt);
+  perform set_config('request.jwt.claims', json_build_object('sub', v_sup, 'role', 'authenticated', 'aal', 'aal2')::text, true);
+  v_j := public.vigie_lire_journal(p_limite => 3);
+  insert into t_res(verif, resultat) values ('superadmin : première page (attendu 3 lignes)', jsonb_array_length(v_j -> 'lignes') || ' sur ' || (v_j ->> 'total'));
+  select count(*) into v_n from jsonb_array_elements(v_j -> 'types') t
+   where t #>> '{}' in ('dossier_transmis', 'disposition', 'alerte_consultee', 'import_core_banking', 'compte_enregistre', 'journal_consulte');
+  insert into t_res(verif, resultat) values ('superadmin : types d''actes attendus présents (attendu 6)', v_n::text);
+  v_j := public.vigie_lire_journal(p_type => 'import_core_banking', p_texte => 'FICHIER.csv');
+  insert into t_res(verif, resultat) values ('superadmin : recherche filtrée (attendu 1, poste)', (v_j ->> 'total') || ', ' || (v_j #>> '{lignes,0,detail,origine}'));
+  select count(*) into v_n from (
+    select id from public.vigie_alertes union all select id from public.vigie_dossiers) x;
+  insert into t_res(verif, resultat) values ('superadmin : alertes et dossiers visibles (attendu 0)', v_n::text);
+  select count(*) into v_n from public.companies;
+  insert into t_res(verif, resultat) values ('superadmin : clients visibles (attendu 0)', v_n::text);
+  begin perform public.vigie_agir(v_al, 'geler_avoirs', 'Geler', 'test'); v_txt := 'ACCEPTÉ (anormal)';
+  exception when others then v_txt := 'refusé : ' || sqlerrm; end;
+  insert into t_res(verif, resultat) values ('superadmin : geler des avoirs', v_txt);
+  begin delete from public.vigie_journal; get diagnostics v_n = row_count; v_txt := 'ACCEPTÉ, lignes=' || v_n;
+  exception when others then v_txt := 'refusé : ' || sqlerrm; end;
+  insert into t_res(verif, resultat) values ('superadmin : effacer le journal', v_txt);
 
   -- VISITEUR NON CONNECTÉ
   perform set_config('role', 'anon', true);

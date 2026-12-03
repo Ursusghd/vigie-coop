@@ -174,4 +174,45 @@ export const lirePieces = () => appeler<PieceClient[]>("vigie_pieces");
 export const renouvelerPiece = (id: number, emise: string, expire: string) =>
   appeler<unknown>("vigie_renouveler_piece", { p_piece: id, p_emise: emise, p_expire: expire });
 export const confirmerIdentite = (motDePasse: string) => invoke<boolean>("central_confirmer_identite", { motDePasse });
+/** Journal commun, réservé au superadmin. */
+export interface ActeCentral {
+  id: string;
+  horodatage: string;
+  auteur_nom: string;
+  role: string;
+  reseau: string;
+  coopec: string;
+  agence: string;
+  type: string;
+  objet: string;
+  /** Acte déclaré par une application : `origine` et `texte`. Sinon, détail
+   * inscrit par la base elle-même. */
+  detail: Record<string, unknown>;
+}
+export interface PageJournal {
+  total: number;
+  lignes: ActeCentral[];
+  auteurs: string[];
+  types: string[];
+}
+export interface FiltresJournal {
+  auteur: string;
+  type: string;
+  texte: string;
+  du: string;
+  au: string;
+}
+export const lireJournalCentral = (f: FiltresJournal, apres: ActeCentral | null) =>
+  invoke<PageJournal>("central_journal", {
+    filtres: {
+      p_avant: apres?.horodatage ?? null,
+      p_avant_id: apres?.id ?? null,
+      p_limite: 100,
+      p_auteur: f.auteur || null,
+      p_type: f.type || null,
+      p_texte: f.texte || null,
+      p_du: f.du || null,
+      p_au: f.au || null,
+    },
+  });
 export const synchroniser = () => invoke<BilanSynchro>("central_synchroniser");

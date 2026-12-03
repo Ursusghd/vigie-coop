@@ -8,6 +8,7 @@
 import type { Alerte } from "./data";
 import type { Session } from "./auth";
 import { heureCourante } from "./data";
+import { tracerActe } from "./central";
 import { imprimerDocument } from "./natif";
 
 export type Issue = "declaration_centif" | "enquete_a_poursuivre" | "classement_sans_suite" | "";
@@ -260,6 +261,7 @@ export function ecranFicheAnalyse(session: Session, alerte: Alerte, retour: () =
     lire();
     const imprimable = app.querySelector(".imprimable")!;
     imprimable.innerHTML = rendreImprimable(f, alerte);
+    tracerActe("impression_document", `alerte:${alerte.id}`, "Fiche d'analyse de soupçon");
     imprimerDocument("Fiche d'analyse de soupçon");
   });
 

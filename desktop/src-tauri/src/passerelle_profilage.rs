@@ -200,7 +200,7 @@ mod tests {
         fichier: &str,
     ) -> (crate::network::CoreImportResult, BilanPasserelle) {
         let resultat = network
-            .import_core_file(&agent(), kind, fichier, &exemple(fichier))
+            .import_core_file(&agent(), kind, fichier, &exemple(fichier), None)
             .expect("import réseau");
         let bilan = alimenter_profilage(&resultat.lot, profilage, regles).expect("passerelle");
         (resultat, bilan)
@@ -341,13 +341,13 @@ mod tests {
         let comptes = "numero_compte;identifiant_client;nom_client;type_personne;date_ouverture\n\
                        CF-990001;9990009001;NOUVEAU Client;personne physique;2026-10-01\n";
         let resultat = network
-            .import_core_file(&agent(), CoreImportKind::Accounts, "c.csv", comptes.as_bytes())
+            .import_core_file(&agent(), CoreImportKind::Accounts, "c.csv", comptes.as_bytes(), None)
             .expect("import comptes");
         alimenter_profilage(&resultat.lot, &profilage, &regles).expect("passerelle");
         let operations = "reference;compte_source;compte_destination;montant;date_operation;type_operation\n\
                           T-1;CF-990001;CF-990001;25 000 000;2026-10-02 10:00:00;dépôt espèces\n";
         let resultat = network
-            .import_core_file(&agent(), CoreImportKind::Transactions, "t.csv", operations.as_bytes())
+            .import_core_file(&agent(), CoreImportKind::Transactions, "t.csv", operations.as_bytes(), None)
             .expect("import transactions");
         let bilan = alimenter_profilage(&resultat.lot, &profilage, &regles).expect("passerelle");
         assert_eq!(bilan.transactions_transmises, 1);
@@ -364,7 +364,7 @@ mod tests {
         let operations = "reference;compte_source;compte_destination;montant;date_operation;type_operation\n\
                           T-1;CF-1;CF-2;1000;2026-10-02 10:00:00;change\n";
         let resultat = network
-            .import_core_file(&agent(), CoreImportKind::Transactions, "t.csv", operations.as_bytes())
+            .import_core_file(&agent(), CoreImportKind::Transactions, "t.csv", operations.as_bytes(), None)
             .expect("import transactions");
         assert_eq!(resultat.rejected_rows, 1);
         assert!(resultat.errors[0].message.starts_with("Type d'opération inconnu"));

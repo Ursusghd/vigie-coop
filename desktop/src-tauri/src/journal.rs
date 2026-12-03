@@ -66,8 +66,19 @@ pub struct VerificationJournal {
     pub premiere_rupture: Option<i64>,
 }
 
+/// Acte inscrit sur ce poste, à recopier dans le journal de la base centrale.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ActeATransmettre {
+    pub identifiant: String,
+    pub action: String,
+    pub objet: String,
+    pub details: String,
+}
+
 pub struct JournalState {
     connection: Mutex<Connection>,
+    /// Branché au démarrage (lib.rs) ; absent dans les tests.
+    vers_centrale: Mutex<Option<Box<dyn Fn(ActeATransmettre) + Send>>>,
 }
 
 impl JournalState {
@@ -93,7 +104,7 @@ impl JournalState {
                     .map_err(db_error)?;
             }
         }
-        Ok(Self { connection: Mutex::new(connection) })
+        Ok(Self { connection: Mutex::new(connection), vers_centrale: Mutex::new(None) })
     }
 
     pub fn tracer(&self, acteur: &Acteur, action: &str, objet: &str, details: &str) -> Result<(), String> {
@@ -109,7 +120,25 @@ impl JournalState {
             action,
             objet,
             details,
-        )
+        )?;
+        // Les fonctions « vigie_… » sont déjà inscrites par le serveur.
+        if !action.starts_with("vigie_") {
+            if let Some(transmettre) = self.vers_centrale.lock().map_err(lock_error)?.as_ref() {
+                transmettre(ActeATransmettre {
+                    identifiant: acteur.identifiant.clone(),
+                    action: action.to_string(),
+                    objet: objet.to_string(),
+                    details: details.to_string(),
+                });
+            }
+        }
+        Ok(())
+    }
+
+    pub fn brancher_centrale(&self, transmettre: impl Fn(ActeATransmettre) + Send + 'static) {
+        if let Ok(mut garde) = self.vers_centrale.lock() {
+            *garde = Some(Box::new(transmettre));
+        }
     }
 
     /// Pour les événements sans session valide (connexion refusée) :

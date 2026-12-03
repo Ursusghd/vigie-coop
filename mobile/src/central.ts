@@ -235,7 +235,7 @@ export async function validerSecondFacteur(c: ConnexionEnCours, code: string): P
   if (!profil || !profil.actif) {
     throw new ErreurCentrale("Ce compte n'a pas de profil VIGIE-Coop actif.", "refus");
   }
-  return ouvrirSession({
+  const session = ouvrirSession({
     nom: profil.nom,
     role: profil.role,
     mode: "central",
@@ -246,6 +246,8 @@ export async function validerSecondFacteur(c: ConnexionEnCours, code: string): P
     rafraichissement: jetons.refresh_token,
     expire: Date.now() + jetons.expires_in * 1000,
   });
+  tracerActe("connexion", "session", "double authentification");
+  return session;
 }
 
 /** Ré-authentification : le mot de passe est revérifié par le serveur, pas
@@ -288,6 +290,44 @@ async function requete<T>(chemin: string, options: { methode?: string; corps?: u
 
 function rpc<T>(fonction: string, parametres: Record<string, unknown>): Promise<T> {
   return requete<T>(`/rest/v1/rpc/${fonction}`, { methode: "POST", corps: parametres });
+}
+
+// --- Journal des actions -------------------------------------------------------
+
+/** Inscrit au journal commun un acte que seul le téléphone connaît (connexion,
+ * déconnexion, impression). Les autres sont inscrits par la base elle-même.
+ * Le jeton est pris tout de suite : l'appel peut précéder une déconnexion.
+ * Un échec d'envoi ne bloque jamais la personne. */
+export function tracerActe(type: string, objet: string, detail = "") {
+  const session = sessionActive();
+  if (!session || session.mode !== "central" || !session.jeton) return;
+  void appel("/rest/v1/rpc/vigie_tracer", {
+    methode: "POST",
+    jeton: session.jeton,
+    corps: { p_identifiant: session.identifiant, p_type: type, p_objet: objet, p_detail: detail, p_origine: "telephone" },
+  }).catch(() => undefined);
+}
+
+export interface Acte {
+  id: string;
+  horodatage: string;
+  auteur_nom: string;
+  role: string;
+  agence: string;
+  type: string;
+  objet: string;
+  detail: Record<string, unknown>;
+}
+
+/** Page du journal commun, du plus récent au plus ancien. Réservé au
+ * superadmin par le serveur. */
+export function chargerJournal(texte: string, apres: Acte | null): Promise<{ total: number; lignes: Acte[] }> {
+  return rpc("vigie_lire_journal", {
+    p_avant: apres?.horodatage ?? null,
+    p_avant_id: apres?.id ?? null,
+    p_limite: 50,
+    p_texte: texte || null,
+  });
 }
 
 // --- Alertes (agent de conformité) ---------------------------------------------
