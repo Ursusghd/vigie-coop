@@ -2950,6 +2950,10 @@ button.metric-panel:hover {
   border-radius: var(--radius-sm);
 }
 
+/* Ces libellés viennent de la barre latérale, où ils sont blancs. */
+.verrouillage__identite .sidebar__user-name { color: var(--accent-950); }
+.verrouillage__identite .sidebar__user-role { color: var(--gray-500); }
+
 .statusbar__item--alerte { color: var(--statusbar-alerte); font-weight: var(--weight-semibold); }
 
 @keyframes verrou-apparaitre { from { opacity: 0; } to { opacity: 1; } }
