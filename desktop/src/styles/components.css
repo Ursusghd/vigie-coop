@@ -646,6 +646,21 @@
   min-width: 0;
 }
 
+/* Champs de saisie posés directement dans une étiquette (recherche dans les
+   listes, recherche d'un dossier). */
+.field > input:not([class]) {
+  display: block;
+  width: 100%;
+  margin-top: var(--space-1);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--gray-200);
+  border-radius: var(--radius-md);
+}
+
+.field > input:not([class]):focus {
+  border-color: var(--accent-500);
+}
+
 .field__label {
   display: block;
   color: var(--gray-500);
