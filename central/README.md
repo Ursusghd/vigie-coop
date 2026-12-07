@@ -16,6 +16,7 @@ A01 et A04).
 | --- | --- |
 | `schema.sql` | Tables `vigie_*`, règles d'accès par rôle, fonctions d'écriture, journal. Rejouable. |
 | `liaison.sql` | Liaison avec les tables bancaires du projet (`companies`, `accounts`, `transactions`, `aml_alerts`, `kyc_documents`, `account_mandates`…) : fiches clients, pièces, échanges avec le moteur de détection. Rejouable. |
+| `ppe.sql` | Circuit des personnes politiquement exposées : question PPE du dossier d'ouverture, référentiel des 11 fonctions (loi 2024-01, art. 2 pt 41), cas détectés avec alerte, décision de la conformité, réévaluation à 3 ans. Rejouable. |
 | `administration.sql` | Une session par compte et par type d'appareil, gestion des comptes et rapport d'activité pour le superadmin, famille de chaque alerte. Rejouable. |
 | `donnees-enrichies.sql` | Données fictives ajoutées : 18 mois d'opérations, 15 membres particuliers, cas à détecter. Rejouable. |
 | `donnees-demo.sql` | Remise à zéro avant une séance de test : alertes non lues, 5 dossiers membres, pièces. |
@@ -56,6 +57,16 @@ vigie_dossiers validé ──(déclencheur)──> companies + accounts (nouveau
   coordonné dès qu'elle tient deux de ses comptes, et crée une alerte
   « lien avec des mandataires » quand elle a procuration sur les comptes de
   trois titulaires différents ou plus.
+- **PPE** (`ppe.sql`) : le dossier d'ouverture pose la question PPE
+  (obligatoire avant transmission). À la validation du dossier, la base
+  examine la réponse et la fonction déclarée (même référentiel de 11
+  fonctions que le poste) ; les clients déjà en base sont repris (membre
+  marqué PPE, bénéficiaire effectif PPE). Chaque cas crée une ligne de
+  `vigie_ppe` et une alerte « identification » (référence `AL-P…`). La
+  conformité autorise la relation (origine du patrimoine et des fonds
+  obligatoires, réévaluation à 3 ans) ou écarte la qualification (menu
+  « PPE » du poste, `vigie_ppe_liste`, `vigie_decider_ppe`). Une PPE n'est
+  jamais bloquée.
 - **Familles d'alertes** : colonne calculée `famille` (`vigie_famille`) :
   compte mule, réseau de blanchiment, lien avec des mandataires, seuil
   légal et fractionnement, pays à risque, identification (PPE, sanctions,
@@ -125,7 +136,7 @@ vigie_dossiers validé ──(déclencheur)──> companies + accounts (nouveau
 ## Mise en place
 
 1. Exécuter `schema.sql`, `liaison.sql`, `donnees-enrichies.sql`,
-   `administration.sql` puis `donnees-demo.sql` avec le rôle `postgres`
+   `administration.sql`, `ppe.sql` puis `donnees-demo.sql` avec le rôle `postgres`
    (éditeur SQL de Supabase). **Attention** : à partir d'`administration.sql`,
    les applications d'une version antérieure ne peuvent plus lire la base
    (elles ne déclarent pas leur session) ; installez les nouvelles versions.

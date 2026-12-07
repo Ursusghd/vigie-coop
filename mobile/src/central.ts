@@ -554,6 +554,11 @@ export interface Dossier {
   mandataire_nom: string | null;
   mandataire_npi: string | null;
   mandataire_lien: string | null;
+  ppe_reponse: ReponsePpe | null;
+  ppe_fonction: string | null;
+  ppe_organisme: string | null;
+  ppe_personne: string | null;
+  ppe_lien: string | null;
   modifie_par_nom: string | null;
   modifie_le: string | null;
   transmis_par_nom: string | null;
@@ -581,7 +586,20 @@ export type ComplementsDossier = Pick<
   | "mandataire_nom"
   | "mandataire_npi"
   | "mandataire_lien"
+  | "ppe_reponse"
+  | "ppe_fonction"
+  | "ppe_organisme"
+  | "ppe_personne"
+  | "ppe_lien"
 >;
+
+export type ReponsePpe = "non" | "lui_meme" | "famille" | "proche";
+export const REPONSES_PPE: Record<ReponsePpe, string> = {
+  non: "Non",
+  lui_meme: "Oui, le membre lui-même",
+  famille: "Oui, un membre de sa famille",
+  proche: "Oui, un proche associé",
+};
 
 export function chargerDossiers(): Promise<Dossier[]> {
   return requete<Dossier[]>("/rest/v1/vigie_dossiers?select=*,vigie_manquants&order=reference.asc");

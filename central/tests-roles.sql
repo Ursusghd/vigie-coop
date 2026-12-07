@@ -35,7 +35,7 @@ begin
   begin perform public.vigie_transmettre_dossier(v_d1); v_txt := 'ACCEPTÉ (anormal)';
   exception when others then v_txt := 'refusé : ' || sqlerrm; end;
   insert into t_res(verif, resultat) values ('front : transmettre DM-001 incomplet', v_txt);
-  perform public.vigie_enregistrer_dossier(v_d1, '{"justificatif_domicile_vu": true, "statut": "valide", "telephone": "+229 00 00 00 01", "type_piece":"CIP","numero_piece":"CIP-FICTIF-0001","piece_identite_vue":true,"adresse":"Quartier fictif, Cotonou","profession":"Commerçante","revenu_mensuel_declare":180000,"sans_mandataire":true}');
+  perform public.vigie_enregistrer_dossier(v_d1, '{"justificatif_domicile_vu": true, "statut": "valide", "telephone": "+229 00 00 00 01", "type_piece":"CIP","numero_piece":"CIP-FICTIF-0001","piece_identite_vue":true,"adresse":"Quartier fictif, Cotonou","profession":"Commerçante","revenu_mensuel_declare":180000,"sans_mandataire":true,"ppe_reponse":"non"}');
   select statut || ', manquants=' || cardinality(public.vigie_manquants(d)) into v_txt from public.vigie_dossiers d where id = v_d1;
   insert into t_res(verif, resultat) values ('front : compléter DM-001 (statut forcé ignoré)', v_txt);
   perform public.vigie_transmettre_dossier(v_d1);
@@ -147,6 +147,22 @@ begin
   v_j := public.vigie_sa_rapport(current_date - 30, current_date);
   insert into t_res(verif, resultat) values ('superadmin : rapport, sans nom de client (attendu false)',
     (v_j::text like '%VIGNON%' or v_j::text like '%Baobab%')::text);
+
+  -- PPE : circuit réservé à la conformité
+  perform set_config('request.jwt.claims', json_build_object('sub', v_sup, 'role', 'authenticated', 'aal', 'aal2', 'session_id', v_sup)::text, true);
+  begin perform public.vigie_ppe_liste(); v_txt := 'ACCEPTÉ (anormal)';
+  exception when others then v_txt := 'refusé : ' || sqlerrm; end;
+  insert into t_res(verif, resultat) values ('superadmin : lire les cas PPE', v_txt);
+  perform set_config('request.jwt.claims', json_build_object('sub', v_front, 'role', 'authenticated', 'aal', 'aal2', 'session_id', v_front)::text, true);
+  begin perform public.vigie_ppe_liste(); v_txt := 'ACCEPTÉ (anormal)';
+  exception when others then v_txt := 'refusé : ' || sqlerrm; end;
+  insert into t_res(verif, resultat) values ('front : lire les cas PPE', v_txt);
+  perform set_config('request.jwt.claims', json_build_object('sub', v_conf, 'role', 'authenticated', 'aal', 'aal2', 'session_id', v_conf)::text, true);
+  select count(*) into v_n from jsonb_array_elements(public.vigie_ppe_liste()) x where x ->> 'client' = 'TCHOKPO Clarisse';
+  insert into t_res(verif, resultat) values ('conformité : TCHOKPO dans les cas PPE (attendu 1)', v_n::text);
+  begin perform public.vigie_decider_ppe((public.vigie_ppe_liste() -> 0 ->> 'id')::uuid, 'autorisee', null, null, 'essai'); v_txt := 'ACCEPTÉ (anormal)';
+  exception when others then v_txt := 'refusé : ' || sqlerrm; end;
+  insert into t_res(verif, resultat) values ('conformité : autoriser une PPE sans origine des fonds', v_txt);
 
   -- CONFORMITÉ : n'administre rien
   perform set_config('request.jwt.claims', json_build_object('sub', v_conf, 'role', 'authenticated', 'aal', 'aal2', 'session_id', v_conf)::text, true);

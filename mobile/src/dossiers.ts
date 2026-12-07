@@ -24,6 +24,8 @@ import {
   type ComplementsDossier,
   type Dossier,
   type StatutDossier,
+  REPONSES_PPE,
+  type ReponsePpe,
 } from "./central";
 import { ecranPieces } from "./clients";
 import { formaterFCFA } from "./data";
@@ -192,6 +194,8 @@ function blocLecture(d: Dossier): string {
           ? ligne("Mandataire", "Aucun (déclaré)")
           : ligne("Mandataire", [d.mandataire_nom, d.mandataire_lien, d.mandataire_npi].filter(Boolean).join(" · ") || null)
       }
+      ${ligne("PPE", !d.ppe_reponse ? "Question non posée" : d.ppe_reponse === "non" ? "Non (déclaré)"
+        : `${REPONSES_PPE[d.ppe_reponse]} : ${[d.ppe_personne, d.ppe_lien && `(${d.ppe_lien})`, d.ppe_fonction, d.ppe_organisme].filter(Boolean).join(" ")}`)}
     </div>
     <div class="bloc">
       <div class="bloc__titre">Suivi</div>
@@ -242,6 +246,23 @@ function formulaire(d: Dossier): string {
         ${champTexte("mandataire_npi", "NPI du mandataire", d.mandataire_npi, 'autocapitalize="characters"')}
         ${champTexte("mandataire_lien", "Lien avec le membre (conjoint, frère, associé…)", d.mandataire_lien)}
       </div>
+    </div>
+    <div class="bloc">
+      <div class="bloc__titre">Personne politiquement exposée</div>
+      <label class="champ" for="ppe_reponse">Le membre, un membre de sa famille ou un proche associé exerce-t-il, ou a-t-il exercé, une fonction publique importante ?</label>
+      <select class="saisie" id="ppe_reponse">
+        <option value="" ${d.ppe_reponse ? "" : "selected"}>Choisir…</option>
+        ${(Object.keys(REPONSES_PPE) as ReponsePpe[]).map((k) => `<option value="${k}" ${d.ppe_reponse === k ? "selected" : ""}>${echapper(REPONSES_PPE[k])}</option>`).join("")}
+      </select>
+      <div id="zone-ppe" style="margin-top:12px;" ${d.ppe_reponse && d.ppe_reponse !== "non" ? "" : "hidden"}>
+        ${champTexte("ppe_fonction", "Fonction exercée (ministre, député, directeur général…)", d.ppe_fonction)}
+        ${champTexte("ppe_organisme", "Organisme (ministère, entreprise publique, parti…)", d.ppe_organisme)}
+        <div id="zone-ppe-proche" ${d.ppe_reponse === "lui_meme" ? "hidden" : ""}>
+          ${champTexte("ppe_personne", "Nom de la personne exposée", d.ppe_personne)}
+          ${champTexte("ppe_lien", "Lien avec le membre (père, épouse, associé…)", d.ppe_lien)}
+        </div>
+      </div>
+      <div class="client__meta" style="margin-top:8px;">Une réponse « oui » ne bloque pas l'ouverture : la conformité examine le cas.</div>
     </div>`;
 }
 
@@ -254,6 +275,7 @@ function lireFormulaire(): ComplementsDossier | string {
   const revenuBrut = (texte("revenu_mensuel_declare") ?? "").replace(/[\s  .]/g, "");
   if (revenuBrut && !/^\d+$/.test(revenuBrut)) return "Le revenu mensuel doit être un nombre entier de FCFA.";
   const sansMandataire = coche("sans_mandataire");
+  const ppe = texte("ppe_reponse") as ReponsePpe | null;
   return {
     type_piece: texte("type_piece"),
     numero_piece: texte("numero_piece"),
@@ -268,6 +290,11 @@ function lireFormulaire(): ComplementsDossier | string {
     mandataire_nom: sansMandataire ? null : texte("mandataire_nom"),
     mandataire_npi: sansMandataire ? null : texte("mandataire_npi"),
     mandataire_lien: sansMandataire ? null : texte("mandataire_lien"),
+    ppe_reponse: ppe,
+    ppe_fonction: ppe && ppe !== "non" ? texte("ppe_fonction") : null,
+    ppe_organisme: ppe && ppe !== "non" ? texte("ppe_organisme") : null,
+    ppe_personne: ppe === "famille" || ppe === "proche" ? texte("ppe_personne") : null,
+    ppe_lien: ppe === "famille" || ppe === "proche" ? texte("ppe_lien") : null,
   };
 }
 
@@ -354,6 +381,11 @@ function ecranDossier(options: OptionsListe, id: string, message = "") {
     if (modifiable) {
       app.querySelector<HTMLInputElement>("#sans_mandataire")!.addEventListener("change", (e) => {
         app.querySelector<HTMLElement>("#zone-mandataire")!.hidden = (e.target as HTMLInputElement).checked;
+      });
+      app.querySelector<HTMLSelectElement>("#ppe_reponse")!.addEventListener("change", (e) => {
+        const r = (e.target as HTMLSelectElement).value;
+        app.querySelector<HTMLElement>("#zone-ppe")!.hidden = !r || r === "non";
+        app.querySelector<HTMLElement>("#zone-ppe-proche")!.hidden = r === "lui_meme";
       });
       const soumettre = (transmettre: boolean) => {
         const saisie = lireFormulaire();

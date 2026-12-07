@@ -109,6 +109,36 @@ export interface FicheClient {
 }
 
 export type StatutDossier = "a_completer" | "transmis" | "valide" | "renvoye";
+export type ReponsePpe = "non" | "lui_meme" | "famille" | "proche";
+export const REPONSES_PPE: Record<ReponsePpe, string> = {
+  non: "Non",
+  lui_meme: "Oui, le membre lui-même",
+  famille: "Oui, un membre de sa famille",
+  proche: "Oui, un proche associé",
+};
+
+/** Cas PPE de la base commune (central/ppe.sql). */
+export interface CasPpe {
+  id: string;
+  clientId: number;
+  client: string;
+  numero: string;
+  chemin: "declaration" | "fonction_declaree" | "famille" | "proche" | "donnees_existantes" | "beneficiaire";
+  categorie: string | null;
+  fonction: string | null;
+  motif: string;
+  referenceLegale: string | null;
+  statut: "a_examiner" | "autorisee" | "ecartee";
+  originePatrimoine: string | null;
+  origineFonds: string | null;
+  motifDecision: string | null;
+  decidePar: string | null;
+  decideLe: string | null;
+  reevaluation: string | null;
+  aReevaluer: boolean;
+  detecteLe: string;
+  alerte: string | null;
+}
 
 export interface DossierCentral {
   id: string;
@@ -132,6 +162,12 @@ export interface DossierCentral {
   mandataire_nom: string | null;
   mandataire_npi: string | null;
   mandataire_lien: string | null;
+  /** Question PPE : « non », le membre lui-même, sa famille, un proche. */
+  ppe_reponse: ReponsePpe | null;
+  ppe_fonction: string | null;
+  ppe_organisme: string | null;
+  ppe_personne: string | null;
+  ppe_lien: string | null;
   transmis_par_nom: string | null;
   transmis_le: string | null;
   decide_par_nom: string | null;
@@ -191,6 +227,11 @@ export const transmettreDossier = (id: string) => appeler<unknown>("vigie_transm
 export const lirePieces = () => appeler<PieceClient[]>("vigie_pieces");
 export const renouvelerPiece = (id: number, emise: string, expire: string) =>
   appeler<unknown>("vigie_renouveler_piece", { p_piece: id, p_emise: emise, p_expire: expire });
+export const lirePpe = () => appeler<CasPpe[]>("vigie_ppe_liste");
+export const deciderPpe = (id: string, decision: "autorisee" | "ecartee", originePatrimoine: string | null, origineFonds: string | null, motif: string) =>
+  appeler<unknown>("vigie_decider_ppe", {
+    p_ppe: id, p_decision: decision, p_origine_patrimoine: originePatrimoine, p_origine_fonds: origineFonds, p_motif: motif,
+  });
 export const confirmerIdentite = (motDePasse: string) => invoke<boolean>("central_confirmer_identite", { motDePasse });
 /** Journal commun, réservé au superadmin. */
 export interface ActeCentral {

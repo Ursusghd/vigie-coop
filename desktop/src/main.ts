@@ -1,6 +1,7 @@
 // Sous-ensembles latin uniquement (langue de l'interface : français).
 // Les autres alphabets embarqués par défaut (cyrillique, grec, vietnamien...)
 // n'ont aucun usage ici et alourdissent l'application pour rien.
+import { renderPpeCentral } from "./views/central/ppe";
 import { invoke } from "@tauri-apps/api/core";
 import { renderAdministrationLocale, renderComptes, renderRapportActivite } from "./views/central/administration";
 import "@fontsource/inter/latin-400.css";
@@ -97,6 +98,7 @@ const NAV_CENTRALE: Record<Role, NavItem[]> = {
     { path: "/validation", label: "Validation" },
     { path: "/clients", label: "Clients" },
     { path: "/sanctions", label: "Listes" },
+    { path: "/ppe", label: "PPE" },
     { path: "/rapprochements", label: "Rapprochements" },
     { path: "/profilage", label: "Profilage" },
     { path: "/catalogue", label: "Catalogue de détection" },
@@ -311,6 +313,7 @@ function afficherApplication(session: Session) {
     registerRoute("/validation", renderDossiersCentraux);
     registerRoute("/validation/dossier", renderDossierCentral);
     registerRoute("/clients", renderClientsCentraux);
+    registerRoute("/ppe", renderPpeCentral);
     registerRoute("/client", renderClientCentral);
     registerRoute("/front/tableau-bord", renderDossiersCentraux);
     registerRoute("/front/membre", renderDossierCentral);

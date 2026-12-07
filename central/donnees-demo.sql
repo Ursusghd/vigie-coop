@@ -64,3 +64,14 @@ values
 update public.vigie_dossiers
    set transmis_par_nom = 'Jeu de démonstration', transmis_le = now() - interval '2 hours'
  where reference = 'DM-005';
+
+-- Circuit PPE (ppe.sql) : DM-005, déjà transmis, a répondu « non » à la
+-- question PPE ; les cas PPE dont l'alerte vient d'être effacée sont repris.
+do $$
+begin
+  if to_regprocedure('public.vigie__ppe_reprendre()') is not null then
+    update public.vigie_dossiers set ppe_reponse = 'non' where reference = 'DM-005';
+    perform public.vigie__ppe_reprendre();
+  end if;
+end
+$$;

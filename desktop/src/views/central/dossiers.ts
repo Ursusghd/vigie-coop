@@ -1,6 +1,6 @@
 import {
-  deciderDossier, enregistrerDossier, lireDossiers, lirePieces, renouvelerPiece, transmettreDossier,
-  type DossierCentral, type PieceClient, type StatutDossier,
+  deciderDossier, enregistrerDossier, lireDossiers, lirePieces, renouvelerPiece, REPONSES_PPE, transmettreDossier,
+  type DossierCentral, type ReponsePpe, type PieceClient, type StatutDossier,
 } from "../../central-api";
 import { sessionActive } from "../../auth";
 import { navigate } from "../../router";
@@ -71,6 +71,35 @@ const CASES: [keyof DossierCentral, string][] = [
   ["sans_mandataire", "Le membre ne désigne aucun mandataire"],
 ];
 
+const CHAMPS_PPE: [keyof DossierCentral, string][] = [
+  ["ppe_fonction", "Fonction exercée (ministre, député, directeur général…)"],
+  ["ppe_organisme", "Organisme (ministère, entreprise publique, parti…)"],
+  ["ppe_personne", "Nom de la personne exposée"],
+  ["ppe_lien", "Lien avec le membre (père, épouse, associé…)"],
+];
+
+/** Question PPE du dossier : posée au membre, obligatoire avant transmission. */
+function blocPpe(d: DossierCentral): string {
+  const r = d.ppe_reponse;
+  return surface("Personne politiquement exposée", `
+    <label class="field">Le membre, un membre de sa famille ou un proche associé exerce-t-il, ou a-t-il exercé, une fonction publique importante ?
+      <select class="login__input" data-champ="ppe_reponse" id="ppe_reponse">
+        <option value="" ${r ? "" : "selected"}>Choisir…</option>
+        ${(Object.keys(REPONSES_PPE) as ReponsePpe[]).map((k) => `<option value="${k}" ${r === k ? "selected" : ""}>${e(REPONSES_PPE[k])}</option>`).join("")}
+      </select>
+    </label>
+    <div class="field-grid" id="zone-ppe" style="margin-top:var(--space-3);" ${r && r !== "non" ? "" : "hidden"}>
+      ${CHAMPS_PPE.map(([c, l]) => `<label class="field" data-ppe-proche="${c === "ppe_personne" || c === "ppe_lien"}" ${(c === "ppe_personne" || c === "ppe_lien") && r === "lui_meme" ? "hidden" : ""}>${e(l)}<input class="login__input" data-champ="${c}" value="${e(d[c])}" autocomplete="off" /></label>`).join("")}
+    </div>
+    <p class="fiche__aide" style="margin-top:var(--space-3);">Une réponse « oui » ne bloque pas l'ouverture : la conformité examine le cas et applique une vigilance renforcée.</p>`);
+}
+
+function lecturePpe(d: DossierCentral): string {
+  if (!d.ppe_reponse) return champ("PPE", "Question non posée");
+  if (d.ppe_reponse === "non") return champ("PPE", "Non (déclaré)");
+  return champ("PPE", `${REPONSES_PPE[d.ppe_reponse]} : ${[d.ppe_personne, d.ppe_lien && `(${d.ppe_lien})`, d.ppe_fonction, d.ppe_organisme].filter(Boolean).join(" ")}`);
+}
+
 export function renderDossierCentral(container: HTMLElement) {
   const racine = nouvelleRacine(container);
   const id = selection.dossier;
@@ -98,12 +127,14 @@ export function renderDossierCentral(container: HTMLElement) {
         ? `<form id="saisie">${surface("Compléments", `<div class="field-grid">
               ${TEXTES.map(([c, l]) => `<label class="field">${e(l)}<input class="login__input" data-champ="${c}" value="${e(d[c])}" autocomplete="off" ${c === "revenu_mensuel_declare" ? 'inputmode="numeric"' : ""} /></label>`).join("")}
             </div>${CASES.map(([c, l]) => `<label style="display:flex;gap:var(--space-2);margin-top:var(--space-3);"><input type="checkbox" data-case="${c}" ${d[c] ? "checked" : ""} /> ${e(l)}</label>`).join("")}`)}
+           ${blocPpe(d)}
            ${surface("Reste à fournir", d.vigie_manquants.length ? `<ul style="margin:0;padding-left:1.2em;">${d.vigie_manquants.map((m) => `<li>${e(m)}</li>`).join("")}</ul>` : "Dossier complet, prêt à transmettre.")}
            <button class="btn btn--primary" type="submit" data-suite="enregistrer">Enregistrer</button>
            <button class="btn" type="submit" data-suite="transmettre">Enregistrer et transmettre à la conformité</button></form>`
         : surface("Dossier", `<div class="field-grid">
             ${TEXTES.map(([c, l]) => champ(l.replace(/ \(.*/, ""), c === "revenu_mensuel_declare" && d[c] !== null ? montant(Number(d[c])) : d[c])).join("")}
             ${CASES.map(([c, l]) => champ(l.replace("J'ai vu", "Vu :"), d[c] ? "Oui" : "Non")).join("")}
+            ${lecturePpe(d)}
             ${champ("Transmis", d.transmis_par_nom ? `${d.transmis_par_nom}, ${instant(d.transmis_le)}` : "")}${champ("Décision", d.decide_par_nom ? `${STATUT[d.statut]} par ${d.decide_par_nom}, ${instant(d.decide_le)}` : "")}
           </div>`)}
       ${aDecider ? surface("Votre décision", `<label class="decision-field">Motif (obligatoire pour un renvoi)<textarea id="motif" rows="2"></textarea></label>
@@ -123,6 +154,11 @@ export function renderDossierCentral(container: HTMLElement) {
       }
     };
 
+    racine.querySelector<HTMLSelectElement>("#ppe_reponse")?.addEventListener("change", (ev) => {
+      const r = (ev.target as HTMLSelectElement).value;
+      racine.querySelector<HTMLElement>("#zone-ppe")!.hidden = !r || r === "non";
+      racine.querySelectorAll<HTMLElement>('[data-ppe-proche="true"]').forEach((l) => (l.hidden = r === "lui_meme"));
+    });
     racine.querySelector("#saisie")?.addEventListener("submit", (ev) => {
       ev.preventDefault();
       const transmettre = ((ev as SubmitEvent).submitter as HTMLElement | null)?.dataset.suite === "transmettre";
@@ -131,6 +167,8 @@ export function renderDossierCentral(container: HTMLElement) {
       racine.querySelectorAll<HTMLInputElement>("[data-case]").forEach((i) => (champs[i.dataset.case!] = i.checked));
       const revenu = String(champs.revenu_mensuel_declare ?? "").replace(/[\s.]/g, "");
       if (champs.sans_mandataire) champs.mandataire_nom = champs.mandataire_npi = champs.mandataire_lien = null;
+      if (champs.ppe_reponse === "non") champs.ppe_fonction = champs.ppe_organisme = champs.ppe_personne = champs.ppe_lien = null;
+      if (champs.ppe_reponse === "lui_meme") champs.ppe_personne = champs.ppe_lien = null;
       void tenter(async () => {
         if (revenu && !/^\d+$/.test(revenu)) throw new Error("Le revenu mensuel doit être un nombre entier de FCFA.");
         champs.revenu_mensuel_declare = revenu ? Number(revenu) : null;
