@@ -175,6 +175,19 @@ create trigger vigie_ouverture before update on public.vigie_dossiers
 -- 5. Fonctions appelées par les applications
 -- ---------------------------------------------------------------------------
 
+-- Statut PPE affiché pour un client. ppe.sql la redéfinit pour suivre la
+-- décision de la conformité quand il y en a une.
+create or replace function public.vigie__client_ppe(p_client bigint)
+returns boolean
+language sql stable security definer set search_path = ''
+as $$
+  select coalesce(m.est_ppe, false) or coalesce(c.is_pep_related, false)
+         or exists (select 1 from public.beneficial_owners b where b.company_id = c.id and b.is_pep)
+    from public.companies c left join public.vigie_membres m on m.company_id = c.id
+   where c.id = p_client
+$$;
+revoke all on function public.vigie__client_ppe(bigint) from public, anon, authenticated;
+
 create or replace function public.vigie_liste_clients()
 returns jsonb
 language plpgsql security definer set search_path = ''
@@ -186,8 +199,7 @@ begin
         'id', c.id, 'numero', c.client_number, 'nom', c.legal_name,
         'particulier', m.company_id is not null, 'ville', c.city,
         'activite', coalesce(m.profession, c.sector), 'risque', c.aml_risk_level,
-        'ppe', coalesce(m.est_ppe, false) or coalesce(c.is_pep_related, false)
-               or exists (select 1 from public.beneficial_owners b where b.company_id = c.id and b.is_pep),
+        'ppe', public.vigie__client_ppe(c.id),
         'comptes', (select count(*) from public.accounts a where a.company_id = c.id),
         'alertes', (select count(*) from public.vigie_alertes v where v.company_id = c.id))
       order by c.legal_name)
@@ -218,8 +230,7 @@ begin
     'activite', coalesce(m.profession, c.sector), 'formeJuridique', c.legal_form, 'rccm', c.registration_number,
     'chiffreAffaires', c.annual_revenue, 'ville', c.city, 'adresse', c.address, 'telephone', c.phone,
     'entree', c.onboarding_date, 'risque', c.aml_risk_level, 'kyc', c.kyc_status,
-    'ppe', coalesce(m.est_ppe, false) or coalesce(c.is_pep_related, false)
-           or exists (select 1 from public.beneficial_owners b where b.company_id = c.id and b.is_pep),
+    'ppe', public.vigie__client_ppe(c.id),
     'comptes', coalesce((select jsonb_agg(jsonb_build_object(
         'numero', a.account_number, 'libelle', a.label, 'devise', a.currency, 'solde', a.balance,
         'ouvert', a.opened_on, 'statut', a.status) order by a.id)

@@ -351,6 +351,25 @@ end
 $$;
 select public.vigie__ppe_reprendre();
 
+-- Fiche client : une décision de la conformité l'emporte sur les données
+-- d'origine (qualification écartée = « Non »).
+create or replace function public.vigie__client_ppe(p_client bigint)
+returns boolean
+language sql stable security definer set search_path = ''
+as $$
+  select case p.statut
+           when 'autorisee' then true
+           when 'ecartee' then false
+           else coalesce(m.est_ppe, false) or coalesce(c.is_pep_related, false)
+                or exists (select 1 from public.beneficial_owners b where b.company_id = c.id and b.is_pep)
+         end
+    from public.companies c
+    left join public.vigie_membres m on m.company_id = c.id
+    left join public.vigie_ppe p on p.company_id = c.id
+   where c.id = p_client
+$$;
+revoke all on function public.vigie__client_ppe(bigint) from public, anon, authenticated;
+
 -- ---------------------------------------------------------------------------
 -- 4. Fonctions appelées par les applications (conformité)
 -- ---------------------------------------------------------------------------
