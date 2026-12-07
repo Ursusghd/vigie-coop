@@ -78,6 +78,59 @@ pub fn export_alert_report_pdf(
     })
 }
 
+// --- Rapport d'activité des agences (superadmin) -----------------------------
+
+#[derive(Debug, Deserialize)]
+pub struct SectionRapport {
+    pub titre: String,
+    pub lignes: Vec<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RapportActivite {
+    pub titre: String,
+    pub sous_titre: String,
+    pub sections: Vec<SectionRapport>,
+}
+
+/// Le contenu est mis en forme par l'écran (chiffres déjà lus dans la base
+/// centrale) ; ici, seulement la mise en page PDF.
+pub fn export_rapport_activite_pdf(app: &AppHandle, auteur: &str, rapport: &RapportActivite) -> Result<AlertReportExport, String> {
+    let base = app
+        .path()
+        .document_dir()
+        .or_else(|_| app.path().app_data_dir())
+        .map_err(|error| format!("Répertoire local indisponible : {error}"))?;
+    let dossier = base.join("Vigie Coop").join("Rapports d'activité");
+    std::fs::create_dir_all(&dossier).map_err(|error| format!("Impossible de créer le dossier rapports : {error}"))?;
+    let file_name = format!("rapport-activite-{}.pdf", Utc::now().format("%Y%m%d-%H%M%S"));
+    let path = dossier.join(&file_name);
+    render_rapport_activite(&path, auteur, rapport)?;
+    Ok(AlertReportExport { path: path.to_string_lossy().to_string(), file_name })
+}
+
+fn render_rapport_activite(path: &Path, auteur: &str, rapport: &RapportActivite) -> Result<(), String> {
+    let (doc, page, layer) = PdfDocument::new(rapport.titre.clone(), Mm(210.0), Mm(297.0), "Rapport");
+    let font = doc.add_builtin_font(BuiltinFont::Helvetica).map_err(|error| format!("Police PDF indisponible : {error}"))?;
+    let bold = doc.add_builtin_font(BuiltinFont::HelveticaBold).map_err(|error| format!("Police PDF indisponible : {error}"))?;
+    let mut cursor = PdfCursor::new(&doc, page, layer);
+    cursor.write(&bold, 16.0, &rapport.titre);
+    cursor.write_wrapped(&font, 10.0, &rapport.sous_titre, 95);
+    cursor.write(&font, 9.0, &format!("Généré le {} par {auteur}", Utc::now().format("%d/%m/%Y %H:%M")));
+    cursor.space(4.0);
+    for section in &rapport.sections {
+        cursor.section(&bold, &section.titre);
+        cursor.space(1.0);
+        for ligne in &section.lignes {
+            cursor.write_wrapped(&font, 9.5, ligne, 100);
+            cursor.space(0.8);
+        }
+    }
+    let file = File::create(path).map_err(|error| format!("Impossible de créer le PDF : {error}"))?;
+    doc.save(&mut BufWriter::new(file)).map_err(|error| format!("Impossible d'écrire le PDF : {error}"))
+}
+
 fn reports_directory(app: &AppHandle) -> Result<PathBuf, String> {
     let base = app
         .path()

@@ -115,6 +115,10 @@ pub struct SessionView {
     /// Session d'un compte de la base centrale : le frontend affiche alors les
     /// données communes au lieu des écrans de démonstration.
     pub centrale: bool,
+    /// Message à montrer une fois, à l'ouverture de la session (par exemple :
+    /// la session du même compte sur un autre poste vient d'être fermée).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub avertissement: Option<String>,
 }
 
 /// L'agent authentifié, tel que le voit une commande après [`AuthState::exiger`].
@@ -420,6 +424,7 @@ impl AuthState {
                         coopec,
                         agence,
                         centrale: false,
+                        avertissement: None,
                     },
                     empreinte,
                 ))
@@ -758,6 +763,7 @@ mod tests {
             coopec: "Coopec".into(),
             agence: "Agence".into(),
             centrale: true,
+            avertissement: None,
         }
     }
 

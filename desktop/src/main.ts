@@ -1,6 +1,8 @@
 // Sous-ensembles latin uniquement (langue de l'interface : français).
 // Les autres alphabets embarqués par défaut (cyrillique, grec, vietnamien...)
 // n'ont aucun usage ici et alourdissent l'application pour rien.
+import { invoke } from "@tauri-apps/api/core";
+import { renderAdministrationLocale, renderComptes, renderRapportActivite } from "./views/central/administration";
 import "@fontsource/inter/latin-400.css";
 import "@fontsource/inter/latin-500.css";
 import "@fontsource/inter/latin-600.css";
@@ -75,7 +77,11 @@ const NAV_PAR_ROLE: Record<Role, NavItem[]> = {
     { path: "/imports", label: "Import données" },
     { path: "/rapports", label: "Rapports" },
   ],
-  superadmin: [{ path: "/journal", label: "Journal des actions" }],
+  superadmin: [
+    { path: "/journal", label: "Journal des actions" },
+    { path: "/comptes", label: "Comptes" },
+    { path: "/rapport-activite", label: "Rapport d'activité" },
+  ],
 };
 
 // Compte de la base centrale : mêmes données que sur les téléphones. Les écrans
@@ -97,7 +103,11 @@ const NAV_CENTRALE: Record<Role, NavItem[]> = {
     { path: "/regles", label: "Règles Coopec" },
     { path: "/imports", label: "Import données" },
   ],
-  superadmin: [{ path: "/journal", label: "Journal des actions" }],
+  superadmin: [
+    { path: "/journal", label: "Journal des actions" },
+    { path: "/comptes", label: "Comptes" },
+    { path: "/rapport-activite", label: "Rapport d'activité" },
+  ],
 };
 
 const ACCUEIL_PAR_ROLE: Record<Role, string> = {
@@ -116,13 +126,19 @@ function echapperHtml(texte: string): string {
   return texte.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
 }
 
-function afficherLogin() {
+function afficherLogin(avis = "") {
   const app = document.getElementById("app")!;
   app.innerHTML = `<div id="login-root"></div>`;
   void renderLogin(app.querySelector("#login-root")!, (session) => {
     afficherApplication(session);
-  });
+  }, undefined, avis);
 }
+
+// Le même compte vient de se connecter sur un autre poste : cette session
+// est fermée côté serveur, on revient à l'écran de connexion.
+window.addEventListener("vigie:session-remplacee", (e) => {
+  void seDeconnecter().then(() => afficherLogin((e as CustomEvent<string>).detail));
+});
 
 function buildShell(session: Session): HTMLElement {
   const app = document.getElementById("app")!;
@@ -158,21 +174,61 @@ function buildShell(session: Session): HTMLElement {
 
   app.querySelector("#deconnexion")?.addEventListener("click", () => {
     arreterSurveillance();
-    void seDeconnecter().then(afficherLogin);
+    void seDeconnecter().then(() => afficherLogin());
   });
 
   return app;
 }
 
+interface EtatCentrale {
+  configuree: boolean;
+  enLigne: boolean | null;
+  actesEnAttente: number;
+  derniereAnalyse: string | null;
+  bilanAnalyse: string | null;
+}
+
+/** Base centrale : en ligne ou non, actes en attente d'envoi, dernière
+ * analyse automatique. Le suivi tourne côté Rust (lib.rs, suivre_centrale) ;
+ * l'écran le relit toutes les 15 secondes. */
+function suivreBaseCentrale(racine: HTMLElement) {
+  const reseau = racine.querySelector<HTMLElement>("#statut-reseau");
+  const sync = racine.querySelector<HTMLElement>("#statut-sync");
+  const maj = async () => {
+    if (!reseau?.isConnected) return window.clearInterval(minuterie);
+    let etat: EtatCentrale;
+    try {
+      etat = await invoke<EtatCentrale>("etat_centrale");
+    } catch {
+      return;
+    }
+    const attente = etat.actesEnAttente
+      ? ` · ${etat.actesEnAttente} acte${etat.actesEnAttente > 1 ? "s" : ""} en attente d'envoi`
+      : "";
+    if (!etat.configuree) {
+      reseau.innerHTML = `Poste autonome (pas de base centrale)`;
+    } else if (etat.enLigne === null) {
+      reseau.innerHTML = `<span class="statusbar__dot"></span> Base centrale : vérification…`;
+    } else if (etat.enLigne) {
+      reseau.innerHTML = `<span class="statusbar__dot statusbar__dot--ok"></span> Base centrale : en ligne${attente}`;
+    } else {
+      reseau.innerHTML = `<span class="statusbar__dot statusbar__dot--warn"></span> Base centrale injoignable${attente}${attente ? ", envoi automatique au retour du réseau" : ""}`;
+    }
+    reseau.classList.toggle("statusbar__item--alerte", etat.enLigne === false);
+    if (sync) {
+      sync.textContent = etat.derniereAnalyse
+        ? `Analyse automatique à ${new Date(etat.derniereAnalyse).toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" })}${etat.bilanAnalyse ? ` : ${etat.bilanAnalyse}` : ""}`
+        : "Filtrage local actif";
+    }
+  };
+  const minuterie = window.setInterval(() => void maj(), 15_000);
+  void maj();
+}
+
 async function majBarreEtat(racine: HTMLElement) {
-  const reseau = racine.querySelector("#statut-reseau");
-  if (reseau) {
-    reseau.innerHTML = `<span class="statusbar__dot statusbar__dot--ok"></span> Connecté`;
-  }
+  suivreBaseCentrale(racine);
 
   const listes = racine.querySelector("#statut-listes");
-  const sync = racine.querySelector("#statut-sync");
-  if (sync) sync.textContent = "Filtrage local actif";
   if (!listes) return;
   try {
     const sources = await etatSources();
@@ -238,6 +294,8 @@ function afficherApplication(session: Session) {
   registerRoute("/assistant", renderAssistant);
   registerRoute("/rapports", renderRapports);
   registerRoute("/journal", renderJournal);
+  registerRoute("/comptes", renderAdministrationLocale);
+  registerRoute("/rapport-activite", renderAdministrationLocale);
 
   // Routes front officer
   registerRoute("/front/tableau-bord", renderTableauBord);
@@ -257,6 +315,8 @@ function afficherApplication(session: Session) {
     registerRoute("/front/tableau-bord", renderDossiersCentraux);
     registerRoute("/front/membre", renderDossierCentral);
     registerRoute("/front/pieces", renderPiecesCentrales);
+    registerRoute("/comptes", renderComptes);
+    registerRoute("/rapport-activite", renderRapportActivite);
   }
 
   onRouteChange((path) => renderNav(session, path));
@@ -265,6 +325,19 @@ function afficherApplication(session: Session) {
   navigate(ACCUEIL_PAR_ROLE[session.role]);
   startRouter(content);
   surveillerInactivite();
+  if (session.avertissement) afficherAvertissement(session.avertissement);
+}
+
+/** Bandeau bref en haut de l'écran, fermé par un clic. */
+function afficherAvertissement(texte: string) {
+  const bandeau = document.createElement("div");
+  bandeau.className = "avertissement-global";
+  bandeau.setAttribute("role", "status");
+  bandeau.textContent = texte;
+  bandeau.title = "Cliquer pour fermer";
+  bandeau.addEventListener("click", () => bandeau.remove());
+  document.body.appendChild(bandeau);
+  setTimeout(() => bandeau.remove(), 15000);
 }
 
 async function bootstrap() {

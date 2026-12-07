@@ -152,6 +152,14 @@ insert into t_ops values
   ('CPT-P010', 'VIG-CAS-10-S5', '2026-11-26', '10:15', 'debit', 610000, 'transfer', 'Virement émis', 'CPT-P015', 'virement', 'mobile', 'Cotonou', null),
   ('CPT-P015', 'VIG-CAS-10-R5', '2026-11-26', '10:15', 'credit', 610000, 'transfer', 'Virement reçu', 'CPT-P010', 'virement', 'mobile', 'Cotonou', null);
 
+-- Cotisations de tontine versées au collecteur KPATINVO, qui a procuration
+-- sur les comptes de trois membres (règle I02, mandataire commun).
+insert into t_ops values
+  ('CPT-P008', 'VIG-CAS-2-S1', '2026-11-14', '10:20', 'debit', 60000, 'transfer', 'Virement émis', 'CPT-P002', 'virement', 'agent', 'Bohicon', null),
+  ('CPT-P002', 'VIG-CAS-2-R1', '2026-11-14', '10:20', 'credit', 60000, 'transfer', 'Virement reçu', 'CPT-P008', 'virement', 'agent', 'Bohicon', null),
+  ('CPT-P009', 'VIG-CAS-2-S2', '2026-11-15', '16:05', 'debit', 45000, 'transfer', 'Virement émis', 'CPT-P002', 'virement', 'agent', 'Bohicon', null),
+  ('CPT-P002', 'VIG-CAS-2-R2', '2026-11-15', '16:05', 'credit', 45000, 'transfer', 'Virement reçu', 'CPT-P009', 'virement', 'agent', 'Bohicon', null);
+
 insert into public.transactions (reference, account_id, booking_date, value_date, direction, amount, currency, category,
                                  description, counterparty_name, status)
 select o.reference, a.id, o.jour, o.jour, o.sens, o.montant, 'XOF', o.categorie, o.libelle,
@@ -164,3 +172,34 @@ insert into public.vigie_operations (transaction_id, heure, canal, type_operatio
 select t.id, o.heure, o.canal, o.type_op, o.ville, o.contrepartie, o.pays
   from t_ops o join public.transactions t on t.reference = o.reference
 on conflict (transaction_id) do nothing;
+
+-- --- Mandataires (procurations) -------------------------------------------------
+--
+-- KOUDOGBO Hermann, inconnu de la Coopec comme client, a procuration sur le
+-- compte de VIGNON (pivot du réseau) et sur trois des cinq comptes qui
+-- reçoivent puis retirent l'argent : c'est lui qui relie ces étudiants.
+-- KPATINVO Séverin, collecteur de tontine et lui-même client (CPT-P002), a
+-- procuration sur les comptes de trois membres qui lui versent des
+-- cotisations : situation souvent légitime, que l'agent doit vérifier.
+create temp table t_mandats (compte text, prenom text, nom text, piece text, naissance date) on commit drop;
+insert into t_mandats values
+  ('CPT-P010', 'Hermann', 'KOUDOGBO', 'NPI-FICTIF-2001', '1990-03-02'),
+  ('CPT-P011', 'Hermann', 'KOUDOGBO', 'NPI-FICTIF-2001', '1990-03-02'),
+  ('CPT-P013', 'Hermann', 'KOUDOGBO', 'NPI-FICTIF-2001', '1990-03-02'),
+  ('CPT-P014', 'Hermann', 'KOUDOGBO', 'NPI-FICTIF-2001', '1990-03-02'),
+  ('CPT-P004', 'Séverin', 'KPATINVO', 'NPI-FICTIF-1002', '1974-02-08'),
+  ('CPT-P008', 'Séverin', 'KPATINVO', 'NPI-FICTIF-1002', '1974-02-08'),
+  ('CPT-P009', 'Séverin', 'KPATINVO', 'NPI-FICTIF-1002', '1974-02-08');
+
+insert into public.company_contacts (company_id, first_name, last_name, position, id_document_type, id_document_number,
+                                     nationality, birth_date, is_legal_representative, is_primary_contact)
+select distinct a.company_id, m.prenom, m.nom, 'Mandataire (procuration)', 'NPI', m.piece, 'Béninoise', m.naissance, false, false
+  from t_mandats m join public.accounts a on a.account_number = m.compte
+ where not exists (select 1 from public.company_contacts k
+                    where k.company_id = a.company_id and k.id_document_number = m.piece);
+
+insert into public.account_mandates (account_id, contact_id, signature_type, daily_limit, per_operation_limit, valid_from)
+select a.id, k.id, 'sole', 1000000, 500000, date '2026-10-01'
+  from t_mandats m join public.accounts a on a.account_number = m.compte
+  join public.company_contacts k on k.company_id = a.company_id and k.id_document_number = m.piece
+ where not exists (select 1 from public.account_mandates d where d.account_id = a.id and d.contact_id = k.id);

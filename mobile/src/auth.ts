@@ -28,6 +28,8 @@ export interface Session {
   rafraichissement?: string;
   /** Instant d'expiration du jeton, en millisecondes depuis l'époque. */
   expire?: number;
+  /** Message à montrer une fois après la connexion. */
+  avertissement?: string;
 }
 
 /** Enregistre la session pour la durée de vie de l'onglet ou de

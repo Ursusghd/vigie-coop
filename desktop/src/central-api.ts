@@ -1,4 +1,21 @@
-import { invoke } from "@tauri-apps/api/core";
+import { invoke as invokeTauri, type InvokeArgs } from "@tauri-apps/api/core";
+
+/** Préfixe d'erreur du serveur : le compte s'est connecté sur un autre poste. */
+export const SESSION_REMPLACEE = "SESSION_REMPLACEE";
+
+/** Toute réponse « session remplacée » ramène à l'écran de connexion
+ * (main.ts écoute l'événement), où que l'agent se trouve. */
+async function invoke<T>(commande: string, args?: InvokeArgs): Promise<T> {
+  try {
+    return await invokeTauri<T>(commande, args);
+  } catch (erreur) {
+    const texte = String(erreur);
+    if (texte.includes(SESSION_REMPLACEE)) {
+      window.dispatchEvent(new CustomEvent("vigie:session-remplacee", { detail: texte.replace(`${SESSION_REMPLACEE} : `, "") }));
+    }
+    throw erreur;
+  }
+}
 
 // Données communes au téléphone et au poste, lues dans la base centrale par
 // Rust (src-tauri/src/central.rs). Réservé aux sessions ouvertes par un compte
@@ -223,6 +240,89 @@ export interface ReseauDetecte {
   compte: string;
   regles: string[];
   noeuds: { id: string; nom: string; compte: string | null; role: string }[];
-  liens: { source: string; cible: string; montant: number; le: string; nombre: number }[];
+  /** `nature` : « virement » (argent) ou « mandat » (procuration) ; absente d'un graphe d'avant la règle I02. */
+  liens: { source: string; cible: string; montant: number; le: string; nombre: number; nature?: "virement" | "mandat" }[];
 }
 export const lireReseau = (compte: string) => invoke<ReseauDetecte | null>("central_reseau", { compte });
+
+// --- Administration (superadmin) ------------------------------------------------
+
+export type StatutCompte = "actif" | "suspendu" | "supprime";
+export interface CompteCentral {
+  identifiant: string;
+  nom: string;
+  role: "front" | "conformite" | "superadmin";
+  agence: string;
+  coopec: string;
+  statut: StatutCompte;
+  motif: string | null;
+  statutLe: string | null;
+  statutPar: string | null;
+  suspenduJusqu: string | null;
+  creeLe: string;
+  soi: boolean;
+  secondFacteur: boolean;
+  sessions: { appareil: "poste" | "telephone"; depuis: string }[];
+  derniereConnexion: string | null;
+}
+
+const administrer = <T>(fonction: string, parametres: Record<string, unknown> = {}) =>
+  invoke<T>("central_administrer", { fonction, parametres });
+
+export const lireComptes = () => administrer<CompteCentral[]>("vigie_sa_comptes");
+export const creerCompte = (identifiant: string, nom: string, role: string, agence: string, motDePasse: string) =>
+  administrer<void>("vigie_sa_creer_compte", { p_identifiant: identifiant, p_nom: nom, p_role: role, p_agence: agence, p_mot_de_passe: motDePasse });
+export const suspendreCompte = (identifiant: string, motif: string, jusqu: string | null) =>
+  administrer<void>("vigie_sa_suspendre", { p_identifiant: identifiant, p_motif: motif, p_jusqu: jusqu });
+export const reactiverCompte = (identifiant: string, motif: string) =>
+  administrer<void>("vigie_sa_reactiver", { p_identifiant: identifiant, p_motif: motif });
+export const supprimerCompte = (identifiant: string, motif: string) =>
+  administrer<void>("vigie_sa_supprimer", { p_identifiant: identifiant, p_motif: motif });
+export const nouveauMotDePasse = (identifiant: string, motDePasse: string) =>
+  administrer<void>("vigie_sa_nouveau_mot_de_passe", { p_identifiant: identifiant, p_mot_de_passe: motDePasse });
+export const reinitialiserDoubleAuth = (identifiant: string) =>
+  administrer<void>("vigie_sa_reinitialiser_2fa", { p_identifiant: identifiant });
+
+export interface ActiviteAgence {
+  agence: string;
+  personnes: number;
+  actes: number;
+  connexions: number;
+  alertesConsultees: number;
+  dispositions: number;
+  dossiersCompletes: number;
+  dossiersTransmis: number;
+  dossiersValides: number;
+  dossiersRenvoyes: number;
+  fichesClients: number;
+  piecesRenouvelees: number;
+  verifications: number;
+  imports: number;
+  exports: number;
+  analyses: number;
+}
+export interface RapportActiviteCentral {
+  du: string;
+  au: string;
+  genereLe: string;
+  generePar: string;
+  coopec: string;
+  agences: ActiviteAgence[];
+  parPersonne: { nom: string; role: string; agence: string; actes: number; premier: string; dernier: string }[];
+  dispositions: { libelle: string; nombre: number }[];
+  alertes: {
+    recues: number;
+    enCours: number;
+    nonLues: number;
+    delaiMoyenLectureHeures: number | null;
+    parFamille: Record<string, number>;
+    parGravite: Record<string, number>;
+  };
+  dossiers: Record<string, number>;
+  comptes: Record<string, number>;
+  evenementsSensibles: { horodatage: string; auteur: string; agence: string; type: string; objet: string; detail: Record<string, unknown> }[];
+}
+export const lireRapportActivite = (du: string, au: string) =>
+  administrer<RapportActiviteCentral>("vigie_sa_rapport", { p_du: du, p_au: au });
+export const exporterRapportActivite = (rapport: { titre: string; sousTitre: string; sections: { titre: string; lignes: string[] }[] }) =>
+  invoke<{ path: string; fileName: string }>("exporter_rapport_activite", { rapport });

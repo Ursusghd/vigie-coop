@@ -9,6 +9,10 @@
 // Ce sont des indicateurs de risque, pas des obligations légales : le calcul
 // donne des faits datés et un graphe, l'agent conclut.
 //
+// Mandataires (règle I02) : une personne qui a procuration sur plusieurs
+// comptes les relie, même sans aucun virement entre eux. Voir
+// `ajouter_mandataires` plus bas.
+//
 // Limites : un dépôt d'espèces ne porte pas de contrepartie et n'entre donc
 // pas dans la convergence ; les chaînes de plusieurs relais (G01) et les
 // cycles (G03) ne sont pas cherchés.
@@ -68,6 +72,9 @@ pub struct Lien {
     /// Premier virement du lien, AAAA-MM-JJTHH:MM:SS.
     pub le: String,
     pub nombre: usize,
+    /// `virement` : argent passé de la source à la cible ; `mandat` : la
+    /// source (un mandataire) a procuration sur le compte cible.
+    pub nature: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -347,11 +354,210 @@ fn graphe(
                     montant: v.montant,
                     le: v.le.format("%Y-%m-%dT%H:%M:%S").to_string(),
                     nombre: 1,
+                    nature: "virement".into(),
                 }),
             }
         }
     }
     (noeuds, liens)
+}
+
+// --- Mandataires (règle I02) --------------------------------------------------
+
+/// Procuration d'une personne sur un compte.
+#[derive(Debug, Clone)]
+pub struct Mandat {
+    pub compte: String,
+    /// Qui est cette personne : numéro de sa pièce d'identité, ou à défaut
+    /// NOM PRÉNOMS. Deux fiches au même numéro sont une seule personne.
+    pub personne: String,
+    pub nom: String,
+}
+
+/// Nombre de titulaires différents sous mandat d'une même personne à partir
+/// duquel la règle I02 donne une alerte à elle seule, sans aucun virement.
+const MIN_TITULAIRES_MANDAT: usize = 3;
+const CATEGORIE_MANDATAIRE: &str = "lien avec des mandataires : mandataire commun";
+
+/// Détection complète : réseaux d'argent (M01, M02, M04, M07), complétés par
+/// les mandataires qui les relient, puis mandataires communs à plusieurs
+/// comptes hors de tout réseau (I02).
+pub fn detecter_avec_mandats(
+    operations: &[Operation],
+    titulaires: &HashMap<String, Titulaire>,
+    mandats: &[Mandat],
+) -> Vec<ReseauDetecte> {
+    let mut reseaux = detecter(operations, titulaires);
+    // Personne -> (nom, comptes de TIERS sous son mandat). Une procuration sur
+    // son propre compte ne relie rien.
+    let mut par_personne: BTreeMap<String, (String, Vec<String>)> = BTreeMap::new();
+    for m in mandats {
+        let personne = cle(&m.personne);
+        if personne.is_empty() {
+            continue;
+        }
+        let titulaire = titulaires.get(m.compte.trim()).and_then(|t| t.identifiant.as_deref()).map(cle);
+        if titulaire.as_deref() == Some(personne.as_str()) {
+            continue;
+        }
+        let entree = par_personne.entry(personne).or_insert_with(|| (m.nom.trim().to_string(), Vec::new()));
+        if !entree.1.iter().any(|c| c == m.compte.trim()) {
+            entree.1.push(m.compte.trim().to_string());
+        }
+    }
+    for (_, comptes) in par_personne.values_mut() {
+        comptes.sort();
+    }
+    let nom_de = |compte: &str| titulaires.get(compte).map_or_else(|| compte.to_string(), |t| t.nom.clone());
+
+    // 1. Réseaux d'argent : chaque mandataire d'un de leurs comptes y entre.
+    let mut deja_signales: HashSet<String> = HashSet::new();
+    for r in &mut reseaux {
+        for (personne, (nom, comptes)) in &par_personne {
+            let id_du = |r: &ReseauDetecte, compte: &str| -> Option<String> {
+                if compte == r.compte {
+                    return Some("pivot".to_string());
+                }
+                r.noeuds.iter().find(|n| n.compte.as_deref() == Some(compte)).map(|n| n.id.clone())
+            };
+            let mut dedans: Vec<&String> = comptes.iter().filter(|c| id_du(r, c).is_some()).collect();
+            // Le compte pivot d'abord, pour la lecture.
+            dedans.sort_by_key(|c| **c != r.compte);
+            if dedans.is_empty() {
+                continue;
+            }
+            let id = format!("m{}", r.noeuds.len());
+            r.noeuds.push(Noeud { id: id.clone(), nom: nom.clone(), compte: None, role: "Mandataire".into() });
+            for compte in comptes {
+                let cible = match id_du(r, compte) {
+                    Some(cible) => cible,
+                    None => {
+                        let autre = format!("n{}", r.noeuds.len());
+                        r.noeuds.push(Noeud {
+                            id: autre.clone(),
+                            nom: nom_de(compte),
+                            compte: Some(compte.clone()),
+                            role: "Autre compte sous le même mandataire".into(),
+                        });
+                        autre
+                    }
+                };
+                r.liens.push(Lien { source: id.clone(), cible, montant: 0.0, le: String::new(), nombre: 1, nature: "mandat".into() });
+            }
+            if dedans.len() >= 2 {
+                deja_signales.insert(personne.clone());
+                if !r.regles.iter().any(|c| c == "I02") {
+                    r.regles.push("I02".into());
+                }
+                let noms: Vec<String> = dedans.iter().map(|c| nom_de(c)).collect();
+                r.motifs.push(format!(
+                    "{nom} a procuration sur {} comptes de ce réseau ({}) : ces comptes ne sont pas indépendants les uns des autres",
+                    dedans.len(),
+                    noms.join(", ")
+                ));
+                if comptes.len() > dedans.len() {
+                    r.motifs.push(format!("{nom} a aussi procuration sur {} autre(s) compte(s), ajouté(s) au graphe", comptes.len() - dedans.len()));
+                }
+                r.gravite = "critique".into();
+            }
+        }
+    }
+
+    // 2. Mandataire commun à plusieurs titulaires, hors réseau d'argent.
+    let derniere = operations.iter().map(|o| o.le).max();
+    for (personne, (nom, comptes)) in &par_personne {
+        if deja_signales.contains(personne) {
+            continue;
+        }
+        let distincts: HashSet<String> = comptes
+            .iter()
+            .map(|c| titulaires.get(c).and_then(|t| t.identifiant.as_deref()).map_or_else(|| cle(c), cle))
+            .collect();
+        if distincts.len() < MIN_TITULAIRES_MANDAT {
+            continue;
+        }
+        // Le mandataire est-il lui-même client ? Son compte porte l'alerte.
+        let propre = titulaires
+            .iter()
+            .filter(|(_, t)| t.identifiant.as_deref().map(cle).as_deref() == Some(personne.as_str()))
+            .map(|(c, _)| c.clone())
+            .min();
+        let compte_alerte = propre.clone().unwrap_or_else(|| comptes[0].clone());
+        if reseaux.iter().any(|r| r.compte == compte_alerte) {
+            continue;
+        }
+        let mut noeuds = vec![Noeud {
+            id: "pivot".into(),
+            nom: if propre.is_some() { nom.clone() } else { nom_de(&compte_alerte) },
+            compte: Some(compte_alerte.clone()),
+            role: if propre.is_some() { "Mandataire, compte personnel".into() } else { "Compte sous mandat".into() },
+        }];
+        let source_mandat = if propre.is_some() {
+            "pivot".to_string()
+        } else {
+            noeuds.push(Noeud { id: "m1".into(), nom: nom.clone(), compte: None, role: "Mandataire".into() });
+            "m1".to_string()
+        };
+        let mut liens = Vec::new();
+        let mut ids: HashMap<String, String> = HashMap::from([(compte_alerte.clone(), "pivot".to_string())]);
+        for compte in comptes {
+            let id = ids
+                .entry(compte.clone())
+                .or_insert_with(|| {
+                    let id = format!("n{}", noeuds.len());
+                    noeuds.push(Noeud { id: id.clone(), nom: nom_de(compte), compte: Some(compte.clone()), role: "Compte sous mandat".into() });
+                    id
+                })
+                .clone();
+            liens.push(Lien { source: source_mandat.clone(), cible: id, montant: 0.0, le: String::new(), nombre: 1, nature: "mandat".into() });
+        }
+        // Argent passé entre ces comptes (et celui du mandataire) en 90 jours.
+        let mut circule = 0.0;
+        if let Some(derniere) = derniere {
+            let depuis = derniere - Duration::days(JOURS_OBSERVES);
+            for o in operations.iter().filter(|o| o.nature == Nature::VirementEmis && o.le >= depuis) {
+                let vers = o.contrepartie.as_deref().unwrap_or("").trim();
+                if let (Some(source), Some(cible)) = (ids.get(o.compte.trim()), ids.get(vers)) {
+                    circule += o.montant;
+                    match liens.iter_mut().find(|l| l.nature == "virement" && &l.source == source && &l.cible == cible) {
+                        Some(l) => {
+                            l.montant += o.montant;
+                            l.nombre += 1;
+                        }
+                        None => liens.push(Lien {
+                            source: source.clone(),
+                            cible: cible.clone(),
+                            montant: o.montant,
+                            le: o.le.format("%Y-%m-%dT%H:%M:%S").to_string(),
+                            nombre: 1,
+                            nature: "virement".into(),
+                        }),
+                    }
+                }
+            }
+        }
+        let noms: Vec<String> = comptes.iter().map(|c| nom_de(c)).collect();
+        let mut motifs = vec![format!(
+            "{nom} a procuration sur les comptes de {} titulaires différents : {}",
+            distincts.len(),
+            noms.join(", ")
+        )];
+        if circule > 0.0 {
+            motifs.push(format!("{} ont circulé entre ces comptes en {JOURS_OBSERVES} jours", fcfa(circule)));
+        }
+        motifs.push("À vérifier : lien familial ou professionnel déclaré (parent, comptable d'un groupement), ou recrutement de prête-noms".into());
+        reseaux.push(ReseauDetecte {
+            compte: compte_alerte,
+            gravite: if circule > 0.0 { "elevee".into() } else { "moderee".into() },
+            categorie: CATEGORIE_MANDATAIRE.into(),
+            regles: vec!["I02".into()],
+            motifs,
+            montant: circule,
+            noeuds,
+            liens,
+        });
+    }
+    reseaux
 }
 
 #[cfg(test)]
@@ -455,5 +661,53 @@ mod tests {
     fn un_retrait_de_salaire_seul_ne_dit_rien() {
         let ops = [op("A", "2026-11-25 08:00", VirementRecu, 2e5, "Employeur"), op("A", "2026-11-25 12:00", Retrait, 2e5, "")];
         assert!(detecter(&ops, &HashMap::new()).is_empty());
+    }
+
+    fn mandat(compte: &str, personne: &str, nom: &str) -> Mandat {
+        Mandat { compte: compte.into(), personne: personne.into(), nom: nom.into() }
+    }
+
+    #[test]
+    fn un_mandataire_commun_au_pivot_et_aux_beneficiaires_entre_dans_le_reseau() {
+        let t = titulaires(&[("P", "PIVOT Jean", "1"), ("B0", "BÉNÉ Zéro", "2"), ("B1", "BÉNÉ Un", "3"), ("Z", "LOIN Zoé", "9")]);
+        let m = [mandat("P", "NPI-77", "RECRUTEUR Paul"), mandat("B0", "NPI-77", "RECRUTEUR Paul"), mandat("Z", "npi-77 ", "Recruteur P.")];
+        let r = detecter_avec_mandats(&circuit(), &t, &m);
+        assert_eq!(r.len(), 1, "le mandataire complète le réseau, il ne fait pas une alerte de plus");
+        let r = &r[0];
+        assert_eq!(r.regles, ["M01", "M02", "M04", "M07", "I02"]);
+        assert!(r.motifs[4].starts_with("RECRUTEUR Paul a procuration sur 2 comptes de ce réseau (PIVOT Jean, BÉNÉ Zéro)"), "{}", r.motifs[4]);
+        let mandats: Vec<&Lien> = r.liens.iter().filter(|l| l.nature == "mandat").collect();
+        assert_eq!(mandats.len(), 3, "P, B0 et le compte Z hors réseau");
+        assert!(r.noeuds.iter().any(|n| n.compte.as_deref() == Some("Z") && n.role.starts_with("Autre compte")));
+    }
+
+    #[test]
+    fn un_mandataire_dun_seul_compte_du_reseau_est_montre_sans_motif() {
+        let t = titulaires(&[("P", "PIVOT Jean", "1")]);
+        let r = detecter_avec_mandats(&circuit(), &t, &[mandat("P", "NPI-5", "ÉPOUSE Marie")]);
+        assert_eq!(r[0].regles.len(), 4);
+        assert!(r[0].noeuds.iter().any(|n| n.role == "Mandataire" && n.nom == "ÉPOUSE Marie"));
+    }
+
+    #[test]
+    fn un_mandataire_de_trois_titulaires_est_signale_meme_sans_virement() {
+        let t = titulaires(&[("A", "AA", "1"), ("B", "BB", "2"), ("C", "CC", "3"), ("K", "COLLECTEUR Kossi", "NPI-K")]);
+        let m = [mandat("A", "NPI-K", "COLLECTEUR Kossi"), mandat("B", "NPI-K", "COLLECTEUR Kossi"), mandat("C", "NPI-K", "COLLECTEUR Kossi"), mandat("K", "NPI-K", "COLLECTEUR Kossi")];
+        let ops = [op("A", "2026-11-20 09:00", VirementEmis, 150_000.0, "K"), op("A", "2026-11-25 09:00", Depot, 5_000.0, "")];
+        let r = detecter_avec_mandats(&ops, &t, &m);
+        assert_eq!(r.len(), 1);
+        let r = &r[0];
+        assert_eq!((r.compte.as_str(), r.gravite.as_str(), r.categorie.as_str()), ("K", "elevee", CATEGORIE_MANDATAIRE));
+        assert_eq!(r.montant, 150_000.0);
+        assert!(r.motifs[0].contains("3 titulaires différents"), "{}", r.motifs[0]);
+        assert_eq!(r.liens.iter().filter(|l| l.nature == "mandat").count(), 3, "sa procuration sur son propre compte ne compte pas");
+        assert_eq!(r.liens.iter().filter(|l| l.nature == "virement").count(), 1);
+    }
+
+    #[test]
+    fn deux_titulaires_sous_mandat_ne_suffisent_pas() {
+        let t = titulaires(&[("A", "AA", "1"), ("B", "BB", "2")]);
+        let m = [mandat("A", "X", "Mère"), mandat("B", "X", "Mère")];
+        assert!(detecter_avec_mandats(&[], &t, &m).is_empty());
     }
 }

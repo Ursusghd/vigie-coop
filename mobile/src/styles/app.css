@@ -601,5 +601,52 @@ select.saisie { font-family: inherit; font-size: inherit; }
 .reseau__detail { background: var(--accent-50); border-radius: 8px; padding: 10px 12px; font-size: 13px; color: var(--gray-700); }
 .reseau__detail .ligne { border-bottom-color: var(--accent-100); }
 .reseau__mouvements summary { min-height: var(--touche); display: flex; align-items: center; color: var(--accent-700); font-size: 14px; text-decoration: underline; }
+.reseau__mandat { stroke: var(--accent-700); stroke-width: 1.5; stroke-dasharray: 2 4; stroke-linecap: round; opacity: 0.8; }
+.reseau__noeud--mandataire rect:not(.reseau__zone) { fill: var(--accent-100); stroke: var(--accent-700); stroke-width: 2; }
 @keyframes reseau-flux { to { stroke-dashoffset: -11; } }
 @media (prefers-reduced-motion: reduce) { .reseau__flux { animation: none; } }
+
+/* Message bref en bas d'écran (bouton retour d'Android). */
+.bulle-info {
+  position: fixed;
+  left: 50%;
+  bottom: 32px;
+  transform: translateX(-50%);
+  max-width: 86vw;
+  padding: 10px 16px;
+  border-radius: 20px;
+  background: rgba(17, 24, 39, 0.92);
+  color: #fff;
+  font-size: 13px;
+  text-align: center;
+  z-index: 1000;
+}
+
+/* Famille d'une alerte (compte mule, réseau, mandataires…). */
+.famille {
+  display: inline-block;
+  padding: 1px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--accent-100);
+  background: var(--accent-50);
+  color: var(--accent-800);
+  font-size: 11px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.famille--compte_mule, .famille--reseau, .famille--mandataires {
+  border-color: var(--danger-100, #ffd8d8);
+  background: var(--danger-50);
+  color: var(--danger-800);
+}
+.familles { display: flex; gap: 6px; overflow-x: auto; padding: 2px 0 10px; -webkit-overflow-scrolling: touch; }
+.familles button {
+  flex: none; min-height: 36px; padding: 0 12px; border-radius: 18px;
+  border: 1px solid var(--gray-200, #d6e2f0); background: var(--white, #fff); color: var(--gray-700);
+  font: inherit; font-size: 13px; font-weight: 600;
+}
+.familles button[aria-pressed="true"] { background: var(--accent-700); border-color: var(--accent-700); color: #fff; }
+.bulle-info--longue { border-radius: 12px; background: var(--warning-800, #8a4a04); line-height: 1.4; }
+.onglets { padding: 8px 16px 0; background: var(--white); border-bottom: 1px solid var(--gray-200); }
+.actions-compte { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-top: 10px; }
+.btn--danger { color: var(--danger-800); border-color: var(--danger-100); }

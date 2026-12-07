@@ -4,7 +4,7 @@ import { alertes, type Alerte } from "../../data/mock";
 import { selectionnerAlerte } from "../../selection";
 import { libelleOperation } from "./clients";
 import { instant, jour } from "./commun";
-import { porteSurUnReseau } from "./reseau";
+import { familleDe } from "../../familles";
 
 // La fiche d'analyse et la déclaration CENTIF se pré-remplissent depuis une
 // alerte et un client au format des écrans existants. On y traduit l'alerte
@@ -14,11 +14,12 @@ export function preparerInstruction(a: AlerteCentrale, c: FicheClient) {
   // Opérations visées : celles des jours cités par les motifs.
   const joursCites = new Set(a.motifs.join(" ").match(/\d{2}\/\d{2}\/\d{4}/g) ?? []);
   const operations = c.operations.filter((o) => o.devise === "XOF");
+  const famille = familleDe(a.categorie);
   const alerte: Alerte = {
     id: a.reference,
     gravite: a.gravite,
     client: a.client,
-    categorie: porteSurUnReseau(a) ? "compte_mule" : "profil",
+    categorie: famille === "compte_mule" ? "compte_mule" : famille === "reseau" || famille === "mandataires" ? "reseau" : "profil",
     statut: a.prise_en_charge_nom ? "en_analyse" : "nouvelle",
     assignee: a.prise_en_charge_nom,
     motifs: a.motifs,

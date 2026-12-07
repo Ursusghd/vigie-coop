@@ -17,6 +17,8 @@ export interface Session {
   agence: string;
   /** Compte de la base centrale : écrans communs avec les téléphones. */
   centrale: boolean;
+  /** Message à montrer une fois après la connexion. */
+  avertissement?: string;
 }
 
 export interface Rattachement {

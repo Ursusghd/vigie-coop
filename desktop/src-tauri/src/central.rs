@@ -30,7 +30,7 @@ const DELAI_RESEAU: Duration = Duration::from_secs(12);
 const DUREE_ATTENTE_CODE: Duration = Duration::from_secs(5 * 60);
 
 pub const ERREUR_IDENTIFIANTS: &str = "Identifiant ou mot de passe incorrect";
-const ERREUR_RESEAU: &str =
+pub const ERREUR_RESEAU: &str =
     "Base centrale injoignable. Vérifiez la connexion Internet, ou utilisez un compte local du poste.";
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -101,7 +101,15 @@ pub struct ProfilCentral {
     pub coopec: String,
     pub agence: String,
     pub actif: bool,
+    /// Vrai si cette connexion a fermé une session du même compte ouverte
+    /// sur un autre poste (une session par type d'appareil).
+    #[serde(skip)]
+    pub autre_session_fermee: bool,
 }
+
+/// Préfixe des erreurs du serveur quand la session a été remplacée par une
+/// connexion plus récente du même compte sur un autre poste.
+pub const SESSION_REMPLACEE: &str = "SESSION_REMPLACEE";
 
 struct Attente {
     identifiant: String,
@@ -139,6 +147,19 @@ const FONCTIONS: &[&str] = &[
     "vigie_transmettre_dossier",
     "vigie_pieces",
     "vigie_renouveler_piece",
+];
+
+/// Fonctions d'administration, réservées au superadmin (gestion des comptes,
+/// rapport d'activité). Le serveur revérifie le rôle.
+const FONCTIONS_ADMIN: &[&str] = &[
+    "vigie_sa_comptes",
+    "vigie_sa_creer_compte",
+    "vigie_sa_suspendre",
+    "vigie_sa_reactiver",
+    "vigie_sa_supprimer",
+    "vigie_sa_nouveau_mot_de_passe",
+    "vigie_sa_reinitialiser_2fa",
+    "vigie_sa_rapport",
 ];
 
 fn chemin_lecture(ressource: &str) -> Option<&'static str> {
@@ -242,6 +263,12 @@ impl CentralState {
 
     pub fn disponible(&self) -> bool {
         self.config.is_some()
+    }
+
+    /// Le serveur répond-il ? Petite requête sans compte (point de santé du
+    /// service d'authentification), faite en fond toutes les 30 secondes.
+    pub async fn joignable(&self) -> bool {
+        matches!(self.appel(reqwest::Method::GET, "/auth/v1/health", None, None).await, Ok((200, _)))
     }
 
     fn config(&self) -> Result<&ConfigCentrale, String> {
@@ -410,6 +437,23 @@ impl CentralState {
             .and_then(|l| l.into_iter().next())
             .filter(|p| p.actif && p.identifiant == identifiant)
             .ok_or_else(|| "Ce compte n'a pas de profil VIGIE-Coop actif".to_string())?;
+        let mut profil = profil;
+        // Une seule session par compte sur les postes : celle-ci ferme
+        // l'éventuelle précédente. Une base d'avant cette règle n'a pas la
+        // fonction (404) : la connexion continue sans elle.
+        let (statut, corps) = self
+            .appel(
+                reqwest::Method::POST,
+                "/rest/v1/rpc/vigie_ouvrir_session",
+                Some(&jeton2),
+                Some(serde_json::json!({ "p_appareil": "poste" })),
+            )
+            .await?;
+        match statut {
+            200 => profil.autre_session_fermee = corps["remplacee"].as_bool().unwrap_or(false),
+            404 => {}
+            _ => return Err(message(&corps, "Ouverture de session refusée par la base centrale")),
+        }
         if let Ok(mut garde) = self.attente.lock() {
             *garde = None;
         }
@@ -417,13 +461,19 @@ impl CentralState {
         Ok((profil, email))
     }
 
-    /// Recopie un acte du poste dans le journal commun.
-    pub async fn transmettre_acte(&self, acte: &crate::journal::ActeATransmettre) -> Result<(), String> {
+    /// Recopie un acte du poste dans le journal commun. `differe` : date à
+    /// laquelle l'acte a eu lieu, quand il part en retard (réseau revenu) ;
+    /// la base, elle, date l'inscription à la réception.
+    pub async fn transmettre_acte(&self, acte: &crate::journal::ActeATransmettre, differe: Option<&str>) -> Result<(), String> {
+        let details = match differe {
+            Some(le) => format!("{} [acte fait sur le poste le {le} UTC, transmis au retour du réseau]", acte.details).trim().to_string(),
+            None => acte.details.clone(),
+        };
         let parametres = serde_json::json!({
             "p_identifiant": acte.identifiant,
             "p_type": acte.action,
             "p_objet": acte.objet,
-            "p_detail": acte.details,
+            "p_detail": details,
             "p_origine": "poste",
         });
         self.fonction("vigie_tracer", parametres).await.map(|_| ())
@@ -447,6 +497,14 @@ impl CentralState {
         let limite = Instant::now() + Duration::from_secs(3);
         while self.actes.load(Ordering::SeqCst) > 0 && Instant::now() < limite {
             tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        // Libère la place du poste dans la base (sans attendre plus de 3 s).
+        if self.session_ouverte() {
+            let _ = tokio::time::timeout(
+                Duration::from_secs(3),
+                self.fonction("vigie_fermer_session", serde_json::json!({ "p_appareil": "poste" })),
+            )
+            .await;
         }
         self.fermer();
     }
@@ -508,7 +566,17 @@ impl CentralState {
         match statut {
             200..=299 => Ok(corps),
             401 => Err("Session de la base centrale expirée : reconnectez-vous".to_string()),
-            _ => Err(message(&corps, &format!("Refus de la base centrale ({statut})"))),
+            _ => {
+                let texte = message(&corps, &format!("Refus de la base centrale ({statut})"));
+                if texte.contains(SESSION_REMPLACEE) {
+                    // Les jetons de cette session ne servent plus à rien.
+                    self.fermer();
+                    return Err(format!(
+                        "{SESSION_REMPLACEE} : votre compte vient de se connecter sur un autre poste, cette session est fermée. Si ce n'est pas vous, prévenez le superadmin."
+                    ));
+                }
+                Err(texte)
+            }
         }
     }
 
@@ -520,6 +588,14 @@ impl CentralState {
     /// Appel d'une fonction demandé par le frontend.
     pub async fn appeler(&self, fonction: &str, parametres: serde_json::Value) -> Result<serde_json::Value, String> {
         if !FONCTIONS.contains(&fonction) {
+            return Err(format!("Fonction non autorisée : {fonction}"));
+        }
+        self.fonction(fonction, parametres).await
+    }
+
+    /// Appel d'une fonction d'administration demandé par le superadmin.
+    pub async fn administrer(&self, fonction: &str, parametres: serde_json::Value) -> Result<serde_json::Value, String> {
+        if !FONCTIONS_ADMIN.contains(&fonction) {
             return Err(format!("Fonction non autorisée : {fonction}"));
         }
         self.fonction(fonction, parametres).await
@@ -623,9 +699,9 @@ mod tests {
                 objet: "lot:essai".into(),
                 details: "colonnes : Montant <- Mvt".into(),
             };
-            etat.transmettre_acte(&acte).await.unwrap();
+            etat.transmettre_acte(&acte, None).await.unwrap();
             acte.identifiant = "quelqu.un.dautre".into();
-            assert!(etat.transmettre_acte(&acte).await.is_err());
+            assert!(etat.transmettre_acte(&acte, None).await.is_err());
             assert!(etat.fonction("vigie_lire_journal", serde_json::json!({})).await.is_err(), "réservé au superadmin");
             if std::env::var("VIGIE_ESSAI_SYNCHRO").is_err() {
                 return;

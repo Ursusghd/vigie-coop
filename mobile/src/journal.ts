@@ -1,7 +1,8 @@
-// Journal des actions, seul écran du superadmin : qui a fait quoi, quand, sur
-// tous les téléphones et tous les postes. Lecture seule.
+// Journal des actions du superadmin : qui a fait quoi, quand, sur tous les
+// téléphones et tous les postes. Lecture seule. Les comptes et le rapport
+// d'activité sont dans administration.ts.
 
-import type { Session } from "./auth";
+import { brancherEnteteAdmin, enteteAdmin, type NavigationAdmin } from "./administration";
 import { chargerJournal, dateHeure, ErreurCentrale, type Acte } from "./central";
 import { app, echapper, estEcranCourant, nouvelEcran } from "./ui";
 
@@ -25,6 +26,14 @@ const LIBELLES: Record<string, string> = {
   journal_consulte: "Journal consulté",
   compte_enregistre: "Compte créé ou modifié",
   second_facteur_reinitialise: "Code à 6 chiffres réinitialisé",
+  session_remplacee: "Session fermée par une connexion sur un autre appareil",
+  compte_cree: "Compte créé",
+  compte_suspendu: "Compte suspendu",
+  compte_reactive: "Compte réactivé",
+  compte_supprime: "Compte supprimé",
+  mot_de_passe_reinitialise: "Mot de passe réinitialisé",
+  rapport_genere: "Rapport d'activité généré",
+  export_rapport_activite: "Rapport d'activité exporté en PDF",
 };
 
 // Un code inconnu de cette version reste lisible : « import_liste_onu ».
@@ -38,7 +47,8 @@ function detail(a: Acte): string {
     .join(" ; ");
 }
 
-export function ecranJournal(session: Session, quitter: () => void, sessionPerdue: (message: string) => void) {
+export function ecranJournal(nav: NavigationAdmin) {
+  const sessionPerdue = nav.sessionPerdue;
   const numero = nouvelEcran();
   let actes: Acte[] = [];
   let total = 0;
@@ -49,13 +59,7 @@ export function ecranJournal(session: Session, quitter: () => void, sessionPerdu
   const dessiner = () => {
     app.innerHTML = `
       <div class="ecran">
-        <div class="barre">
-          <div>
-            <div class="barre__titre">Journal des actions</div>
-            <div class="barre__sous">${echapper(session.nom)} · superadmin</div>
-          </div>
-          <button class="barre__retour" id="quitter">Quitter</button>
-        </div>
+        ${enteteAdmin(nav, "journal", "Journal des actions")}
         <div class="corps">
           <form id="recherche">
             <label class="champ" for="texte">Personne, référence ou détail</label>
@@ -78,7 +82,7 @@ export function ecranJournal(session: Session, quitter: () => void, sessionPerdu
           ${actes.length < total ? `<button class="btn" id="suite">Actions plus anciennes</button>` : ""}
         </div>
       </div>`;
-    app.querySelector("#quitter")!.addEventListener("click", quitter);
+    brancherEnteteAdmin(nav);
     app.querySelector("#suite")?.addEventListener("click", () => void charger(true));
     app.querySelector("#recherche")!.addEventListener("submit", (e) => {
       e.preventDefault();

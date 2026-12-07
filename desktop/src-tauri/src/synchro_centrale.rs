@@ -11,7 +11,7 @@
 
 use crate::central::CentralState;
 use crate::profilage::{AlerteProfilView, ClientImporte, ProfilageState, TransactionImportee};
-use crate::reseaux::{self, Lien, Nature, Noeud, Operation, ReseauDetecte, Titulaire};
+use crate::reseaux::{self, Lien, Mandat, Nature, Noeud, Operation, ReseauDetecte, Titulaire};
 use chrono::NaiveDateTime;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
@@ -24,6 +24,17 @@ const MAX_MOTIFS: usize = 10;
 struct Lot {
     clients: Vec<ClientCentral>,
     operations: Vec<OperationCentrale>,
+    /// Procurations. Absentes d'une base dont les scripts datent d'avant la
+    /// règle I02 : les graphes sont alors sans mandataires.
+    #[serde(default)]
+    mandats: Vec<MandatCentral>,
+}
+
+#[derive(Debug, Deserialize)]
+struct MandatCentral {
+    compte: String,
+    personne: String,
+    nom: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -115,7 +126,12 @@ fn chercher_reseaux(lot: &Lot) -> Vec<ReseauDetecte> {
             Some(Operation { compte: o.compte.clone(), le, nature, montant: o.montant, contrepartie: o.contrepartie.clone() })
         })
         .collect();
-    reseaux::detecter(&operations, &titulaires)
+    let mandats: Vec<Mandat> = lot
+        .mandats
+        .iter()
+        .map(|m| Mandat { compte: m.compte.clone(), personne: m.personne.clone(), nom: m.nom.clone() })
+        .collect();
+    reseaux::detecter_avec_mandats(&operations, &titulaires, &mandats)
 }
 
 fn traduire(lot: Lot) -> (Vec<ClientImporte>, Vec<TransactionImportee>) {
@@ -267,7 +283,22 @@ pub async fn reseau(central: &CentralState, compte: &str) -> Result<Option<Resea
     Ok(chercher_reseaux(&lot).into_iter().find(|r| r.compte == compte))
 }
 
+/// Une seule analyse à la fois : celle lancée par l'agent et celle lancée
+/// automatiquement au retour du réseau ne se chevauchent pas.
+static ANALYSE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+/// Analyse automatique : ne fait rien si une analyse est déjà en cours.
+pub async fn synchroniser_si_libre(central: &CentralState, profilage: &ProfilageState) -> Option<Result<BilanSynchro, String>> {
+    let _garde = ANALYSE.try_lock().ok()?;
+    Some(analyser(central, profilage).await)
+}
+
 pub async fn synchroniser(central: &CentralState, profilage: &ProfilageState) -> Result<BilanSynchro, String> {
+    let _garde = ANALYSE.lock().await;
+    analyser(central, profilage).await
+}
+
+async fn analyser(central: &CentralState, profilage: &ProfilageState) -> Result<BilanSynchro, String> {
     let lot = lire_lot(central).await?;
     let reseaux = chercher_reseaux(&lot);
     let (clients, operations) = traduire(lot);
@@ -359,5 +390,28 @@ mod tests {
             o["sens"] = "credit".into();
         }
         assert_eq!(chercher_reseaux(&serde_json::from_value(brut).unwrap()).len(), 1);
+    }
+
+    /// Essai sur un export réel de la base centrale :
+    /// VIGIE_LOT=/chemin/lot.json cargo test --lib lot_reel -- --ignored --nocapture
+    #[test]
+    #[ignore]
+    fn lot_reel() {
+        let chemin = std::env::var("VIGIE_LOT").expect("VIGIE_LOT");
+        let lot: Lot = serde_json::from_str(&std::fs::read_to_string(chemin).unwrap()).unwrap();
+        let reseaux = chercher_reseaux(&lot);
+        if let Ok(sortie) = std::env::var("VIGIE_GRAPHES") {
+            std::fs::write(sortie, serde_json::to_string_pretty(&reseaux).unwrap()).unwrap();
+        }
+        for r in reseaux {
+            println!("== {} [{}] {} {:?}", r.compte, r.gravite, r.categorie, r.regles);
+            for m in &r.motifs {
+                println!("   - {m}");
+            }
+            for n in &r.noeuds {
+                println!("   o {} {} ({:?}) {}", n.id, n.nom, n.compte, n.role);
+            }
+            println!("   {} liens dont {} mandats", r.liens.len(), r.liens.iter().filter(|l| l.nature == "mandat").count());
+        }
     }
 }

@@ -11,6 +11,7 @@
 // client fait l'objet d'un soupçon. C'est le serveur qui l'impose (règles
 // d'accès de central/schema.sql), pas seulement cet écran.
 
+import { mettreEnAttente, nombreEnAttente } from "./attente";
 import type { Session } from "./auth";
 import {
   chargerDossier,
@@ -109,6 +110,7 @@ export function ecranDossiers({ session, sortie }: OptionsListe) {
         </div>
         <div class="corps">
           <div class="compteur">${echapper(statut)}</div>
+          ${nombreEnAttente() ? `<div class="info">${nombreEnAttente()} enregistrement(s) fait(s) sans réseau, en attente d'envoi : ils partiront tout seuls au retour du réseau.</div>` : ""}
           ${erreur ? `<div class="erreur">${echapper(erreur)}</div>` : ""}
           ${
             dossiers === null
@@ -360,7 +362,21 @@ function ecranDossier(options: OptionsListe, id: string, message = "") {
           return;
         }
         void tenter(async () => {
-          await enregistrerDossier(d.id, saisie);
+          try {
+            await enregistrerDossier(d.id, saisie);
+          } catch (e) {
+            if (!(e instanceof ErreurCentrale && e.nature === "reseau")) throw e;
+            // Pas de réseau : la saisie attend sur le téléphone et partira
+            // seule au retour du réseau (attente.ts).
+            const ref = `Dossier ${d.reference}`;
+            mettreEnAttente({ fonction: "vigie_enregistrer_dossier", parametres: { p_dossier: d.id, p_champs: saisie }, libelle: ref });
+            if (transmettre) mettreEnAttente({ fonction: "vigie_transmettre_dossier", parametres: { p_dossier: d.id }, libelle: `${ref} (transmission)` });
+            if (!estEcranCourant(numero)) return;
+            dessiner({ ...d, ...saisie }, transmettre
+              ? "Pas de réseau : la saisie et la transmission sont gardées sur ce téléphone. Elles partiront toutes seules dès le retour du réseau."
+              : "Pas de réseau : la saisie est gardée sur ce téléphone. Elle partira toute seule dès le retour du réseau.");
+            return;
+          }
           if (transmettre) {
             await transmettreDossier(d.id);
             await recharger("Dossier transmis à la conformité. Il n'est plus modifiable.");

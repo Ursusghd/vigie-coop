@@ -320,7 +320,18 @@ begin
       from public.transactions t join public.accounts a on a.id = t.account_id
       left join public.vigie_operations x on x.transaction_id = t.id
       where t.currency = 'XOF' and a.currency = 'XOF' and a.account_type in ('current', 'savings', 'payroll')
-        and t.status = 'booked' and t.amount > 0), '[]'::jsonb));
+        and t.status = 'booked' and t.amount > 0), '[]'::jsonb),
+    -- Procurations en cours (règle I02). Une personne se reconnaît à sa pièce
+    -- d'identité : deux fiches de contact au même numéro sont une seule
+    -- personne, même rattachées à deux clients différents.
+    'mandats', coalesce((select jsonb_agg(jsonb_build_object(
+        'compte', a.account_number,
+        'personne', coalesce(nullif(btrim(k.id_document_number), ''), upper(btrim(k.last_name) || ' ' || btrim(k.first_name))),
+        'nom', upper(btrim(k.last_name)) || ' ' || btrim(k.first_name)) order by a.id, k.id)
+      from public.account_mandates d join public.accounts a on a.id = d.account_id
+      join public.company_contacts k on k.id = d.contact_id
+      where a.currency = 'XOF' and d.signature_type <> 'view_only'
+        and (d.valid_to is null or d.valid_to >= current_date)), '[]'::jsonb));
 end
 $$;
 

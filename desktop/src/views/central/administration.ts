@@ -1,0 +1,372 @@
+import {
+  confirmerIdentite, creerCompte, exporterRapportActivite, lireComptes, lireRapportActivite, nouveauMotDePasse,
+  reactiverCompte, reinitialiserDoubleAuth, supprimerCompte, suspendreCompte,
+  type CompteCentral, type RapportActiviteCentral,
+} from "../../central-api";
+import { sessionActive } from "../../auth";
+import { FAMILLES } from "../../familles";
+import { LIBELLES } from "../conformite/journal";
+import { bandeau, e, entete, instant, jour, nouvelleRacine, surface, texteErreur, vide } from "./commun";
+
+// Écrans du superadmin, branchés sur la base centrale :
+//   - Comptes : créer, suspendre (par exemple le temps d'une enquête),
+//     réactiver, supprimer, redonner un mot de passe ou un nouveau QR code ;
+//   - Rapport d'activité : ce que chaque agence a fait sur une période, en
+//     chiffres, exportable en PDF.
+// Le serveur revérifie le rôle à chaque appel et inscrit l'acte au journal.
+// Le superadmin ne voit jamais le nom d'un client ni le contenu d'une alerte.
+
+const ROLES: Record<CompteCentral["role"], string> = { front: "Front officer", conformite: "Conformité", superadmin: "Superadmin" };
+const STATUTS: Record<CompteCentral["statut"], string> = { actif: "Actif", suspendu: "Suspendu", supprime: "Supprimé" };
+const APPAREILS = { poste: "poste", telephone: "téléphone" };
+
+type Action = "creer" | "suspendre" | "reactiver" | "supprimer" | "mot_de_passe" | "double_auth";
+
+const TITRES: Record<Action, string> = {
+  creer: "Nouveau compte",
+  suspendre: "Suspendre le compte",
+  reactiver: "Réactiver le compte",
+  supprimer: "Supprimer le compte",
+  mot_de_passe: "Donner un nouveau mot de passe",
+  double_auth: "Réinitialiser la double authentification",
+};
+
+const EXPLICATIONS: Record<Action, string> = {
+  creer: "La personne se connectera avec cet identifiant et ce mot de passe, puis enregistrera son code à 6 chiffres (QR code) à sa première connexion. Remettez-lui le mot de passe en main propre.",
+  suspendre: "La personne est déconnectée tout de suite, sur le poste comme sur le téléphone, et ne peut plus se connecter jusqu'à ce que vous réactiviez le compte. Rien n'est effacé. Exemple : le temps d'une enquête interne.",
+  reactiver: "La personne pourra de nouveau se connecter, avec son mot de passe et son code habituels.",
+  supprimer: "Définitif : la personne ne pourra plus jamais se connecter avec ce compte. Son nom reste dans le journal et sur les dispositions qu'elle a prises (conservation obligatoire). L'identifiant ne pourra pas être réutilisé.",
+  mot_de_passe: "Pour un mot de passe oublié. Les sessions ouvertes sont fermées. Remettez le nouveau mot de passe en main propre.",
+  double_auth: "Pour un téléphone perdu ou changé. Les sessions ouvertes sont fermées ; à sa prochaine connexion, la personne scannera un nouveau QR code.",
+};
+
+// --- Comptes ----------------------------------------------------------------------
+
+export function renderComptes(container: HTMLElement) {
+  const racine = nouvelleRacine(container);
+  let comptes: CompteCentral[] | null = null;
+  let filtre: "tous" | CompteCentral["statut"] = "tous";
+  let action: { type: Action; compte: CompteCentral | null } | null = null;
+  let info = "";
+  let erreur = "";
+
+  const charger = async () => {
+    try {
+      comptes = await lireComptes();
+      erreur = "";
+    } catch (x) {
+      erreur = texteErreur(x);
+    }
+    dessiner();
+  };
+
+  function ligne(c: CompteCentral): string {
+    const bouton = (type: Action, libelle: string, danger = false) =>
+      `<button class="btn btn--sm${danger ? " btn--danger" : ""}" data-action="${type}" data-compte="${e(c.identifiant)}">${libelle}</button>`;
+    const actions = c.soi
+      ? "<small>Votre compte</small>"
+      : c.statut === "supprime"
+        ? ""
+        : [
+            c.statut === "actif" ? bouton("suspendre", "Suspendre") : bouton("reactiver", "Réactiver"),
+            bouton("mot_de_passe", "Mot de passe"),
+            bouton("double_auth", "Code 6 chiffres"),
+            bouton("supprimer", "Supprimer", true),
+          ].join(" ");
+    const statut = `<strong>${STATUTS[c.statut]}</strong>${
+      c.statut !== "actif" && c.motif
+        ? `<small>${e(c.motif)}${c.statutLe ? ` · ${instant(c.statutLe)}` : ""}${c.statutPar ? ` · par ${e(c.statutPar)}` : ""}${c.suspenduJusqu ? ` · prévue jusqu'au ${jour(c.suspenduJusqu)}` : ""}</small>`
+        : ""
+    }`;
+    const connecte = c.sessions.length
+      ? c.sessions.map((s) => `${APPAREILS[s.appareil]} depuis ${instant(s.depuis)}`).join("<br>")
+      : "—";
+    return `<tr${c.statut === "actif" ? "" : ' class="is-flagged"'}>
+      <td><strong>${e(c.nom)}</strong><small>${e(c.identifiant)}</small></td>
+      <td>${ROLES[c.role]}</td><td>${e(c.agence)}</td><td>${statut}</td>
+      <td>${c.secondFacteur ? "Enregistré" : "À enregistrer"}</td>
+      <td>${connecte}</td><td>${instant(c.derniereConnexion)}</td>
+      <td style="white-space:nowrap;">${actions}</td></tr>`;
+  }
+
+  function formulaire(): string {
+    if (!action) return "";
+    const { type, compte } = action;
+    const champTexte = (id: string, libelle: string, attributs = "") =>
+      `<label class="decision-field">${libelle}<input class="login__input" id="${id}" ${attributs} /></label>`;
+    let champs = "";
+    if (type === "creer") {
+      champs = `
+        ${champTexte("f-identifiant", "Identifiant (ex. : prenom.nom)", 'autocomplete="off" autocapitalize="none"')}
+        ${champTexte("f-nom", "Nom affiché (ex. : HOUNKPÈ Rose)")}
+        <label class="decision-field">Rôle<select class="select-control" id="f-role">
+          <option value="front">Front officer</option><option value="conformite">Agent de conformité</option><option value="superadmin">Superadmin</option></select></label>
+        ${champTexte("f-agence", "Agence")}
+        ${champTexte("f-mdp-nouveau", "Mot de passe provisoire (10 caractères au moins)", 'type="text" autocomplete="off"')}`;
+    } else if (type === "mot_de_passe") {
+      champs = champTexte("f-mdp-nouveau", "Nouveau mot de passe (10 caractères au moins)", 'type="text" autocomplete="off"');
+    } else if (type !== "double_auth") {
+      champs = `<label class="decision-field">Motif (inscrit au journal)<textarea id="f-motif" rows="2"></textarea></label>`;
+      if (type === "suspendre") champs += champTexte("f-jusqu", "Fin prévue (facultatif, simple rappel)", 'type="date"');
+      if (type === "supprimer") champs += champTexte("f-confirmation", `Pour confirmer, tapez l'identifiant « ${e(compte?.identifiant)} »`, 'autocomplete="off"');
+    }
+    return surface(`${TITRES[type]}${compte ? ` · ${compte.nom}` : ""}`, `
+      <p class="fiche__aide" style="margin-top:0;">${EXPLICATIONS[type]}</p>
+      <form id="form-action" style="display:grid;gap:var(--space-3);max-width:520px;">
+        ${champs}
+        <label class="decision-field">Votre mot de passe (confirmation)<input class="login__input" id="f-mdp" type="password" autocomplete="current-password" /></label>
+        <div style="display:flex;gap:var(--space-2);">
+          <button class="btn btn--primary${type === "supprimer" ? " btn--danger" : ""}" type="submit">${TITRES[type]}</button>
+          <button class="btn" type="button" id="annuler">Annuler</button>
+        </div>
+      </form>`);
+  }
+
+  async function executer(type: Action, compte: CompteCentral | null) {
+    const val = (id: string) => racine.querySelector<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>(`#${id}`)?.value.trim() ?? "";
+    if (!(await confirmerIdentite(val("f-mdp")))) throw new Error("Votre mot de passe est incorrect.");
+    const id = compte?.identifiant ?? "";
+    switch (type) {
+      case "creer":
+        await creerCompte(val("f-identifiant"), val("f-nom"), val("f-role"), val("f-agence"), val("f-mdp-nouveau"));
+        return `Compte « ${val("f-identifiant").toLowerCase()} » créé. Remettez le mot de passe en main propre.`;
+      case "suspendre":
+        await suspendreCompte(id, val("f-motif"), val("f-jusqu") || null);
+        return `Compte de ${compte!.nom} suspendu : ses sessions sont fermées.`;
+      case "reactiver":
+        await reactiverCompte(id, val("f-motif"));
+        return `Compte de ${compte!.nom} réactivé.`;
+      case "supprimer":
+        if (val("f-confirmation").toLowerCase() !== id) throw new Error("L'identifiant tapé ne correspond pas.");
+        await supprimerCompte(id, val("f-motif"));
+        return `Compte de ${compte!.nom} supprimé.`;
+      case "mot_de_passe":
+        await nouveauMotDePasse(id, val("f-mdp-nouveau"));
+        return `Nouveau mot de passe enregistré pour ${compte!.nom}.`;
+      case "double_auth":
+        await reinitialiserDoubleAuth(id);
+        return `${compte!.nom} scannera un nouveau QR code à sa prochaine connexion.`;
+    }
+  }
+
+  function dessiner() {
+    if (!racine.isConnected) return;
+    const liste = (comptes ?? []).filter((c) => filtre === "tous" || c.statut === filtre);
+    const nombre = (s: CompteCentral["statut"]) => (comptes ?? []).filter((c) => c.statut === s).length;
+    const bouton = (id: typeof filtre, libelle: string, n: number) =>
+      `<button class="filter${filtre === id ? " is-active" : ""}" data-filtre="${id}">${libelle}<span class="filter__compte">${n}</span></button>`;
+    racine.innerHTML = `
+      ${entete("Superadmin · base centrale", "Comptes", "Les comptes des agents, sur le poste comme sur le téléphone. Chaque acte est inscrit au journal.",
+        `<button class="btn btn--primary" id="nouveau">Nouveau compte</button>`)}
+      ${bandeau(info, erreur)}
+      ${formulaire()}
+      <div class="queue-toolbar"><div class="filters">
+        ${bouton("tous", "Tous", comptes?.length ?? 0)}${bouton("actif", "Actifs", nombre("actif"))}${bouton("suspendu", "Suspendus", nombre("suspendu"))}${bouton("supprime", "Supprimés", nombre("supprime"))}
+      </div></div>
+      ${comptes === null
+        ? vide(erreur ? "Comptes indisponibles" : "Chargement…")
+        : surface(`${liste.length} compte${liste.length > 1 ? "s" : ""}`, `<table class="table">
+            <thead><tr><th>Personne</th><th>Rôle</th><th>Agence</th><th>Statut</th><th>Code 6 chiffres</th><th>Connecté sur</th><th>Dernière connexion</th><th></th></tr></thead>
+            <tbody>${liste.map(ligne).join("")}</tbody></table>
+            <p class="fiche__aide">Un compte ne peut être ouvert que sur un poste et un téléphone à la fois : une nouvelle connexion ferme la précédente du même type.</p>`, true)}`;
+
+    racine.querySelector("#nouveau")!.addEventListener("click", () => {
+      action = { type: "creer", compte: null };
+      info = "";
+      dessiner();
+    });
+    racine.querySelectorAll<HTMLElement>("[data-filtre]").forEach((b) =>
+      b.addEventListener("click", () => {
+        filtre = b.dataset.filtre as typeof filtre;
+        dessiner();
+      }),
+    );
+    racine.querySelectorAll<HTMLElement>("[data-action]").forEach((b) =>
+      b.addEventListener("click", () => {
+        action = { type: b.dataset.action as Action, compte: comptes!.find((c) => c.identifiant === b.dataset.compte) ?? null };
+        info = "";
+        erreur = "";
+        dessiner();
+        racine.querySelector<HTMLElement>("#form-action input, #form-action textarea")?.focus();
+      }),
+    );
+    racine.querySelector("#annuler")?.addEventListener("click", () => {
+      action = null;
+      dessiner();
+    });
+    racine.querySelector<HTMLFormElement>("#form-action")?.addEventListener("submit", async (ev) => {
+      ev.preventDefault();
+      const envoi = racine.querySelector<HTMLButtonElement>("#form-action button[type=submit]")!;
+      envoi.disabled = true;
+      try {
+        info = (await executer(action!.type, action!.compte)) ?? "";
+        erreur = "";
+        action = null;
+        await charger();
+      } catch (x) {
+        // La saisie reste à l'écran : seul le message change.
+        racine.querySelectorAll(".form-error").forEach((n) => n.remove());
+        racine.querySelector("#form-action")!.insertAdjacentHTML("beforebegin", bandeau("", texteErreur(x)));
+        envoi.disabled = false;
+      }
+    });
+  }
+
+  racine.innerHTML = vide("Chargement…");
+  void charger();
+}
+
+// --- Rapport d'activité -------------------------------------------------------------
+
+const aujourdhui = () => new Date().toISOString().slice(0, 10);
+const ilYa = (jours: number) => new Date(Date.now() - jours * 86_400_000).toISOString().slice(0, 10);
+const FAMILLE = Object.fromEntries(FAMILLES.map((f) => [f.id, f.libelle]));
+const GRAVITE: Record<string, string> = { critique: "Critique", elevee: "Élevée", moderee: "Modérée" };
+const DOSSIER: Record<string, string> = { a_completer: "À compléter", transmis: "Transmis", valide: "Validés", renvoye: "Renvoyés" };
+
+/** Le rapport, section par section : sert à l'écran et au PDF. */
+function sections(r: RapportActiviteCentral): { titre: string; colonnes?: string[]; lignes: string[][] }[] {
+  const comptes = Object.entries(r.comptes).map(([cle, n]) => {
+    const [role, statut] = cle.split(":");
+    return [ROLES[role as CompteCentral["role"]] ?? role, STATUTS[statut as CompteCentral["statut"]] ?? statut, String(n)];
+  });
+  return [
+    {
+      titre: "Activité par agence",
+      colonnes: ["Agence", "Personnes", "Actes", "Connexions", "Alertes consultées", "Dispositions", "Dossiers complétés / transmis / validés / renvoyés", "Fiches clients", "Analyses", "Exports"],
+      lignes: r.agences.map((a) => [
+        a.agence, String(a.personnes), String(a.actes), String(a.connexions), String(a.alertesConsultees), String(a.dispositions),
+        `${a.dossiersCompletes} / ${a.dossiersTransmis} / ${a.dossiersValides} / ${a.dossiersRenvoyes}`, String(a.fichesClients), String(a.analyses), String(a.exports),
+      ]),
+    },
+    {
+      titre: "Activité par personne",
+      colonnes: ["Personne", "Rôle", "Agence", "Actes", "Premier acte", "Dernier acte"],
+      lignes: r.parPersonne.map((p) => [p.nom, ROLES[p.role as CompteCentral["role"]] ?? p.role, p.agence, String(p.actes), instant(p.premier), instant(p.dernier)]),
+    },
+    {
+      titre: "File d'alertes (en chiffres, sans nom de client)",
+      lignes: [
+        [`Alertes reçues sur la période : ${r.alertes.recues}`],
+        [`Non prises en charge aujourd'hui : ${r.alertes.enCours} ; jamais ouvertes : ${r.alertes.nonLues}`],
+        [`Délai moyen avant la première lecture : ${r.alertes.delaiMoyenLectureHeures === null ? "—" : `${r.alertes.delaiMoyenLectureHeures} h`}`],
+        [`Par famille : ${Object.entries(r.alertes.parFamille).map(([f, n]) => `${FAMILLE[f] ?? f} ${n}`).join(" ; ") || "aucune"}`],
+        [`Par gravité : ${Object.entries(r.alertes.parGravite).map(([g, n]) => `${GRAVITE[g] ?? g} ${n}`).join(" ; ") || "aucune"}`],
+      ],
+    },
+    {
+      titre: "Dispositions prises sur la période",
+      colonnes: ["Disposition", "Nombre"],
+      lignes: r.dispositions.map((d) => [d.libelle, String(d.nombre)]),
+    },
+    {
+      titre: "Dossiers membres (état actuel)",
+      lignes: [[Object.entries(r.dossiers).map(([s, n]) => `${DOSSIER[s] ?? s} : ${n}`).join(" ; ") || "aucun"]],
+    },
+    { titre: "Comptes des agents (état actuel)", colonnes: ["Rôle", "Statut", "Nombre"], lignes: comptes },
+    {
+      titre: "Événements sensibles",
+      colonnes: ["Date", "Auteur", "Agence", "Événement", "Objet"],
+      lignes: r.evenementsSensibles.map((x) => [instant(x.horodatage), x.auteur, x.agence || "—", LIBELLES[x.type] ?? x.type, x.objet]),
+    },
+  ];
+}
+
+export function renderRapportActivite(container: HTMLElement) {
+  const racine = nouvelleRacine(container);
+  let du = ilYa(30);
+  let au = aujourdhui();
+  let rapport: RapportActiviteCentral | null = null;
+  let info = "";
+  let erreur = "";
+  let enCours = false;
+
+  const generer = async () => {
+    enCours = true;
+    dessiner();
+    try {
+      rapport = await lireRapportActivite(du, au);
+      erreur = "";
+    } catch (x) {
+      erreur = texteErreur(x);
+    }
+    enCours = false;
+    dessiner();
+  };
+
+  const exporter = async () => {
+    if (!rapport) return;
+    try {
+      const r = rapport;
+      const fichier = await exporterRapportActivite({
+        titre: "Rapport d'activité des agences - VIGIE-Coop",
+        sousTitre: `${r.coopec} · période du ${jour(r.du)} au ${jour(r.au)} · lu dans la base centrale le ${instant(r.genereLe)}`,
+        sections: sections(r).map((s) => ({
+          titre: s.titre,
+          lignes: s.lignes.length
+            ? s.lignes.map((l) => (s.colonnes ? l.map((v, i) => `${s.colonnes![i]} : ${v}`).join(" · ") : l.join(" ")))
+            : ["Rien sur la période."],
+        })),
+      });
+      info = `Rapport enregistré : ${fichier.path}`;
+      erreur = "";
+    } catch (x) {
+      erreur = texteErreur(x);
+    }
+    dessiner();
+  };
+
+  function tableau(s: ReturnType<typeof sections>[number]): string {
+    if (!s.lignes.length) return `<p>Rien sur la période.</p>`;
+    if (!s.colonnes) return s.lignes.map((l) => `<p style="margin:0 0 var(--space-2);">${e(l.join(" "))}</p>`).join("");
+    return `<table class="table"><thead><tr>${s.colonnes.map((c) => `<th>${e(c)}</th>`).join("")}</tr></thead>
+      <tbody>${s.lignes.map((l) => `<tr>${l.map((v) => `<td>${e(v)}</td>`).join("")}</tr>`).join("")}</tbody></table>`;
+  }
+
+  function dessiner() {
+    if (!racine.isConnected) return;
+    racine.innerHTML = `
+      ${entete("Superadmin · base centrale", "Rapport d'activité", "Ce que chaque agence a fait sur la période, d'après le journal commun. Aucun nom de client n'y figure.",
+        `<button class="btn" id="exporter" ${rapport ? "" : "disabled"}>Exporter en PDF</button>`)}
+      ${bandeau(info, erreur)}
+      <form id="periode" class="queue-toolbar" style="align-items:flex-end;gap:var(--space-3);">
+        <label class="decision-field">Du<input class="login__input" id="du" type="date" value="${du}" /></label>
+        <label class="decision-field">Au<input class="login__input" id="au" type="date" value="${au}" /></label>
+        <div class="filters">
+          <button class="filter" type="button" data-jours="0">Aujourd'hui</button>
+          <button class="filter" type="button" data-jours="7">7 jours</button>
+          <button class="filter" type="button" data-jours="30">30 jours</button>
+        </div>
+        <button class="btn btn--primary" type="submit" ${enCours ? "disabled" : ""}>${enCours ? "Lecture…" : "Générer le rapport"}</button>
+      </form>
+      ${rapport
+        ? `<p class="fiche__aide">Période du ${jour(rapport.du)} au ${jour(rapport.au)} · ${e(rapport.coopec)} · généré le ${instant(rapport.genereLe)} par ${e(rapport.generePar)} (inscrit au journal).</p>
+           ${sections(rapport).map((s) => surface(s.titre, tableau(s), !!s.colonnes && s.lignes.length > 0)).join("")}`
+        : vide(enCours ? "Lecture du journal…" : "Choisissez une période")}`;
+    const form = racine.querySelector<HTMLFormElement>("#periode")!;
+    form.addEventListener("submit", (ev) => {
+      ev.preventDefault();
+      du = racine.querySelector<HTMLInputElement>("#du")!.value;
+      au = racine.querySelector<HTMLInputElement>("#au")!.value;
+      void generer();
+    });
+    racine.querySelectorAll<HTMLElement>("[data-jours]").forEach((b) =>
+      b.addEventListener("click", () => {
+        du = ilYa(Number(b.dataset.jours));
+        au = aujourdhui();
+        void generer();
+      }),
+    );
+    racine.querySelector("#exporter")!.addEventListener("click", () => void exporter());
+  }
+
+  dessiner();
+  void generer();
+}
+
+/** Compte local du poste : ces écrans demandent la base centrale. */
+export function renderAdministrationLocale(container: HTMLElement) {
+  const nom = sessionActive()?.nom ?? "";
+  container.innerHTML = `${entete("Superadmin", "Base centrale requise", `Connecté en local (${nom}).`)}
+    ${vide("La gestion des comptes et le rapport d'activité de toutes les agences demandent une connexion avec votre compte de la base centrale.")}`;
+}

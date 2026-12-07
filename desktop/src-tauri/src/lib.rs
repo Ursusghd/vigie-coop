@@ -823,9 +823,16 @@ async fn valider_code_central(
         coopec: profil.coopec,
         agence: profil.agence,
         centrale: true,
+        avertissement: None,
     };
-    let session = auth.ouvrir_session_centrale(vue, email)?;
+    let mut session = auth.ouvrir_session_centrale(vue, email)?;
     journal.tracer(&auth.exiger_connecte()?, "connexion", "session", "base centrale, double authentification")?;
+    if profil.autre_session_fermee {
+        session.avertissement = Some(
+            "Votre compte était ouvert sur un autre poste : cette session-là vient d'être fermée. Si ce n'était pas vous, prévenez le superadmin."
+                .to_string(),
+        );
+    }
     Ok(session)
 }
 
@@ -888,6 +895,42 @@ async fn central_journal(
     central.fonction("vigie_lire_journal", filtres).await
 }
 
+/// Gestion des comptes et rapport d'activité, réservés au superadmin. Le
+/// serveur revérifie le rôle et inscrit chaque acte à son journal ; le poste
+/// en garde aussi la trace (sans jamais le mot de passe saisi).
+#[tauri::command]
+async fn central_administrer(
+    auth: State<'_, AuthState>,
+    central: State<'_, CentralState>,
+    journal: State<'_, JournalState>,
+    fonction: String,
+    parametres: serde_json::Value,
+) -> Result<serde_json::Value, String> {
+    let acteur = auth.exiger_superadmin()?;
+    exiger_session_centrale(&auth)?;
+    let reponse = central.administrer(&fonction, parametres.clone()).await?;
+    if fonction != "vigie_sa_comptes" {
+        let objet = parametres.get("p_identifiant").and_then(|v| v.as_str()).unwrap_or("comptes");
+        let motif = parametres.get("p_motif").and_then(|v| v.as_str()).unwrap_or_default();
+        journal.tracer(&acteur, &fonction, &format!("base centrale:{objet}"), motif)?;
+    }
+    Ok(reponse)
+}
+
+/// Rapport d'activité des agences mis en PDF, dans Documents/Vigie Coop.
+#[tauri::command]
+fn exporter_rapport_activite(
+    app: tauri::AppHandle,
+    auth: State<'_, AuthState>,
+    journal: State<'_, JournalState>,
+    rapport: reports::RapportActivite,
+) -> Result<reports::AlertReportExport, String> {
+    let acteur = auth.exiger_superadmin()?;
+    let export = reports::export_rapport_activite_pdf(&app, &acteur.nom, &rapport)?;
+    journal.tracer(&acteur, "export_rapport_activite", &export.file_name, &rapport.sous_titre)?;
+    Ok(export)
+}
+
 /// Confirmation d'identité avant une disposition à effet réel.
 #[tauri::command(rename_all = "camelCase")]
 async fn central_confirmer_identite(
@@ -934,6 +977,102 @@ async fn central_reseau(
     exiger_session_centrale(&auth)?;
     auth.exiger_conformite()?;
     synchro_centrale::reseau(&central, &compte).await
+}
+
+// --- Suivi de la base centrale : reprise automatique au retour du réseau -------
+
+/// Ce que la barre d'état du poste affiche sur la base centrale.
+#[derive(Debug, Clone, Default, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EtatCentrale {
+    pub configuree: bool,
+    /// `None` : pas encore vérifié.
+    pub en_ligne: Option<bool>,
+    pub actes_en_attente: i64,
+    /// Heure (RFC 3339) de la dernière analyse automatique réussie.
+    pub derniere_analyse: Option<String>,
+    pub bilan_analyse: Option<String>,
+}
+
+#[derive(Default)]
+pub struct SuiviCentrale {
+    etat: std::sync::Mutex<EtatCentrale>,
+}
+
+/// Analyse automatique des opérations de la base centrale : au retour du
+/// réseau, puis toutes les 15 minutes tant qu'un agent de conformité est
+/// connecté avec son compte de la base centrale.
+const INTERVALLE_ANALYSE_AUTO: std::time::Duration = std::time::Duration::from_secs(15 * 60);
+const INTERVALLE_SUIVI: std::time::Duration = std::time::Duration::from_secs(30);
+
+async fn suivre_centrale(app: AppHandle) {
+    let mut hors_ligne_avant = false;
+    let mut derniere_analyse: Option<std::time::Instant> = None;
+    loop {
+        let central = app.state::<CentralState>();
+        let journal = app.state::<JournalState>();
+        let auth = app.state::<AuthState>();
+        let en_ligne = if central.disponible() { Some(central.joignable().await) } else { None };
+
+        if en_ligne == Some(true) && central.session_ouverte() {
+            let acteur = auth.exiger_en_fond().ok();
+            let session_centrale = auth.email_session_centrale().ok().flatten().is_some();
+            if let (Some(acteur), true) = (&acteur, session_centrale) {
+                // 1. Les actes restés sur le poste partent, dans l'ordre.
+                for (id, le, acte) in journal.actes_en_attente(&acteur.identifiant).unwrap_or_default() {
+                    match central.transmettre_acte(&acte, Some(&le)).await {
+                        Ok(()) => {
+                            let _ = journal.retirer_de_lattente(id);
+                        }
+                        Err(erreur) if erreur == central::ERREUR_RESEAU => break,
+                        // Refusé (session remplacée…) : il reste dans le
+                        // journal local, inutile de le renvoyer sans fin.
+                        Err(_) => {
+                            let _ = journal.retirer_de_lattente(id);
+                        }
+                    }
+                }
+                // 2. Les opérations arrivées entre-temps sont analysées.
+                let a_relancer = hors_ligne_avant || derniere_analyse.is_none_or(|d| d.elapsed() >= INTERVALLE_ANALYSE_AUTO);
+                if acteur.role == Role::Conformite && a_relancer {
+                    let profilage = app.state::<Arc<ProfilageState>>();
+                    if let Some(resultat) = synchro_centrale::synchroniser_si_libre(&central, &profilage).await {
+                        derniere_analyse = Some(std::time::Instant::now());
+                        if let Ok(bilan) = resultat {
+                            let texte = format!(
+                                "automatique{} : {} opérations, {} alertes nouvelles, {} complétées",
+                                if hors_ligne_avant { " (retour du réseau)" } else { "" },
+                                bilan.operations, bilan.nouvelles, bilan.completees
+                            );
+                            let _ = journal.tracer(acteur, "analyse_base_centrale", "profilage", &texte);
+                            if let Ok(mut etat) = app.state::<SuiviCentrale>().etat.lock() {
+                                etat.derniere_analyse = Some(chrono::Utc::now().to_rfc3339());
+                                etat.bilan_analyse = Some(format!("{} alerte(s) nouvelle(s), {} complétée(s)", bilan.nouvelles, bilan.completees));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if !central.session_ouverte() {
+            derniere_analyse = None;
+        }
+        if en_ligne.is_some() {
+            hors_ligne_avant = en_ligne == Some(false);
+        }
+        if let Ok(mut etat) = app.state::<SuiviCentrale>().etat.lock() {
+            etat.configuree = central.disponible();
+            etat.en_ligne = en_ligne;
+            etat.actes_en_attente = journal.nombre_en_attente().unwrap_or(0);
+        }
+        tokio::time::sleep(INTERVALLE_SUIVI).await;
+    }
+}
+
+/// État de la base centrale pour la barre d'état (lu toutes les 15 s).
+#[tauri::command]
+fn etat_centrale(suivi: State<'_, SuiviCentrale>) -> Result<EtatCentrale, String> {
+    suivi.etat.lock().map(|e| e.clone()).map_err(|_| "État indisponible".to_string())
 }
 
 fn exiger_session_centrale(auth: &AuthState) -> Result<auth::Acteur, String> {
@@ -1162,12 +1301,21 @@ pub fn run() {
             tauri::async_runtime::spawn(async move {
                 while let Some(acte) = reception.recv().await {
                     let central = poignee.state::<CentralState>();
-                    if let Err(erreur) = central.transmettre_acte(&acte).await {
-                        eprintln!("Acte « {} » gardé sur ce poste seulement : {erreur}", acte.action);
+                    if let Err(erreur) = central.transmettre_acte(&acte, None).await {
+                        // Sans réseau, l'acte attend et repartira tout seul
+                        // (suivre_centrale). Un refus du serveur, lui, ne
+                        // changerait pas en réessayant.
+                        if erreur == central::ERREUR_RESEAU {
+                            let _ = poignee.state::<JournalState>().mettre_en_attente(&acte);
+                        } else {
+                            eprintln!("Acte « {} » gardé sur ce poste seulement : {erreur}", acte.action);
+                        }
                     }
                     central.acte_traite();
                 }
             });
+            app.manage(SuiviCentrale::default());
+            tauri::async_runtime::spawn(suivre_centrale(app.handle().clone()));
             app.manage(journal_state);
 
             let database_path = app_data_dir.join("vigie-coop-network.sqlite");
@@ -1248,6 +1396,9 @@ pub fn run() {
             connexion_centrale_disponible,
             se_connecter_central,
             valider_code_central,
+            central_administrer,
+            etat_centrale,
+            exporter_rapport_activite,
             abandonner_connexion_centrale,
             central_lire,
             central_appeler,

@@ -15,7 +15,8 @@ A01 et A04).
 | Fichier | Rôle |
 | --- | --- |
 | `schema.sql` | Tables `vigie_*`, règles d'accès par rôle, fonctions d'écriture, journal. Rejouable. |
-| `liaison.sql` | Liaison avec les tables bancaires du projet (`companies`, `accounts`, `transactions`, `aml_alerts`, `kyc_documents`…) : fiches clients, pièces, échanges avec le moteur de détection. Rejouable. |
+| `liaison.sql` | Liaison avec les tables bancaires du projet (`companies`, `accounts`, `transactions`, `aml_alerts`, `kyc_documents`, `account_mandates`…) : fiches clients, pièces, échanges avec le moteur de détection. Rejouable. |
+| `administration.sql` | Une session par compte et par type d'appareil, gestion des comptes et rapport d'activité pour le superadmin, famille de chaque alerte. Rejouable. |
 | `donnees-enrichies.sql` | Données fictives ajoutées : 18 mois d'opérations, 15 membres particuliers, cas à détecter. Rejouable. |
 | `donnees-demo.sql` | Remise à zéro avant une séance de test : alertes non lues, 5 dossiers membres, pièces. |
 | `tests-roles.sql` | Vérifie les règles d'accès sous chaque rôle, puis annule tout (`rollback`). |
@@ -43,9 +44,24 @@ vigie_dossiers validé ──(déclencheur)──> companies + accounts (nouveau
   motifs se complètent à chaque analyse. L'analyse se lance à la première
   ouverture de la file sur un poste, ou par le bouton « Analyser les
   opérations » : aucun poste ouvert, aucune analyse.
-- Sur les données fournies, le moteur doit signaler exactement 7 comptes :
-  Baobab Logistics, HOUÉDANOU, ASSIBA, YAROUBA, TCHOKPO, BIOGOU et VIGNON
-  (compte mule possible).
+- Sur les données fournies, le moteur doit signaler exactement 8 comptes :
+  Baobab Logistics, HOUÉDANOU, ASSIBA, YAROUBA, TCHOKPO, BIOGOU, VIGNON
+  (compte mule possible, avec son mandataire KOUDOGBO) et KPATINVO
+  (mandataire commun à trois membres).
+- **Mandataires (règle I02)** : `vigie_export_moteur` envoie aussi les
+  procurations en cours (`account_mandates`). Une personne se reconnaît à
+  sa pièce d'identité, même rattachée à plusieurs clients. Le moteur
+  l'ajoute au graphe de tout réseau où elle a procuration (trait plein sans
+  flèche sur le poste, pointillé sur le téléphone), signale le réseau comme
+  coordonné dès qu'elle tient deux de ses comptes, et crée une alerte
+  « lien avec des mandataires » quand elle a procuration sur les comptes de
+  trois titulaires différents ou plus.
+- **Familles d'alertes** : colonne calculée `famille` (`vigie_famille`) :
+  compte mule, réseau de blanchiment, lien avec des mandataires, seuil
+  légal et fractionnement, pays à risque, identification (PPE, sanctions,
+  pièces), comportement inhabituel. Même classement dans les applications
+  (`desktop/src/familles.ts`, `mobile/src/familles.ts`), qui filtrent la
+  file par famille.
 - **Réseaux de comptes** (`desktop/src-tauri/src/reseaux.rs`) : sur les 90
   derniers jours, le moteur cherche les comptes qui reçoivent de 5 personnes
   ou plus en 24 h, ou qui distribuent à 5 personnes ou plus, et au moins deux
@@ -67,6 +83,8 @@ vigie_dossiers validé ──(déclencheur)──> companies + accounts (nouveau
 | Pièces des clients | voit et renouvelle | lit dans la fiche client | ne voit rien |
 | Dossiers membres | voit tout, complète, transmet | ne voit que les dossiers transmis ; valide ou renvoie | ne voit rien |
 | Journal des actions | ne voit rien | ne voit rien | lit tout |
+| Comptes des agents | son profil | son profil | crée, suspend, réactive, supprime ; redonne un mot de passe ou un QR code |
+| Rapport d'activité des agences | non | non | génère (chiffres seulement, sans nom de client) |
 
 - L'application ne peut **rien écrire directement** dans les tables : chaque
   écriture passe par une fonction (`vigie_agir`, `vigie_transmettre_dossier`…)
@@ -79,6 +97,22 @@ vigie_dossiers validé ──(déclencheur)──> companies + accounts (nouveau
   sur le téléphone. Un acte fait sans réseau, ou une connexion refusée, ne
   figure que dans le journal du poste.
 - Celui qui complète un dossier ne peut pas le valider (séparation des tâches).
+- **Une session par compte et par type d'appareil.** Juste après le code à
+  6 chiffres, l'application appelle `vigie_ouvrir_session('poste')` ou
+  `('telephone')`. La connexion la plus récente l'emporte : la session
+  précédente du même type reçoit l'erreur `SESSION_REMPLACEE` à son appel
+  suivant et revient à l'écran de connexion ; le remplacement est inscrit
+  au journal (`session_remplacee`). Un même compte peut donc être ouvert
+  sur un poste et un téléphone à la fois, jamais sur deux téléphones ni sur
+  deux postes. `vigie_aal2()` contrôle cette session pour toutes les
+  lectures et écritures.
+- **Gestion des comptes** (`vigie_sa_*`, superadmin) : motif obligatoire
+  pour suspendre, réactiver ou supprimer, inscrit au journal ; le
+  superadmin ne peut pas agir sur son propre compte. Suspendre ou supprimer
+  ferme aussitôt toutes les sessions du compte. Un compte supprimé garde
+  son profil (le journal et les dispositions le nomment) mais ne peut plus
+  se connecter. Les applications redemandent le mot de passe du superadmin
+  avant chaque acte.
 - Un visiteur non connecté n'a accès à rien.
 - **Double authentification obligatoire.** Le mot de passe seul ne donne
   accès qu'au profil du compte. Alertes, dossiers, journal et toutes les
@@ -90,8 +124,11 @@ vigie_dossiers validé ──(déclencheur)──> companies + accounts (nouveau
 
 ## Mise en place
 
-1. Exécuter `schema.sql`, `liaison.sql`, `donnees-enrichies.sql` puis
-   `donnees-demo.sql` avec le rôle `postgres` (éditeur SQL de Supabase).
+1. Exécuter `schema.sql`, `liaison.sql`, `donnees-enrichies.sql`,
+   `administration.sql` puis `donnees-demo.sql` avec le rôle `postgres`
+   (éditeur SQL de Supabase). **Attention** : à partir d'`administration.sql`,
+   les applications d'une version antérieure ne peuvent plus lire la base
+   (elles ne déclarent pas leur session) ; installez les nouvelles versions.
 2. Créer un compte par personne, dans l'éditeur SQL :
 
    ```sql
@@ -126,6 +163,15 @@ exécuter les scripts ci-dessus.
 
 - Sans réseau, le mode central n'affiche rien (aucune donnée de la base n'est
   conservée sur le téléphone) ; le mode démonstration reste disponible.
+  Ce qui est fait sans réseau attend sur l'appareil et part tout seul au
+  retour du réseau : actes du journal (poste et téléphone), compléments et
+  transmission d'un dossier membre (téléphone). La base date l'inscription
+  à la réception ; la date réelle de l'acte est ajoutée à son détail. Une
+  disposition sur une alerte n'est jamais mise en attente.
+- Le poste vérifie la base toutes les 30 secondes (barre d'état). Au retour
+  du réseau, puis toutes les 15 minutes, il relance seul l'analyse des
+  opérations si un agent de conformité y est connecté avec son compte de la
+  base centrale.
 - Les pièces justificatives ne sont pas téléversées : le front officer
   atteste les avoir vues.
 - Sur le poste, les alertes des règles locales de la Coopec et des imports de

@@ -235,6 +235,16 @@ export async function validerSecondFacteur(c: ConnexionEnCours, code: string): P
   if (!profil || !profil.actif) {
     throw new ErreurCentrale("Ce compte n'a pas de profil VIGIE-Coop actif.", "refus");
   }
+  // Une seule session par compte sur les téléphones : celle-ci ferme
+  // l'éventuelle précédente. Une base d'avant cette règle n'a pas la
+  // fonction (404) : la connexion continue sans elle.
+  const o = await appel("/rest/v1/rpc/vigie_ouvrir_session", {
+    methode: "POST",
+    jeton: jetons.access_token,
+    corps: { p_appareil: "telephone" },
+  });
+  if (!o.ok && o.statut !== 404) throw new ErreurCentrale(messageDuServeur(o.corps, "Ouverture de session refusée."), "refus");
+  const autreSessionFermee = o.ok && (o.corps as { remplacee?: boolean } | null)?.remplacee === true;
   const session = ouvrirSession({
     nom: profil.nom,
     role: profil.role,
@@ -245,6 +255,9 @@ export async function validerSecondFacteur(c: ConnexionEnCours, code: string): P
     jeton: jetons.access_token,
     rafraichissement: jetons.refresh_token,
     expire: Date.now() + jetons.expires_in * 1000,
+    avertissement: autreSessionFermee
+      ? "Votre compte était ouvert sur un autre téléphone : cette session-là vient d'être fermée. Si ce n'était pas vous, prévenez le superadmin."
+      : undefined,
   });
   tracerActe("connexion", "session", "double authentification");
   return session;
@@ -284,7 +297,16 @@ async function requete<T>(chemin: string, options: { methode?: string; corps?: u
   let r = await appel(chemin, { ...options, jeton: await jetonCourant() });
   if (r.statut === 401) r = await appel(chemin, { ...options, jeton: await jetonCourant(true) });
   if (r.statut === 401) throw new ErreurCentrale("Session expirée. Reconnectez-vous.", "session");
-  if (!r.ok) throw new ErreurCentrale(messageDuServeur(r.corps, `Refus de la base centrale (${r.statut}).`), "refus");
+  if (!r.ok) {
+    const message = messageDuServeur(r.corps, `Refus de la base centrale (${r.statut}).`);
+    if (message.includes("SESSION_REMPLACEE")) {
+      throw new ErreurCentrale(
+        "Votre compte vient de se connecter sur un autre téléphone : cette session est fermée. Si ce n'est pas vous, prévenez le superadmin.",
+        "session",
+      );
+    }
+    throw new ErreurCentrale(message, "refus");
+  }
   return r.corps as T;
 }
 
@@ -292,20 +314,37 @@ function rpc<T>(fonction: string, parametres: Record<string, unknown>): Promise<
   return requete<T>(`/rest/v1/rpc/${fonction}`, { methode: "POST", corps: parametres });
 }
 
+/** Envoi différé (attente.ts) : même chemin que les appels directs. */
+export const appelerFonction = (fonction: string, parametres: Record<string, unknown>) => rpc<unknown>(fonction, parametres);
+
 // --- Journal des actions -------------------------------------------------------
 
 /** Inscrit au journal commun un acte que seul le téléphone connaît (connexion,
  * déconnexion, impression). Les autres sont inscrits par la base elle-même.
  * Le jeton est pris tout de suite : l'appel peut précéder une déconnexion.
  * Un échec d'envoi ne bloque jamais la personne. */
+/** Déconnexion volontaire : libère la place de ce téléphone dans la base. */
+export function fermerSessionCentrale() {
+  const session = sessionActive();
+  if (!session || session.mode !== "central" || !session.jeton) return;
+  void appel("/rest/v1/rpc/vigie_fermer_session", {
+    methode: "POST",
+    jeton: session.jeton,
+    corps: { p_appareil: "telephone" },
+  }).catch(() => undefined);
+}
+
 export function tracerActe(type: string, objet: string, detail = "") {
   const session = sessionActive();
   if (!session || session.mode !== "central" || !session.jeton) return;
-  void appel("/rest/v1/rpc/vigie_tracer", {
-    methode: "POST",
-    jeton: session.jeton,
-    corps: { p_identifiant: session.identifiant, p_type: type, p_objet: objet, p_detail: detail, p_origine: "telephone" },
-  }).catch(() => undefined);
+  const parametres = { p_identifiant: session.identifiant, p_type: type, p_objet: objet, p_detail: detail, p_origine: "telephone" };
+  void appel("/rest/v1/rpc/vigie_tracer", { methode: "POST", jeton: session.jeton, corps: parametres }).catch((e) => {
+    // Sans réseau, l'acte attend sur le téléphone (attente.ts).
+    if (e instanceof ErreurCentrale && e.nature === "reseau") {
+      void import("./attente").then(({ mettreEnAttente }) =>
+        mettreEnAttente({ fonction: "vigie_tracer", parametres, libelle: `Acte « ${type} »` }));
+    }
+  });
 }
 
 export interface Acte {
@@ -462,7 +501,8 @@ export function chargerClient(id: number): Promise<FicheClient> {
  * étudié porte l'identifiant « pivot ». */
 export interface GrapheReseau {
   noeuds: { id: string; nom: string; compte: string | null; role: string }[];
-  liens: { source: string; cible: string; montant: number; le: string; nombre: number }[];
+  /** `nature` : « virement » (argent) ou « mandat » (procuration) ; absente d'un graphe d'avant la règle I02. */
+  liens: { source: string; cible: string; montant: number; le: string; nombre: number; nature?: "virement" | "mandat" }[];
   etabliLe: string;
 }
 
@@ -569,3 +609,52 @@ export async function transmettreDossier(id: string): Promise<void> {
 export async function deciderDossier(id: string, decision: "valide" | "renvoye", motif: string | null): Promise<void> {
   await rpc("vigie_decider_dossier", { p_dossier: id, p_decision: decision, p_motif: motif });
 }
+
+// --- Administration (superadmin) ------------------------------------------------
+
+export interface CompteCentral {
+  identifiant: string;
+  nom: string;
+  role: Role;
+  agence: string;
+  coopec: string;
+  statut: "actif" | "suspendu" | "supprime";
+  motif: string | null;
+  statutLe: string | null;
+  statutPar: string | null;
+  suspenduJusqu: string | null;
+  creeLe: string;
+  soi: boolean;
+  secondFacteur: boolean;
+  sessions: { appareil: "poste" | "telephone"; depuis: string }[];
+  derniereConnexion: string | null;
+}
+
+export const lireComptes = () => rpc<CompteCentral[]>("vigie_sa_comptes", {});
+
+/** Gestion d'un compte : vigie_sa_creer_compte, vigie_sa_suspendre,
+ * vigie_sa_reactiver, vigie_sa_supprimer, vigie_sa_nouveau_mot_de_passe,
+ * vigie_sa_reinitialiser_2fa. Le serveur revérifie le rôle et journalise. */
+export const administrerCompte = (fonction: string, parametres: Record<string, unknown>) =>
+  rpc<unknown>(fonction, parametres);
+
+export interface RapportActivite {
+  du: string;
+  au: string;
+  genereLe: string;
+  generePar: string;
+  coopec: string;
+  agences: {
+    agence: string; personnes: number; actes: number; connexions: number; alertesConsultees: number; dispositions: number;
+    dossiersCompletes: number; dossiersTransmis: number; dossiersValides: number; dossiersRenvoyes: number;
+    fichesClients: number; analyses: number; exports: number;
+  }[];
+  parPersonne: { nom: string; role: string; agence: string; actes: number; premier: string; dernier: string }[];
+  dispositions: { libelle: string; nombre: number }[];
+  alertes: { recues: number; enCours: number; nonLues: number; delaiMoyenLectureHeures: number | null; parFamille: Record<string, number>; parGravite: Record<string, number> };
+  dossiers: Record<string, number>;
+  comptes: Record<string, number>;
+  evenementsSensibles: { horodatage: string; auteur: string; agence: string; type: string; objet: string }[];
+}
+
+export const lireRapport = (du: string, au: string) => rpc<RapportActivite>("vigie_sa_rapport", { p_du: du, p_au: au });

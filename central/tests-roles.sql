@@ -11,10 +11,15 @@ declare
   v_sup uuid; v_j jsonb; v_res uuid;
   v_n int; v_txt text;
 begin
+  -- Une session déclarée par compte (central/administration.sql) ; l'essai
+  -- prend l'identifiant du compte comme numéro de session.
+  insert into public.vigie_sessions (profil_id, appareil, session_id)
+  values (v_front, 'telephone', v_front), (v_conf, 'telephone', v_conf)
+  on conflict (profil_id, appareil) do update set session_id = excluded.session_id;
   perform set_config('role', 'authenticated', true);
 
   -- FRONT OFFICER
-  perform set_config('request.jwt.claims', json_build_object('sub', v_front, 'role', 'authenticated', 'aal', 'aal2')::text, true);
+  perform set_config('request.jwt.claims', json_build_object('sub', v_front, 'role', 'authenticated', 'aal', 'aal2', 'session_id', v_front)::text, true);
   select count(*) into v_n from public.vigie_alertes;
   insert into t_res(verif, resultat) values ('front : alertes visibles (attendu 0)', v_n::text);
   select count(*) into v_n from public.vigie_dossiers;
@@ -45,7 +50,7 @@ begin
   insert into t_res(verif, resultat) values ('front : lire un réseau de comptes', v_txt);
 
   -- AGENT DE CONFORMITÉ
-  perform set_config('request.jwt.claims', json_build_object('sub', v_conf, 'role', 'authenticated', 'aal', 'aal2')::text, true);
+  perform set_config('request.jwt.claims', json_build_object('sub', v_conf, 'role', 'authenticated', 'aal', 'aal2', 'session_id', v_conf)::text, true);
   select count(*) into v_n from public.vigie_alertes;
   insert into t_res(verif, resultat) values ('conformité : alertes visibles (attendu 10)', v_n::text);
   select count(*) into v_n from public.vigie_dossiers;
@@ -94,12 +99,13 @@ begin
   -- SUPERADMIN (compte créé pour l'essai, annulé avec le reste)
   perform set_config('role', 'postgres', true);
   v_sup := public.vigie_admin_creer_compte('essai.superadmin', 'Essai Superadmin', 'superadmin', 'Siège', 'motdepasse-essai');
+  insert into public.vigie_sessions (profil_id, appareil, session_id) values (v_sup, 'poste', v_sup);
   perform set_config('role', 'authenticated', true);
   perform set_config('request.jwt.claims', json_build_object('sub', v_sup, 'role', 'authenticated', 'aal', 'aal1')::text, true);
   begin perform public.vigie_lire_journal(); v_txt := 'ACCEPTÉ (anormal)';
   exception when others then v_txt := 'refusé : ' || sqlerrm; end;
   insert into t_res(verif, resultat) values ('superadmin sans code à 6 chiffres : lire le journal', v_txt);
-  perform set_config('request.jwt.claims', json_build_object('sub', v_sup, 'role', 'authenticated', 'aal', 'aal2')::text, true);
+  perform set_config('request.jwt.claims', json_build_object('sub', v_sup, 'role', 'authenticated', 'aal', 'aal2', 'session_id', v_sup)::text, true);
   v_j := public.vigie_lire_journal(p_limite => 3);
   insert into t_res(verif, resultat) values ('superadmin : première page (attendu 3 lignes)', jsonb_array_length(v_j -> 'lignes') || ' sur ' || (v_j ->> 'total'));
   select count(*) into v_n from jsonb_array_elements(v_j -> 'types') t
@@ -121,6 +127,41 @@ begin
   begin delete from public.vigie_journal; get diagnostics v_n = row_count; v_txt := 'ACCEPTÉ, lignes=' || v_n;
   exception when others then v_txt := 'refusé : ' || sqlerrm; end;
   insert into t_res(verif, resultat) values ('superadmin : effacer le journal', v_txt);
+
+  -- SUPERADMIN : gestion des comptes et rapport
+  perform public.vigie_sa_creer_compte('essai.agent', 'ESSAI Agent', 'front', 'Agence Godomey', 'motdepasse-essai-2');
+  select count(*) into v_n from jsonb_array_elements(public.vigie_sa_comptes()) c where c ->> 'identifiant' = 'essai.agent';
+  insert into t_res(verif, resultat) values ('superadmin : créer un compte (attendu 1)', v_n::text);
+  begin perform public.vigie_sa_suspendre('essai.agent', ''); v_txt := 'ACCEPTÉ (anormal)';
+  exception when others then v_txt := 'refusé : ' || sqlerrm; end;
+  insert into t_res(verif, resultat) values ('superadmin : suspendre sans motif', v_txt);
+  perform public.vigie_sa_suspendre('essai.agent', 'Enquête interne');
+  select c ->> 'statut' into v_txt from jsonb_array_elements(public.vigie_sa_comptes()) c where c ->> 'identifiant' = 'essai.agent';
+  insert into t_res(verif, resultat) values ('superadmin : suspendre (attendu suspendu)', v_txt);
+  begin perform public.vigie_sa_supprimer('essai.superadmin', 'essai sur soi'); v_txt := 'ACCEPTÉ (anormal)';
+  exception when others then v_txt := 'refusé : ' || sqlerrm; end;
+  insert into t_res(verif, resultat) values ('superadmin : supprimer son propre compte', v_txt);
+  perform public.vigie_sa_supprimer('essai.agent', 'Départ de l''agent');
+  select c ->> 'statut' into v_txt from jsonb_array_elements(public.vigie_sa_comptes()) c where c ->> 'identifiant' = 'essai.agent';
+  insert into t_res(verif, resultat) values ('superadmin : supprimer (attendu supprime)', v_txt);
+  v_j := public.vigie_sa_rapport(current_date - 30, current_date);
+  insert into t_res(verif, resultat) values ('superadmin : rapport, sans nom de client (attendu false)',
+    (v_j::text like '%VIGNON%' or v_j::text like '%Baobab%')::text);
+
+  -- CONFORMITÉ : n'administre rien
+  perform set_config('request.jwt.claims', json_build_object('sub', v_conf, 'role', 'authenticated', 'aal', 'aal2', 'session_id', v_conf)::text, true);
+  begin perform public.vigie_sa_comptes(); v_txt := 'ACCEPTÉ (anormal)';
+  exception when others then v_txt := 'refusé : ' || sqlerrm; end;
+  insert into t_res(verif, resultat) values ('conformité : lister les comptes', v_txt);
+
+  -- MÊME COMPTE SUR UN SECOND TÉLÉPHONE : la première session est fermée
+  perform set_config('request.jwt.claims', json_build_object('sub', v_conf, 'role', 'authenticated', 'aal', 'aal2', 'session_id', gen_random_uuid())::text, true);
+  v_txt := (public.vigie_ouvrir_session('telephone') ->> 'remplacee');
+  insert into t_res(verif, resultat) values ('second téléphone : session ouverte, la précédente remplacée (attendu true)', v_txt);
+  perform set_config('request.jwt.claims', json_build_object('sub', v_conf, 'role', 'authenticated', 'aal', 'aal2', 'session_id', v_conf)::text, true);
+  begin select count(*) into v_n from public.vigie_alertes; v_txt := 'ACCEPTÉ (anormal), lignes=' || v_n;
+  exception when others then v_txt := 'refusé : ' || left(sqlerrm, 60); end;
+  insert into t_res(verif, resultat) values ('premier téléphone : lire les alertes', v_txt);
 
   -- VISITEUR NON CONNECTÉ
   perform set_config('role', 'anon', true);

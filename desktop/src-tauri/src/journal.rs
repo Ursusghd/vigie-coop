@@ -16,6 +16,18 @@ use crate::auth::Acteur;
 
 const SCHEMA: &str = include_str!("../migrations/015_journal_audit.sql");
 
+/// Actes d'une session de la base centrale qui n'ont pas pu y être recopiés
+/// faute de réseau. Ils restent aussi, dès leur inscription, dans le journal
+/// local chaîné : cette table n'est qu'une file d'envoi.
+const SCHEMA_ATTENTE: &str = "CREATE TABLE IF NOT EXISTS actes_a_transmettre (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    identifiant TEXT NOT NULL,
+    action TEXT NOT NULL,
+    objet TEXT NOT NULL,
+    details TEXT NOT NULL,
+    cree_le TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);";
+
 /// Empreinte « précédente » de la toute première ligne.
 const ORIGINE: &str = "0000000000000000000000000000000000000000000000000000000000000000";
 
@@ -104,7 +116,51 @@ impl JournalState {
                     .map_err(db_error)?;
             }
         }
+        connection.execute_batch(SCHEMA_ATTENTE).map_err(db_error)?;
         Ok(Self { connection: Mutex::new(connection), vers_centrale: Mutex::new(None) })
+    }
+
+    /// Acte qui n'a pas pu partir faute de réseau : il attend sur le poste
+    /// et repart tout seul au retour du réseau (lib.rs, `suivre_centrale`).
+    pub fn mettre_en_attente(&self, acte: &ActeATransmettre) -> Result<(), String> {
+        let connection = self.connection.lock().map_err(lock_error)?;
+        connection
+            .execute(
+                "INSERT INTO actes_a_transmettre (identifiant, action, objet, details) VALUES (?1, ?2, ?3, ?4)",
+                rusqlite::params![acte.identifiant, acte.action, acte.objet, acte.details],
+            )
+            .map_err(db_error)?;
+        Ok(())
+    }
+
+    /// Actes en attente d'un compte, du plus ancien au plus récent, avec leur
+    /// numéro et leur date d'inscription sur le poste.
+    pub fn actes_en_attente(&self, identifiant: &str) -> Result<Vec<(i64, String, ActeATransmettre)>, String> {
+        let connection = self.connection.lock().map_err(lock_error)?;
+        let mut requete = connection
+            .prepare("SELECT id, cree_le, identifiant, action, objet, details FROM actes_a_transmettre WHERE identifiant = ?1 ORDER BY id LIMIT 200")
+            .map_err(db_error)?;
+        let lignes = requete
+            .query_map([identifiant], |l| {
+                Ok((
+                    l.get(0)?,
+                    l.get(1)?,
+                    ActeATransmettre { identifiant: l.get(2)?, action: l.get(3)?, objet: l.get(4)?, details: l.get(5)? },
+                ))
+            })
+            .map_err(db_error)?;
+        lignes.collect::<Result<_, _>>().map_err(db_error)
+    }
+
+    pub fn retirer_de_lattente(&self, id: i64) -> Result<(), String> {
+        let connection = self.connection.lock().map_err(lock_error)?;
+        connection.execute("DELETE FROM actes_a_transmettre WHERE id = ?1", [id]).map_err(db_error)?;
+        Ok(())
+    }
+
+    pub fn nombre_en_attente(&self) -> Result<i64, String> {
+        let connection = self.connection.lock().map_err(lock_error)?;
+        connection.query_row("SELECT count(*) FROM actes_a_transmettre", [], |l| l.get(0)).map_err(db_error)
     }
 
     pub fn tracer(&self, acteur: &Acteur, action: &str, objet: &str, details: &str) -> Result<(), String> {
@@ -462,5 +518,25 @@ mod tests {
         assert_eq!(entree.role, ROLE_NON_AUTHENTIFIE);
         assert_eq!(entree.identifiant, "inconnu");
         assert!(journal.verifier().unwrap().intact);
+    }
+
+    #[test]
+    fn un_acte_sans_reseau_attend_puis_quitte_la_file() {
+        let journal = JournalState::in_memory().unwrap();
+        let acte = |identifiant: &str| ActeATransmettre {
+            identifiant: identifiant.into(),
+            action: "export_fiche_analyse".into(),
+            objet: "alerte:AL-M007".into(),
+            details: "".into(),
+        };
+        journal.mettre_en_attente(&acte("thibaut")).unwrap();
+        journal.mettre_en_attente(&acte("ursus")).unwrap();
+        assert_eq!(journal.nombre_en_attente().unwrap(), 2);
+        let attente = journal.actes_en_attente("thibaut").unwrap();
+        assert_eq!(attente.len(), 1, "chacun n'envoie que ses propres actes");
+        assert_eq!(attente[0].2, acte("thibaut"));
+        assert!(!attente[0].1.is_empty(), "la date de l'acte est gardée");
+        journal.retirer_de_lattente(attente[0].0).unwrap();
+        assert_eq!(journal.nombre_en_attente().unwrap(), 1);
     }
 }

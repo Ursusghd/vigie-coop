@@ -5,6 +5,7 @@ import { selectionnerAlerte, selectionnerClient } from "../selection";
 import { navigate } from "../router";
 import { detecterProfils, listerAlertesProfil, proposerReevaluations, type AlerteProfil } from "../profilage-api";
 import { evaluerRegles, listerAlertesRegles, type AlerteRegle } from "../regles-api";
+import { FAMILLES, familleDe, pastilleFamille, type Famille } from "../familles";
 
 type Filtre = "toutes" | "non_lues" | "critique" | "elevee" | "reseau" | "profil" | "moi";
 type SourceAlerte = "demo" | "profilage" | "regle";
@@ -23,6 +24,21 @@ interface AlerteFile {
   echeance?: string;
   typeReseau?: boolean;
   clientLocalId?: string;
+  famille: Famille;
+}
+
+const FAMILLE_DEMO: Record<AlerteFile["categorie"], Famille> = {
+  compte_mule: "compte_mule",
+  reseau: "reseau",
+  sanctions: "identification",
+  profil: "comportement",
+};
+
+/** Famille d'une alerte du moteur de profilage, d'après son type. */
+function familleProfil(alerte: AlerteProfil): Famille {
+  if (alerte.typeAlerte.startsWith("juridiction")) return "pays_risque";
+  if (alerte.etage === "reglementaire" || alerte.typeAlerte.includes("seuil")) return "seuil_legal";
+  return familleDe(`${alerte.typeAlerte} ${alerte.motif}`.replace(/_/g, " ")) === "seuil_legal" ? "seuil_legal" : "comportement";
 }
 
 const FILTRES: { id: Filtre; label: string }[] = [
@@ -64,6 +80,7 @@ function depuisDemo(): AlerteFile[] {
     luePar: alerte.luePar,
     echeance: alerte.echeance,
     typeReseau: alerte.typeReseau,
+    famille: FAMILLE_DEMO[alerte.categorie],
   }));
 }
 
@@ -88,6 +105,7 @@ function depuisProfilage(alertesProfil: AlerteProfil[]): AlerteFile[] {
       recueA: alerte.detecteLe,
       luePar: null,
       clientLocalId: client?.id,
+      famille: familleProfil(alerte),
     };
   });
 }
@@ -108,6 +126,7 @@ function depuisRegles(alertesRegles: AlerteRegle[]): AlerteFile[] {
       recueA: alerte.detecteLe,
       luePar: null,
       clientLocalId: client?.id,
+      famille: familleDe(alerte.motif),
     };
   });
 }
@@ -130,6 +149,7 @@ function ouvrirAlerte(alerte: AlerteFile) {
 
 export function renderAlertes(container: HTMLElement) {
   let filtreActif: Filtre = "toutes";
+  let famille: Famille | "toutes" = "toutes";
   let recherche = "";
   let dynamiques: AlerteFile[] = [];
   let chargement = true;
@@ -160,8 +180,11 @@ export function renderAlertes(container: HTMLElement) {
     const toutes = [...depuisDemo(), ...dynamiques];
     const visibles = toutes.filter((alerte) => {
       const texte = `${alerte.client} ${alerte.categorie} ${alerte.motifs.join(" ")}`.toLowerCase();
-      return correspond(alerte, filtreActif) && texte.includes(recherche.toLowerCase());
+      return correspond(alerte, filtreActif) && (famille === "toutes" || alerte.famille === famille) && texte.includes(recherche.toLowerCase());
     });
+    const parFamille = (f: Famille) => toutes.filter((a) => a.famille === f).length;
+    const boutonFamille = (id: string, libelle: string, n: number, aide = "") =>
+      `<button class="filter${famille === id ? " is-active" : ""}" data-famille="${id}" title="${aide}">${libelle}<span class="filter__compte">${n}</span></button>`;
 
     container.innerHTML = `
       <div class="content__header">
@@ -188,6 +211,9 @@ export function renderAlertes(container: HTMLElement) {
         </div>
         <button class="btn" id="actualiser-alertes">${chargement ? "Actualisation..." : "Actualiser moteurs"}</button>
       </div>
+      <div class="queue-toolbar"><div class="filters filters--familles" aria-label="Familles d'alertes">
+        ${boutonFamille("toutes", "Toutes les familles", toutes.length)}${FAMILLES.filter((f) => parFamille(f.id)).map((f) => boutonFamille(f.id, f.libelle, parFamille(f.id), f.aide)).join("")}
+      </div></div>
 
       <div class="queue-head">
         <span>${visibles.length} alerte${visibles.length > 1 ? "s" : ""}</span>
@@ -205,6 +231,7 @@ export function renderAlertes(container: HTMLElement) {
                       <div class="queue-row__body">
                         <div class="queue-row__top">
                           <strong>${alerte.client}</strong>
+                          ${pastilleFamille(alerte.famille)}
                           <span>${libelleCategorie(alerte)}</span>
                         </div>
                         <p>${alerte.motifs[0]}</p>
@@ -248,6 +275,12 @@ export function renderAlertes(container: HTMLElement) {
         event.stopPropagation();
         const alerte = [...depuisDemo(), ...dynamiques].find((item) => item.id === button.dataset.button);
         if (alerte) ouvrirAlerte(alerte);
+      });
+    });
+    container.querySelectorAll<HTMLButtonElement>("[data-famille]").forEach((button) => {
+      button.addEventListener("click", () => {
+        famille = button.dataset.famille as Famille | "toutes";
+        repeindre();
       });
     });
     container.querySelector("#actualiser-alertes")?.addEventListener("click", () => void charger(true));

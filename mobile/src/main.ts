@@ -1,5 +1,6 @@
+import { arreterEnvoiAutomatique, demarrerEnvoiAutomatique } from "./attente";
 import "./styles/app.css";
-import { sessionActive, seConnecterDemo, seDeconnecter, verifierCode, type Session } from "./auth";
+import { ouvrirSession, sessionActive, seConnecterDemo, seDeconnecter, verifierCode, type Session } from "./auth";
 import {
   alertes,
   ACTIONS,
@@ -11,7 +12,7 @@ import {
 } from "./data";
 import { ecranFicheAnalyse, ficheRetientDeclarationCentif } from "./fiche-analyse";
 import { ecranDeclaration } from "./declaration";
-import { estNatif } from "./natif";
+import { brancherBoutonRetour, estNatif } from "./natif";
 import {
   adressePosteEnregistree,
   arreterSynchronisationContinue,
@@ -33,6 +34,7 @@ import {
   ouvrirAlerteCentrale,
   reglagesCentraleSaisis,
   tracerActe,
+  fermerSessionCentrale,
   validerSecondFacteur,
   verifierMotDePasseCentral,
   type ConnexionEnCours,
@@ -41,6 +43,8 @@ import { definirRetourConnexion, ecranDossiers } from "./dossiers";
 import { blocsClient } from "./clients";
 import { blocReseau, brancherReseau, porteSurUnReseau } from "./reseau";
 import { ecranJournal } from "./journal";
+import { ecranComptes, ecranRapport, type NavigationAdmin } from "./administration";
+import { FAMILLES, familleDe, pastilleFamille, type Famille } from "./familles";
 import { actualiserRegulierement, app, echapper, estEcranCourant, nouvelEcran } from "./ui";
 
 // Seuil au delà duquel le compte à rebours passe en alerte visuelle.
@@ -68,20 +72,42 @@ const SAISIE_SECRETE = 'type="password" autocomplete="current-password" autocapi
 
 function quitter() {
   arreterSynchronisationContinue();
+  arreterEnvoiAutomatique();
   tracerActe("deconnexion", "session");
+  fermerSessionCentrale();
   seDeconnecter();
   ecranConnexion();
 }
 
 /** Premier écran d'une session, selon le rôle. */
 function accueil(session: Session) {
+  if (session.mode === "central") {
+    demarrerEnvoiAutomatique((b) => {
+      const textes = [
+        b.envoyes ? `Réseau revenu : ${b.envoyes} enregistrement${b.envoyes > 1 ? "s" : ""} fait${b.envoyes > 1 ? "s" : ""} hors ligne ${b.envoyes > 1 ? "sont partis" : "est parti"}.` : "",
+        ...b.refus.map((r) => `Refusé par la base : ${r}`),
+      ].filter(Boolean);
+      alerteBreve(textes.join(" "));
+    });
+  }
+  if (session.avertissement) {
+    const texte = session.avertissement;
+    ouvrirSession({ ...session, avertissement: undefined });
+    setTimeout(() => alerteBreve(texte), 300);
+  }
   if (session.role === "front") {
     ecranDossiers({ session, sortie: { libelle: "Quitter", action: quitter } });
   } else if (session.role === "superadmin") {
-    ecranJournal(session, quitter, (message) => {
-      seDeconnecter();
-      ecranConnexion(message);
-    });
+    const nav: NavigationAdmin = {
+      session,
+      quitter,
+      sessionPerdue: (message) => {
+        seDeconnecter();
+        ecranConnexion(message);
+      },
+      aller: (onglet) => (onglet === "comptes" ? ecranComptes(nav) : onglet === "rapport" ? ecranRapport(nav) : ecranJournal(nav)),
+    };
+    ecranJournal(nav);
   } else {
     ecranFile(session);
   }
@@ -333,6 +359,10 @@ interface OptionsFile {
   dossiersTransmis?: number | null;
 }
 
+// Famille choisie dans la file : gardée quand la file se redessine (toutes
+// les 20 secondes sur la base centrale).
+let familleChoisie: Famille | "toutes" = "toutes";
+
 function dessinerFile(session: Session, options: OptionsFile) {
   const central = session.mode === "central";
   const enAttente = alertes.filter((a) => !a.priseEnChargePar);
@@ -364,6 +394,7 @@ function dessinerFile(session: Session, options: OptionsFile) {
                </button>`
             : ""
         }
+        <div class="familles" id="familles" role="group" aria-label="Familles d'alertes"></div>
         <div id="liste"></div>
       </div>
     </div>
@@ -381,7 +412,25 @@ function dessinerFile(session: Session, options: OptionsFile) {
     return;
   }
 
+  const presentes = FAMILLES.filter((f) => alertes.some((a) => familleDe(a.categorie) === f.id));
+  if (familleChoisie !== "toutes" && !presentes.some((f) => f.id === familleChoisie)) familleChoisie = "toutes";
+  const filtre = app.querySelector<HTMLElement>("#familles")!;
+  filtre.innerHTML = presentes.length > 1
+    ? [{ id: "toutes", libelle: "Toutes" }, ...presentes]
+        .map((f) => {
+          const n = f.id === "toutes" ? alertes.length : alertes.filter((a) => familleDe(a.categorie) === f.id).length;
+          return `<button type="button" data-famille="${f.id}" aria-pressed="${familleChoisie === f.id}">${echapper(f.libelle)} (${n})</button>`;
+        })
+        .join("")
+    : "";
+  filtre.querySelectorAll<HTMLButtonElement>("[data-famille]").forEach((b) =>
+    b.addEventListener("click", () => {
+      familleChoisie = b.dataset.famille as Famille | "toutes";
+      dessinerFile(session, options);
+    }));
+
   liste.innerHTML = alertes
+    .filter((a) => familleChoisie === "toutes" || familleDe(a.categorie) === familleChoisie)
     .map((a) => {
       const urgent = a.echeanceMinutes !== null && a.echeanceMinutes <= SEUIL_URGENCE_MINUTES;
       return `
@@ -390,6 +439,7 @@ function dessinerFile(session: Session, options: OptionsFile) {
           <span class="carte__categorie">${echapper(a.categorie)}</span>
           ${badgeGravite(a.gravite)}
         </div>
+        <div style="margin:2px 0 6px;">${pastilleFamille(familleDe(a.categorie))}</div>
         <div class="carte__bas">
           <span>Reçue il y a ${formaterDuree(a.recueIlYaMinutes)}</span>
           ${
@@ -618,6 +668,7 @@ function ecranAlerte(session: Session, alerteId: string, messageLecture = "") {
         <div class="bloc">
           <div class="client">${echapper(alerte.client)}</div>
           <div class="client__meta">${echapper(alerte.comptes)} · ${echapper(alerte.categorie)}</div>
+          <div style="margin-top:6px;">${pastilleFamille(familleDe(alerte.categorie))}</div>
           <div class="montant" style="margin-top:10px;">${formaterFCFA(alerte.montant)}</div>
           ${
             alerte.echeanceMinutes !== null
@@ -893,12 +944,25 @@ function ecranConfirmation(
   app.querySelector("#file")!.addEventListener("click", () => ecranFile(session));
 }
 
+/** Message en bas de l'écran, fermé par un toucher ou après 12 secondes. */
+function alerteBreve(texte: string) {
+  const b = document.createElement("div");
+  b.className = "bulle-info bulle-info--longue";
+  b.setAttribute("role", "status");
+  b.textContent = texte;
+  b.addEventListener("click", () => b.remove());
+  document.body.appendChild(b);
+  setTimeout(() => b.remove(), 12000);
+}
+
 // --- Démarrage ---------------------------------------------------------------
 
 definirRetourConnexion((message) => {
   seDeconnecter();
   ecranConnexion(message);
 });
+
+brancherBoutonRetour();
 
 const session = sessionActive();
 if (session) accueil(session);

@@ -10,6 +10,7 @@ import { blocsClient } from "./clients";
 import { actualiser, bandeau, champ, e, entete, instant, montant, nouvelleRacine, surface, texteErreur, vide } from "./commun";
 import { preparerInstruction } from "./instruction";
 import { blocReseau, brancherGraphe, porteSurUnReseau } from "./reseau";
+import { FAMILLES, familleDe, pastilleFamille } from "../../familles";
 
 // File d'alertes de la base centrale : la même que sur les téléphones.
 
@@ -30,7 +31,7 @@ function ligne(a: AlerteCentrale): string {
     <article class="queue-row queue-row--${a.gravite}${a.lue_par_nom ? "" : " is-unread"}" data-ouvrir="${e(a.reference)}">
       <div class="queue-row__priority">${severityBadge(a.gravite)}</div>
       <div class="queue-row__body">
-        <div class="queue-row__top"><strong>${e(a.client)}</strong><span>${e(a.categorie)}</span></div>
+        <div class="queue-row__top"><strong>${e(a.client)}</strong>${pastilleFamille(familleDe(a.categorie))}<span>${e(a.categorie)}</span></div>
         <p>${e(a.motifs[0])}</p>
         <div class="queue-row__meta">
           <span>${e(a.reference)}</span>
@@ -67,6 +68,7 @@ export function renderAlertesCentrales(container: HTMLElement) {
   let erreur = "";
   let analyse = false;
   let filtre = "toutes";
+  let famille = "toutes";
 
   const charger = async (fond = false) => {
     try {
@@ -107,9 +109,14 @@ export function renderAlertesCentrales(container: HTMLElement) {
     if (!racine.isConnected) return;
     const toutes = trier(alertes ?? []);
     const visibles = toutes.filter(
-      (a) => filtre === "toutes" || (filtre === "a_traiter" ? !a.prise_en_charge_nom : filtre === "critique" ? a.gravite === "critique" : a.source === filtre),
+      (a) =>
+        (filtre === "toutes" || (filtre === "a_traiter" ? !a.prise_en_charge_nom : filtre === "critique" ? a.gravite === "critique" : a.source === filtre)) &&
+        (famille === "toutes" || familleDe(a.categorie) === famille),
     );
     const bouton = (id: string, libelle: string) => `<button class="filter${filtre === id ? " is-active" : ""}" data-filtre="${id}">${libelle}</button>`;
+    const parFamille = (id: string) => toutes.filter((a) => familleDe(a.categorie) === id).length;
+    const boutonFamille = (id: string, libelle: string, n: number, aide = "") =>
+      `<button class="filter${famille === id ? " is-active" : ""}" data-famille="${id}" title="${e(aide)}">${libelle} <span class="filter__compte">${n}</span></button>`;
     racine.innerHTML = `
       ${entete("Base centrale · partagée avec les téléphones", "File des alertes", "Chaque disposition prise ici est visible des autres agents, et inversement.",
         `<button class="btn btn--primary" id="analyser" ${analyse ? "disabled" : ""}>${analyse ? "Analyse en cours…" : "Analyser les opérations"}</button>`)}
@@ -117,12 +124,21 @@ export function renderAlertesCentrales(container: HTMLElement) {
       <div class="queue-toolbar"><div class="filters">
         ${bouton("toutes", "Toutes")}${bouton("a_traiter", "Non prises en charge")}${bouton("critique", "Critiques")}${bouton("moteur", "Moteur")}${bouton("base", "Système central")}
       </div></div>
+      <div class="queue-toolbar"><div class="filters filters--familles" aria-label="Familles d'alertes">
+        ${boutonFamille("toutes", "Toutes les familles", toutes.length)}${FAMILLES.filter((f) => parFamille(f.id)).map((f) => boutonFamille(f.id, f.libelle, parFamille(f.id), f.aide)).join("")}
+      </div></div>
       <div class="queue-head"><span>${visibles.length} alerte${visibles.length > 1 ? "s" : ""}</span><span>Actualisation automatique toutes les 20 secondes</span></div>
       <div class="alert-queue">${alertes === null ? vide(erreur ? "Alertes indisponibles" : "Chargement…") : visibles.length ? visibles.map(ligne).join("") : vide("Aucune alerte dans cette vue")}</div>`;
     racine.querySelector("#analyser")!.addEventListener("click", () => void analyser());
     racine.querySelectorAll<HTMLElement>("[data-filtre]").forEach((b) =>
       b.addEventListener("click", () => {
         filtre = b.dataset.filtre!;
+        dessiner();
+      }),
+    );
+    racine.querySelectorAll<HTMLElement>("[data-famille]").forEach((b) =>
+      b.addEventListener("click", () => {
+        famille = b.dataset.famille!;
         dessiner();
       }),
     );

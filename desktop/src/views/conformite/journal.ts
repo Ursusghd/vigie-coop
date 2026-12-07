@@ -10,7 +10,7 @@ import { listerJournal, verifierJournal, type EntreeJournal, type VerificationJo
 //     connexions refusées ; la vérification recalcule le chaînage des
 //     empreintes.
 
-const LIBELLES: Record<string, string> = {
+export const LIBELLES: Record<string, string> = {
   connexion: "Connexion",
   connexion_refusee: "Connexion refusée",
   deconnexion: "Déconnexion",
@@ -71,6 +71,21 @@ const LIBELLES: Record<string, string> = {
   vigie_transmettre_dossier: "Dossier transmis",
   vigie_pieces: "Pièces des clients consultées",
   vigie_renouveler_piece: "Pièce renouvelée",
+  session_remplacee: "Session fermée par une connexion sur un autre appareil",
+  compte_cree: "Compte créé",
+  compte_suspendu: "Compte suspendu",
+  compte_reactive: "Compte réactivé",
+  compte_supprime: "Compte supprimé",
+  mot_de_passe_reinitialise: "Mot de passe réinitialisé",
+  rapport_genere: "Rapport d'activité généré",
+  export_rapport_activite: "Rapport d'activité exporté en PDF",
+  vigie_sa_creer_compte: "Compte créé",
+  vigie_sa_suspendre: "Compte suspendu",
+  vigie_sa_reactiver: "Compte réactivé",
+  vigie_sa_supprimer: "Compte supprimé",
+  vigie_sa_nouveau_mot_de_passe: "Mot de passe réinitialisé",
+  vigie_sa_reinitialiser_2fa: "Code à 6 chiffres réinitialisé",
+  vigie_sa_rapport: "Rapport d'activité généré",
 };
 
 function origine(e: EntreeJournal): string {

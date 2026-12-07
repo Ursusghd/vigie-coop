@@ -17,7 +17,7 @@ function echapper(texte: string): string {
   return texte.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
 }
 
-export async function renderLogin(container: HTMLElement, onSuccess: (session: Session) => void, mode?: Mode) {
+export async function renderLogin(container: HTMLElement, onSuccess: (session: Session) => void, mode?: Mode, avis = "") {
   // Deux sortes de comptes quand la base centrale est configurée :
   // - le compte personnel de la base centrale (le même que sur le téléphone),
   //   avec double authentification : c'est le choix par défaut ;
@@ -44,6 +44,7 @@ export async function renderLogin(container: HTMLElement, onSuccess: (session: S
                 : "Connexion au poste de travail"
         }</p>
 
+        ${avis ? `<div class="login__erreur" role="alert">${echapper(avis)}</div>` : ""}
         <label class="login__label" for="identifiant">Identifiant</label>
         <input class="login__input" id="identifiant" name="identifiant" autocomplete="username" />
 
