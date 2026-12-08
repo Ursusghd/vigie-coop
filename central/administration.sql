@@ -57,6 +57,20 @@ begin
 end
 $$;
 
+-- Vérification légère faite par le poste toutes les 5 secondes : la session
+-- est-elle toujours la session en cours de ce compte ? Lève SESSION_REMPLACEE
+-- sinon (vigie_aal2), ce qui fait afficher le décompte de déconnexion.
+create or replace function public.vigie_session_valide()
+returns boolean
+language plpgsql stable security definer set search_path = ''
+as $$
+begin
+  return public.vigie_aal2();
+end
+$$;
+revoke all on function public.vigie_session_valide() from public, anon;
+grant execute on function public.vigie_session_valide() to authenticated;
+
 -- Appelée par l'application juste après la validation du code à 6 chiffres.
 -- Ferme l'éventuelle session du même compte sur un appareil du même type.
 create or replace function public.vigie_ouvrir_session(p_appareil text)

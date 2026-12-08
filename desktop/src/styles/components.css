@@ -3554,3 +3554,23 @@ button.metric-panel:hover {
   border-color: var(--danger-700);
   color: var(--white);
 }
+
+/* --- Déconnexion forcée : même compte connecté sur un autre ordinateur --- */
+
+.deconnexion-forcee { z-index: 300; }
+.deconnexion-forcee__carte { width: 400px; }
+.deconnexion-forcee__urgence {
+  padding: var(--space-3);
+  margin-bottom: var(--space-4);
+  font-size: var(--text-sm);
+  line-height: 1.5;
+  color: var(--danger-800, #8a1c1c);
+  background: var(--danger-50, #fdecec);
+  border-radius: var(--radius-sm);
+}
+.deconnexion-forcee__decompte {
+  margin-bottom: var(--space-4);
+  font-size: var(--text-sm);
+  color: var(--gray-700);
+}
+.deconnexion-forcee__decompte strong { font-size: var(--text-md); color: var(--gray-950); }

@@ -232,6 +232,9 @@ export const deciderPpe = (id: string, decision: "autorisee" | "ecartee", origin
   appeler<unknown>("vigie_decider_ppe", {
     p_ppe: id, p_decision: decision, p_origine_patrimoine: originePatrimoine, p_origine_fonds: origineFonds, p_motif: motif,
   });
+/** Rappelé toutes les 5 secondes (main.ts) : déclenche le décompte de
+ * déconnexion si le compte s'est connecté sur un autre ordinateur. */
+export const verifierSession = () => invoke<boolean>("central_verifier_session");
 export const confirmerIdentite = (motDePasse: string) => invoke<boolean>("central_confirmer_identite", { motDePasse });
 /** Journal commun, réservé au superadmin. */
 export interface ActeCentral {

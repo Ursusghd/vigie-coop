@@ -1,3 +1,4 @@
+import { verifierSession } from "./central-api";
 // Sous-ensembles latin uniquement (langue de l'interface : français).
 // Les autres alphabets embarqués par défaut (cyrillique, grec, vietnamien...)
 // n'ont aucun usage ici et alourdissent l'application pour rien.
@@ -48,7 +49,7 @@ import { renderClientCentral, renderClientsCentraux } from "./views/central/clie
 import { renderDossierCentral, renderDossiersCentraux, renderPiecesCentrales } from "./views/central/dossiers";
 import { renderLogin } from "./views/login";
 import { alertes, dossiers } from "./data/mock";
-import { seDeconnecter, synchroniserSession, type Role, type Session } from "./auth";
+import { seDeconnecter, sessionActive, synchroniserSession, type Role, type Session } from "./auth";
 import { surveillerInactivite, arreterSurveillance } from "./verrouillage";
 import logoUrl from "./assets/icon-source.svg";
 import { etatSources } from "./identity-api";
@@ -134,11 +135,52 @@ function afficherLogin(avis = "") {
   }, undefined, avis);
 }
 
-// Le même compte vient de se connecter sur un autre poste : cette session
-// est fermée côté serveur, on revient à l'écran de connexion.
-window.addEventListener("vigie:session-remplacee", (e) => {
-  void seDeconnecter().then(() => afficherLogin((e as CustomEvent<string>).detail));
+// Le même compte vient de se connecter sur un autre ordinateur : la session
+// de ce poste est déjà fermée côté serveur. Une fenêtre bloquante prévient
+// l'agent, avec un décompte de 30 secondes, puis l'écran de connexion
+// (identifiant, mot de passe, code à 6 chiffres) revient.
+const DECOMPTE_DECONNEXION_S = 30;
+let decompteEnCours = false;
+
+window.addEventListener("vigie:session-remplacee", () => {
+  if (decompteEnCours) return;
+  decompteEnCours = true;
+  arreterSurveillance();
+  let reste = DECOMPTE_DECONNEXION_S;
+  const voile = document.createElement("div");
+  voile.className = "verrouillage deconnexion-forcee";
+  voile.setAttribute("role", "alertdialog");
+  voile.setAttribute("aria-modal", "true");
+  voile.setAttribute("aria-labelledby", "deconnexion-titre");
+  voile.innerHTML = `
+    <div class="verrouillage__carte deconnexion-forcee__carte">
+      <div class="verrouillage__titre" id="deconnexion-titre">Vous avez été déconnecté</div>
+      <p class="verrouillage__texte">Votre compte vient de se connecter sur un autre ordinateur. Cette session est fermée : plus aucune action n'est possible ici.</p>
+      <div class="deconnexion-forcee__urgence">Si ce n'est pas vous qui vous êtes connecté, <strong>appelez en urgence le superadmin</strong> : quelqu'un utilise peut-être votre compte.</div>
+      <div class="deconnexion-forcee__decompte" aria-live="polite">Retour à l'écran de connexion dans <strong id="decompte">${reste}</strong> s</div>
+      <button class="btn btn--primary" id="reconnecter">Revenir à la connexion maintenant</button>
+    </div>`;
+  document.body.appendChild(voile);
+  const terminer = () => {
+    window.clearInterval(minuterie);
+    voile.remove();
+    decompteEnCours = false;
+    void seDeconnecter().then(() => afficherLogin());
+  };
+  const minuterie = window.setInterval(() => {
+    reste -= 1;
+    const compteur = voile.querySelector("#decompte");
+    if (compteur) compteur.textContent = String(reste);
+    if (reste <= 0) terminer();
+  }, 1000);
+  voile.querySelector<HTMLButtonElement>("#reconnecter")!.addEventListener("click", terminer);
 });
+
+// Vérification toutes les 5 secondes, pour qu'une connexion ailleurs se voie
+// tout de suite et non à la prochaine action de l'agent.
+window.setInterval(() => {
+  if (sessionActive()?.centrale && !decompteEnCours) void verifierSession().catch(() => undefined);
+}, 5000);
 
 function buildShell(session: Session): HTMLElement {
   const app = document.getElementById("app")!;

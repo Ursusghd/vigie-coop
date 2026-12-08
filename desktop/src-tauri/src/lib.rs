@@ -931,6 +931,24 @@ fn exporter_rapport_activite(
     Ok(export)
 }
 
+/// La session de ce poste est-elle toujours la session en cours du compte ?
+/// Appelée toutes les 5 secondes par l'écran. Une connexion du même compte
+/// sur un autre ordinateur fait répondre SESSION_REMPLACEE (central.rs ferme
+/// alors la session locale) ; l'écran affiche le décompte de 30 secondes.
+/// Ne compte pas comme une activité de l'agent.
+#[tauri::command]
+async fn central_verifier_session(central: State<'_, CentralState>) -> Result<bool, String> {
+    if !central.session_ouverte() {
+        return Ok(false);
+    }
+    match central.fonction("vigie_session_valide", serde_json::json!({})).await {
+        Ok(valeur) => Ok(valeur.as_bool().unwrap_or(false)),
+        // Base d'une version antérieure, sans cette fonction : rien à signaler.
+        Err(erreur) if erreur.contains(central::SESSION_REMPLACEE) => Err(erreur),
+        Err(_) => Ok(true),
+    }
+}
+
 /// Confirmation d'identité avant une disposition à effet réel.
 #[tauri::command(rename_all = "camelCase")]
 async fn central_confirmer_identite(
@@ -1398,6 +1416,7 @@ pub fn run() {
             valider_code_central,
             central_administrer,
             etat_centrale,
+            central_verifier_session,
             exporter_rapport_activite,
             abandonner_connexion_centrale,
             central_lire,

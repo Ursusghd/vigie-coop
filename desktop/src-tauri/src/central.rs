@@ -574,7 +574,7 @@ impl CentralState {
                     // Les jetons de cette session ne servent plus à rien.
                     self.fermer();
                     return Err(format!(
-                        "{SESSION_REMPLACEE} : votre compte vient de se connecter sur un autre poste, cette session est fermée. Si ce n'est pas vous, prévenez le superadmin."
+                        "{SESSION_REMPLACEE} : votre compte vient de se connecter sur un autre ordinateur, cette session est fermée. Si ce n'est pas vous, appelez en urgence le superadmin."
                     ));
                 }
                 Err(texte)
