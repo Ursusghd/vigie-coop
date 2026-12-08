@@ -117,7 +117,7 @@ vigie_dossiers validé ──(déclencheur)──> companies + accounts (nouveau
   sur un poste et un téléphone à la fois, jamais sur deux téléphones ni sur
   deux postes. `vigie_aal2()` contrôle cette session pour toutes les
   lectures et écritures.
-  Le poste vérifie sa session toutes les 5 secondes
+  Le poste et le téléphone vérifient leur session toutes les 5 secondes
   (`vigie_session_valide`) : remplacée, il affiche « Vous avez été
   déconnecté », le conseil d'appeler le superadmin si ce n'est pas l'agent
   qui s'est connecté ailleurs, et un décompte de 30 secondes avant l'écran

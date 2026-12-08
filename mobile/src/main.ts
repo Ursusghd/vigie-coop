@@ -38,6 +38,7 @@ import {
   validerSecondFacteur,
   verifierMotDePasseCentral,
   type ConnexionEnCours,
+  verifierSession,
 } from "./central";
 import { definirRetourConnexion, ecranDossiers } from "./dossiers";
 import { blocsClient } from "./clients";
@@ -78,6 +79,63 @@ function quitter() {
   seDeconnecter();
   ecranConnexion();
 }
+
+// --- Déconnexion forcée ---------------------------------------------------------
+//
+// Le même compte vient de se connecter sur un autre téléphone : la session de
+// celui-ci est déjà fermée par la base. Fenêtre bloquante, conseil d'appeler
+// le superadmin si ce n'est pas la personne, décompte de 30 secondes, puis
+// écran de connexion (identifiant, mot de passe, code à 6 chiffres).
+
+const DECOMPTE_DECONNEXION_S = 30;
+let decompteEnCours = false;
+
+window.addEventListener("vigie:session-remplacee", () => {
+  if (decompteEnCours) return;
+  decompteEnCours = true;
+  arreterSynchronisationContinue();
+  arreterEnvoiAutomatique();
+  document.querySelectorAll(".voile").forEach((v) => v.remove());
+  let reste = DECOMPTE_DECONNEXION_S;
+  const fenetre = document.createElement("div");
+  fenetre.className = "deconnexion-forcee";
+  fenetre.setAttribute("role", "alertdialog");
+  fenetre.setAttribute("aria-modal", "true");
+  fenetre.setAttribute("aria-labelledby", "deconnexion-titre");
+  fenetre.innerHTML = `
+    <div class="deconnexion-forcee__carte">
+      <div class="deconnexion-forcee__titre" id="deconnexion-titre">Vous avez été déconnecté</div>
+      <p class="deconnexion-forcee__texte">Votre compte vient de se connecter sur un autre téléphone. Cette session est fermée : plus aucune action n'est possible ici.</p>
+      <div class="deconnexion-forcee__urgence">Si ce n'est pas vous qui vous êtes connecté, <strong>appelez en urgence le superadmin</strong> : quelqu'un utilise peut-être votre compte.</div>
+      <div class="deconnexion-forcee__decompte" aria-live="polite">Retour à l'écran de connexion dans <strong id="decompte">${reste}</strong> s</div>
+      <button class="btn btn--primaire" id="reconnecter">Revenir à la connexion maintenant</button>
+    </div>`;
+  document.body.appendChild(fenetre);
+  const terminer = () => {
+    window.clearInterval(minuterie);
+    fenetre.remove();
+    decompteEnCours = false;
+    seDeconnecter();
+    ecranConnexion();
+  };
+  const minuterie = window.setInterval(() => {
+    reste -= 1;
+    const compteur = fenetre.querySelector("#decompte");
+    if (compteur) compteur.textContent = String(reste);
+    if (reste <= 0) terminer();
+  }, 1000);
+  fenetre.querySelector<HTMLButtonElement>("#reconnecter")!.addEventListener("click", terminer);
+});
+
+/** Vérifie la session tout de suite, puis toutes les 5 secondes tant que
+ * l'application est au premier plan : une connexion ailleurs se voit aussitôt,
+ * pas seulement à la prochaine action. */
+function verifierSessionMaintenant() {
+  if (decompteEnCours || document.hidden || sessionActive()?.mode !== "central") return;
+  void verifierSession().catch(() => undefined);
+}
+window.setInterval(verifierSessionMaintenant, 5000);
+document.addEventListener("visibilitychange", verifierSessionMaintenant);
 
 /** Premier écran d'une session, selon le rôle. */
 function accueil(session: Session) {

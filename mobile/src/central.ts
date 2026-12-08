@@ -300,8 +300,11 @@ async function requete<T>(chemin: string, options: { methode?: string; corps?: u
   if (!r.ok) {
     const message = messageDuServeur(r.corps, `Refus de la base centrale (${r.statut}).`);
     if (message.includes("SESSION_REMPLACEE")) {
+      // main.ts affiche la fenêtre de déconnexion avec son décompte, où que
+      // la personne se trouve dans l'application.
+      window.dispatchEvent(new CustomEvent("vigie:session-remplacee"));
       throw new ErreurCentrale(
-        "Votre compte vient de se connecter sur un autre téléphone : cette session est fermée. Si ce n'est pas vous, prévenez le superadmin.",
+        "Votre compte vient de se connecter sur un autre téléphone : cette session est fermée. Si ce n'est pas vous, appelez en urgence le superadmin.",
         "session",
       );
     }
@@ -313,6 +316,12 @@ async function requete<T>(chemin: string, options: { methode?: string; corps?: u
 function rpc<T>(fonction: string, parametres: Record<string, unknown>): Promise<T> {
   return requete<T>(`/rest/v1/rpc/${fonction}`, { methode: "POST", corps: parametres });
 }
+
+/** Vérification légère, toutes les 5 secondes (main.ts) : la session de ce
+ * téléphone est-elle toujours la session en cours du compte ? Si le compte
+ * s'est connecté sur un autre téléphone, la base répond SESSION_REMPLACEE et
+ * `requete` déclenche la fenêtre de déconnexion. */
+export const verifierSession = () => rpc<boolean>("vigie_session_valide", {});
 
 /** Envoi différé (attente.ts) : même chemin que les appels directs. */
 export const appelerFonction = (fonction: string, parametres: Record<string, unknown>) => rpc<unknown>(fonction, parametres);

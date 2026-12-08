@@ -76,6 +76,9 @@ let dernierAppui = 0;
 export function brancherBoutonRetour() {
   if (!estNatif()) return;
   void App.addListener("backButton", () => {
+    // Fenêtre de déconnexion forcée : le retour ne la ferme pas, la personne
+    // doit lire le message (main.ts).
+    if (document.querySelector(".deconnexion-forcee")) return;
     const cible = cibleRetour();
     if (cible) {
       if (cible.classList.contains("voile")) cible.remove();

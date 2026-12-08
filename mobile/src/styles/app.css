@@ -650,3 +650,39 @@ select.saisie { font-family: inherit; font-size: inherit; }
 .onglets { padding: 8px 16px 0; background: var(--white); border-bottom: 1px solid var(--gray-200); }
 .actions-compte { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-top: 10px; }
 .btn--danger { color: var(--danger-800); border-color: var(--danger-100); }
+
+/* --- Déconnexion forcée : même compte connecté sur un autre téléphone --- */
+
+.deconnexion-forcee {
+  position: fixed;
+  inset: 0;
+  z-index: 300;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  background: rgba(6, 26, 58, 0.7);
+}
+.deconnexion-forcee__carte {
+  width: 100%;
+  max-width: 380px;
+  padding: 20px;
+  background: var(--white);
+  border-radius: 14px;
+  box-shadow: 0 10px 30px rgba(6, 26, 58, 0.3);
+}
+.deconnexion-forcee__titre { font-size: 18px; font-weight: 700; color: var(--gray-950); margin-bottom: 8px; }
+.deconnexion-forcee__texte { font-size: 14px; line-height: 1.5; color: var(--gray-700); margin-bottom: 14px; }
+.deconnexion-forcee__urgence {
+  padding: 12px;
+  margin-bottom: 14px;
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--danger-800);
+  background: var(--danger-50);
+  border: 1px solid var(--danger-100);
+  border-radius: 10px;
+}
+.deconnexion-forcee__decompte { font-size: 14px; color: var(--gray-700); margin-bottom: 14px; }
+.deconnexion-forcee__decompte strong { font-size: 20px; color: var(--gray-950); }
+.deconnexion-forcee .btn { width: 100%; }
