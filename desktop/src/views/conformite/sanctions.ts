@@ -1,3 +1,4 @@
+import { sessionActive } from "../../auth";
 import {
   approuverPpe,
   criblerIdentite,
@@ -251,20 +252,26 @@ export function renderSanctions(container: HTMLElement) {
   let messageImport = "";
   const saisieCriblage: Record<string, string> = {};
 
+  // Compte de la base centrale : les PPE ont leur propre onglet (circuit de
+  // la base commune, views/central/ppe.ts). Le circuit local du poste ne
+  // reste proposé qu'en mode local, où il est le seul.
+  const avecCircuitPpe = !sessionActive()?.centrale;
+
   function dessiner() {
     const enAttente = correspondances.filter((item) => item.decision === null);
+    if (!avecCircuitPpe) mode = "correspondances";
     container.innerHTML = `<div class="content__header">
       <div class="content__title">
         <span class="content__eyebrow">Conformité</span>
         <h1>Filtrage réglementaire</h1>
-        <p class="content__subtitle">Sanctions financières ciblées et personnes politiquement exposées.</p>
+        <p class="content__subtitle">${avecCircuitPpe ? "Sanctions financières ciblées et personnes politiquement exposées." : "Sanctions financières ciblées. Les personnes politiquement exposées sont dans l'onglet « PPE »."}</p>
       </div>
-      <span class="content__count">${enAttente.length + statutsPpe.filter((s) => s.statutValidation === "a_valider").length} à instruire</span>
+      <span class="content__count">${enAttente.length + (avecCircuitPpe ? statutsPpe.filter((s) => s.statutValidation === "a_valider").length : 0)} à instruire</span>
     </div>
     ${sourcesHtml(sources, messageImport)}
     <div class="segmented screening-tabs" role="tablist">
       <button class="segmented__item ${mode === "correspondances" ? "is-active" : ""}" data-mode="correspondances">Correspondances de listes</button>
-      <button class="segmented__item ${mode === "ppe" ? "is-active" : ""}" data-mode="ppe">Circuit PPE</button>
+      ${avecCircuitPpe ? `<button class="segmented__item ${mode === "ppe" ? "is-active" : ""}" data-mode="ppe">Circuit PPE</button>` : ""}
       ${
         mode === "correspondances"
           ? `<button class="btn btn--sm" id="basculer-recherche" style="margin-left: auto;">${panneauRechercheOuvert ? "Fermer la recherche" : "Faire une recherche"}</button>`
