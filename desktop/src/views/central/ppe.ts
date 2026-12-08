@@ -1,7 +1,7 @@
 import { openUrl } from "@tauri-apps/plugin-opener";
 import {
-  chercherOfficiels, confirmerIdentite, deciderPpe, lireListesPpe, lirePpe, surveillerPays,
-  type CasPpe, type OfficielPpe, type PaysPpe, type SourcePpe,
+  chercherOfficiels, confirmerIdentite, deciderPpe, lireListesPpe, lirePpe, lireReglagesPpe, reglerOpenSanctions,
+  surveillerPays, type CasPpe, type MethodePpe, type OfficielPpe, type PaysPpe, type ReglagesPpe, type SourcePpe,
 } from "../../central-api";
 import { navigate } from "../../router";
 import { bandeau, champ, e, entete, instant, jour, nouvelleRacine, selection, surface, texteErreur, vide } from "./commun";
@@ -12,9 +12,11 @@ import { bandeau, champ, e, entete, instant, jour, nouvelleRacine, selection, su
 // Réévaluation à 3 ans.
 //
 // Listes officielles (central/ppe-listes.sql) : la conformité choisit les
-// pays surveillés ; le robot PPE (robot-ppe/) lit chaque jour leurs pages et
-// documents officiels ; un nom qui correspond à un membre ou à un bénéficiaire
-// effectif crée un cas « À examiner » (homonymie possible : l'agent tranche).
+// pays surveillés ; le robot PPE (robot-ppe/), sans IA externe, lit chaque
+// jour leurs pages, documents scannés (OCR) et nominations officielles, et,
+// si elle est activée ici, la base ouverte OpenSanctions ; un nom qui
+// correspond à un membre ou à un bénéficiaire effectif crée un cas « À
+// examiner » (homonymie possible : l'agent tranche).
 
 const CHEMIN: Record<CasPpe["chemin"], string> = {
   declaration: "Déclaré par le membre à l'ouverture",
@@ -27,6 +29,13 @@ const CHEMIN: Record<CasPpe["chemin"], string> = {
 };
 
 const ETAT_SOURCE: Record<SourcePpe["etat"], string> = { attente: "Pas encore lue", ok: "Lue", erreur: "En erreur" };
+
+const METHODE: Record<MethodePpe, string> = {
+  page: "page lue directement",
+  ocr: "document scanné lu par reconnaissance de texte (OCR)",
+  nominations: "nominations lues dans les textes officiels (liste cumulative)",
+  base_ouverte: "base ouverte OpenSanctions",
+};
 
 const lien = (url: string, libelle: string) => `<a href="#" data-lien="${e(url)}">${e(libelle)}</a>`;
 
@@ -44,11 +53,30 @@ export function renderPpeCentral(container: HTMLElement) {
   let cas: CasPpe[] | null = null;
   let ouvert: string | null = null;
   let listes: PaysPpe[] | null = null;
+  let reglages: ReglagesPpe | null = null;
   let recherche = { pays: "", texte: "" };
   let resultats: OfficielPpe[] | null = null;
 
   const badgeSource = (s: SourcePpe) =>
     `<span class="severity severity--${s.etat === "ok" ? "info" : s.etat === "erreur" ? "elevee" : "moderee"}">${ETAT_SOURCE[s.etat]}</span>`;
+
+  const blocOpenSanctions = () => {
+    if (!reglages) return "";
+    const o = reglages.opensanctions;
+    return `
+      <div style="padding:var(--space-3);border-bottom:1px solid var(--color-border, #ddd);">
+        <label style="display:flex;gap:var(--space-2);align-items:center;font-weight:600;">
+          <input type="checkbox" data-opensanctions ${o.actif ? "checked" : ""} />
+          Utiliser aussi la base ouverte OpenSanctions${o.actif ? ` (${o.personnes} personne${o.personnes > 1 ? "s" : ""} des pays surveillés)` : ""}
+        </label>
+        <p class="fiche__aide" style="margin:var(--space-1) 0 0;">
+          PPE du monde entier recensées par ${lien("https://www.opensanctions.org/datasets/peps/", "OpenSanctions")}, avec dates de naissance et autres noms connus.
+          Licence CC BY-NC 4.0 : gratuite pour le test ; <strong>avant l'usage réel, la CIF doit prendre une licence</strong>
+          (le contrôle des clients est un usage commercial selon OpenSanctions ; ${lien("https://www.opensanctions.org/licensing/", "conditions et tarif réduit")}).
+          Décochée, ses données sont effacées de la base.${o.modifiePar ? ` Dernier changement : ${e(o.modifiePar)}, ${e(instant(o.modifieLe))}.` : ""}
+        </p>
+      </div>`;
+  };
 
   const blocListes = () => {
     if (listes === null) return vide("Chargement…");
@@ -58,21 +86,22 @@ export function renderPpeCentral(container: HTMLElement) {
         <td>${p.surveille || p.personnes ? `${p.personnes}${p.anciens ? ` <span class="fiche__aide">(+ ${p.anciens} ancienne${p.anciens > 1 ? "s" : ""})</span>` : ""}` : "—"}</td>
         <td>${p.sources.length ? p.sources.map((s) => `
           <div style="margin-bottom:var(--space-2);">
-            ${badgeSource(s)} ${lien(s.url, s.nom)} <span class="fiche__aide">· ${s.methode === "ia" ? "document lu par l'IA" : "page lue directement"}</span><br/>
+            ${badgeSource(s)} ${lien(s.url, s.nom)} <span class="fiche__aide">· ${METHODE[s.methode] ?? s.methode}</span><br/>
             <span class="fiche__aide">${s.dernierSucces ? `Dernière lecture réussie : ${e(instant(s.dernierSucces))}` : "Jamais lue avec succès"}${s.message ? ` · ${e(s.message)}` : ""}</span>
           </div>`).join("") : `<span class="fiche__aide">${p.surveille ? "Aucune source branchée pour ce pays pour l'instant : le robot n'a rien à lire." : "—"}</span>`}</td>
       </tr>`).join("");
     const pays = listes.filter((p) => p.personnes || p.anciens);
-    return `
+    return `${blocOpenSanctions()}
       <table class="table"><thead><tr><th>Pays surveillé</th><th>Personnes connues</th><th>Sources officielles</th></tr></thead><tbody>${lignes}</tbody></table>
       <form data-recherche style="display:flex;gap:var(--space-2);flex-wrap:wrap;align-items:flex-end;padding:var(--space-3);">
-        <label class="field">Chercher un nom ou une fonction<input class="login__input" name="texte" value="${e(recherche.texte)}" placeholder="ex. ADJOVI, ministre, député…" /></label>
+        <label class="field">Chercher un nom ou une fonction<input class="login__input" name="texte" value="${e(recherche.texte)}" placeholder="ex. ADJOVI, ministre, directeur général…" /></label>
         <label class="field">Pays<select class="login__input" name="pays"><option value="">Tous</option>${pays.map((p) => `<option value="${e(p.code)}" ${recherche.pays === p.code ? "selected" : ""}>${e(p.nom)}</option>`).join("")}</select></label>
         <button class="btn">Chercher</button>
       </form>
       ${resultats === null ? "" : resultats.length === 0 ? vide("Aucune personne trouvée") : `
         <table class="table"><thead><tr><th>Nom</th><th>Fonction</th><th>Source</th><th>Sur la liste</th></tr></thead><tbody>${resultats.map((o) => `
-          <tr><td>${e(o.nom)}</td><td>${e(o.fonction)}</td><td>${lien(o.url, o.source)}</td>
+          <tr><td>${e(o.nom)}${o.alias?.length ? `<br/><span class="fiche__aide">Autres noms : ${e(o.alias.join(", "))}</span>` : ""}${o.naissance ? `<br/><span class="fiche__aide">Naissance : ${e(o.naissance.replaceAll(";", ", "))}</span>` : ""}</td>
+          <td>${e(o.fonction)}</td><td>${lien(o.url, o.source)}</td>
           <td>${o.retireLe ? `N'y figure plus depuis le ${e(jour(o.retireLe))}` : `Depuis le ${e(jour(o.premiereVue))}`}</td></tr>`).join("")}</tbody></table>
         ${resultats.length === 200 ? `<p class="fiche__aide">200 premiers résultats : précisez la recherche.</p>` : ""}`}`;
   };
@@ -107,7 +136,7 @@ export function renderPpeCentral(container: HTMLElement) {
         <p style="margin:var(--space-3) 0 0;white-space:pre-line;">${e(c.motif)}</p>
         ${c.trouveSur?.length ? `<div style="margin-top:var(--space-3);"><strong>Trouvé sur les listes officielles</strong><ul style="margin:var(--space-1) 0 0;padding-left:var(--space-5);">${c.trouveSur.map((t) => `
           <li>${e(t.qui === "membre" ? "Membre" : "Bénéficiaire effectif")} « ${e(t.nomClient)} » ↔ « ${e(t.officiel)} », ${e(t.fonction)} :
-            ${lien(t.url, t.source)}${t.methode === "ia" ? " (lu par l'IA)" : ""}${t.retireLe ? ` — n'y figure plus depuis le ${e(jour(t.retireLe))}` : ""}</li>`).join("")}</ul></div>` : ""}
+            ${lien(t.url, t.source)} (${e(METHODE[t.methode] ?? t.methode)})${t.naissance ? ` — naissance selon la source : ${e(t.naissance.replaceAll(";", ", "))}` : ""}${t.retireLe ? ` — n'y figure plus depuis le ${e(jour(t.retireLe))}` : ""}</li>`).join("")}</ul></div>` : ""}
         <div class="field-grid" style="margin-top:var(--space-3);">
           ${champ("Fondement", c.referenceLegale)}${champ("Détecté le", instant(c.detecteLe))}
           ${c.statut !== "a_examiner" ? champ("Décision", `${STATUT[c.statut]} par ${c.decidePar}, ${instant(c.decideLe)}`) + champ("Motif", c.motifDecision) : ""}
@@ -128,7 +157,7 @@ export function renderPpeCentral(container: HTMLElement) {
         surface(`Décidés (${decides.length})`, decides.length ? decides.map(carte).join("") : vide("Aucune décision pour l'instant"), true)}
       ${surface("Listes officielles de PPE (lues chaque jour par le robot)", blocListes(), true)}
       <p class="fiche__aide">Cas détectés par la base : réponse du membre à la question PPE de son dossier, fonction déclarée comparée aux 11 fonctions de la loi 2024-01 (art. 2 pt 41), données déjà connues, ou nom trouvé sur une liste officielle d'un pays surveillé. Chaque cas a aussi une alerte dans la file commune.</p>
-      <p class="fiche__aide">Listes officielles : une fois par jour, le robot PPE lit les pages et documents officiels des pays cochés (députés, membres du gouvernement, hautes juridictions…) ; les postes reçoivent la liste à leur connexion. La comparaison avec les membres se fait dans la base : aucune donnée de membre n'est envoyée au robot ni à l'IA. Un nom qui correspond n'est qu'un indice (homonymes) : vérifiez l'identité avant de décider. Une personne qui ne figure plus sur une liste reste connue comme ancienne PPE.</p>`;
+      <p class="fiche__aide">Listes officielles : une fois par jour, sans IA externe, le robot PPE lit les sources officielles des pays cochés : pages (députés, hautes juridictions), documents scannés par reconnaissance de texte (dernier décret de composition du Gouvernement) et nominations publiées (comptes rendus du Conseil des ministres, décrets : directeurs généraux, secrétaires généraux, ambassadeurs, officiers généraux…), classées selon les 11 fonctions de la loi 2024-01. Les postes reçoivent les listes à leur connexion. La comparaison se fait dans la base, à une faute de frappe près, avec les autres noms connus ; une date de naissance connue des deux côtés écarte un homonyme né une autre année. Aucune donnée de membre n'est envoyée au robot. Un nom qui correspond n'est qu'un indice : vérifiez l'identité avant de décider. Une personne qui ne figure plus sur une liste reste connue comme ancienne PPE.</p>`;
 
     racine.querySelectorAll<HTMLElement>("[data-lien]").forEach((a) => a.addEventListener("click", (ev) => {
       ev.preventDefault();
@@ -147,6 +176,20 @@ export function renderPpeCentral(container: HTMLElement) {
         dessiner("", texteErreur(x));
       }
     }));
+    racine.querySelector<HTMLInputElement>("[data-opensanctions]")?.addEventListener("change", async (ev) => {
+      const c = ev.target as HTMLInputElement;
+      c.disabled = true;
+      try {
+        const r = await reglerOpenSanctions(c.checked);
+        [reglages, listes, cas] = await Promise.all([lireReglagesPpe(), lireListesPpe(), lirePpe()]);
+        resultats = null;
+        dessiner(r.actif
+          ? "OpenSanctions est activée : le robot la lira au prochain passage pour les pays surveillés. Licence à prendre avant l'usage réel."
+          : `OpenSanctions est désactivée : ${r.effaces} personne(s) effacée(s) de la base. Les cas déjà ouverts restent à traiter.`);
+      } catch (x) {
+        dessiner("", texteErreur(x));
+      }
+    });
     racine.querySelector<HTMLFormElement>("[data-recherche]")?.addEventListener("submit", async (ev) => {
       ev.preventDefault();
       const f = ev.target as HTMLFormElement;
@@ -191,7 +234,7 @@ export function renderPpeCentral(container: HTMLElement) {
 
   const charger = async () => {
     try {
-      [cas, listes] = await Promise.all([lirePpe(), lireListesPpe()]);
+      [cas, listes, reglages] = await Promise.all([lirePpe(), lireListesPpe(), lireReglagesPpe()]);
       dessiner();
     } catch (x) {
       dessiner("", texteErreur(x));

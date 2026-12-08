@@ -866,7 +866,7 @@ async fn central_appeler(
 ) -> Result<serde_json::Value, String> {
     auth.exiger_agent()?;
     let acteur = exiger_session_centrale(&auth)?;
-    let objet = ["p_alerte", "p_dossier", "p_client", "p_piece", "p_ppe", "p_pays"]
+    let objet = ["p_alerte", "p_dossier", "p_client", "p_piece", "p_ppe", "p_pays", "p_cle"]
         .iter()
         .find_map(|cle| parametres.get(cle))
         .map(|v| v.as_str().map(str::to_string).unwrap_or_else(|| v.to_string()))

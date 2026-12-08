@@ -19,7 +19,8 @@ A01 et A04).
 | `ppe.sql` | Circuit des personnes politiquement exposées : question PPE du dossier d'ouverture, référentiel des 11 fonctions (loi 2024-01, art. 2 pt 41), cas détectés avec alerte, décision de la conformité, réévaluation à 3 ans. Rejouable. |
 | `administration.sql` | Une session par compte et par type d'appareil, gestion des comptes et rapport d'activité pour le superadmin, famille de chaque alerte. Rejouable. |
 | `donnees-enrichies.sql` | Données fictives ajoutées : 18 mois d'opérations, 15 membres particuliers, cas à détecter. Rejouable. |
-| `ppe-listes.sql` | Listes officielles de PPE : pays surveillés, sources, personnes lues chaque jour par le robot (`robot-ppe/`), comparaison aux membres et bénéficiaires effectifs. À rejouer après `ppe.sql`. Rejouable. |
+| `ppe-listes.sql` | Listes officielles de PPE : pays surveillés, sources, personnes lues chaque jour par le robot (`robot-ppe/`), base ouverte OpenSanctions (activable), comparaison aux membres et bénéficiaires effectifs. À rejouer après `ppe.sql`. Rejouable. |
+| `evaluation-ppe.sql` | Mesure de la comparaison des noms (précision, rappel, F1) sur 30 cas fictifs étiquetés, règle exacte contre règle actuelle. Lecture seule. |
 | `donnees-demo.sql` | Remise à zéro avant une séance de test : alertes non lues, 5 dossiers membres, pièces. |
 | `tests-roles.sql` | Vérifie les règles d'accès sous chaque rôle, puis annule tout (`rollback`). |
 
@@ -71,22 +72,42 @@ vigie_dossiers validé ──(déclencheur)──> companies + accounts (nouveau
 - **Listes officielles de PPE** (`ppe-listes.sql`, `robot-ppe/`) : la
   conformité coche les pays à surveiller (onglet PPE du poste,
   `vigie_ppe_surveiller_pays`). Une fois par jour, le robot PPE (workflow
-  GitHub « Robot PPE ») lit les pages et documents officiels de ces pays
-  (`robot-ppe/sources.py` : pour le Bénin, députés, Cour constitutionnelle,
-  décret de composition du Gouvernement) et dépose la liste
+  GitHub « Robot PPE »), **sans IA ni API externe**, lit les sources
+  officielles de ces pays (`robot-ppe/sources.py`) et dépose les listes
   (`vigie_robot_deposer`, réservé au jeton du robot dont seule l'empreinte
-  est en base). Les pages structurées sont lues directement ; les documents
-  scannés sont lus par l'IA (clé `ANTHROPIC_API_KEY`, secret du dépôt), qui
-  ne voit que des documents publics. La base compare chaque nom aux membres
-  et aux bénéficiaires effectifs (tous les mots du nom le plus court, deux
-  au moins, présents dans l'autre) : une correspondance crée un cas
-  « À examiner » (chemin `liste_officielle`), rouvre un cas écarté, et
-  s'ajoute au motif d'un cas existant. Un nouveau membre ou un nom corrigé
-  est comparé à la fin de la transaction. Une personne absente de la
-  nouvelle lecture est marquée « retirée » (ancienne PPE), sauf si la
-  liste est anormalement courte (page cassée : rien n'est retiré, la source
-  passe « en erreur »). Pays sans source branchée : rien à lire, signalé
-  dans l'onglet.
+  est en base ; une longue liste arrive en lots de 500). Pour le Bénin :
+  - pages lues directement : députés, Cour constitutionnelle ;
+  - document scanné lu par OCR (Tesseract, sur la machine du robot) : le
+    dernier décret « portant composition du Gouvernement », trouvé par la
+    recherche du site du SGG (rien à changer au remaniement) ;
+  - nominations : rubrique « Mesures individuelles » des comptes rendus du
+    Conseil des ministres (environ deux ans) et titres des décrets
+    « portant nomination de … en qualité de … », lus par des règles
+    (`robot-ppe/extraction.py`, testées sur des lignes réelles dans
+    `tests_extraction.py`) qui classent chaque fonction dans le référentiel
+    des 11 fonctions ; les autres nominations (conseillers techniques,
+    directeurs départementaux…) sont écartées. Liste cumulative : une
+    personne nommée y reste.
+  - Base ouverte **OpenSanctions** (`robot-ppe/opensanctions.py`, réglage
+    `vigie_ppe_regler`) : PPE du monde entier, avec dates de naissance et
+    autres noms, gardées pour les pays surveillés. Licence CC BY-NC 4.0 :
+    gratuite pour le test ; **avant l'usage réel, la CIF doit prendre une
+    licence** (le contrôle des clients est un usage commercial selon
+    OpenSanctions). Désactivée, ses données sont effacées.
+  La base compare chaque nom aux membres et aux bénéficiaires effectifs :
+  chaque mot du nom le plus court (deux au moins) doit se retrouver dans
+  l'autre, à une faute de frappe près pour les mots de cinq lettres ou plus
+  (`fuzzystrmatch`), avec au moins un mot identique ; les autres noms connus
+  comptent ; une date de naissance connue des deux côtés écarte un homonyme
+  né une autre année (`evaluation-ppe.sql` en mesure l'effet). Une
+  correspondance crée un cas « À examiner » (chemin `liste_officielle`),
+  rouvre un cas écarté, et s'ajoute au motif d'un cas existant (cinq indices
+  détaillés au plus par passage). Un nouveau membre ou un nom corrigé est
+  comparé à la fin de la transaction. Une personne absente de la nouvelle
+  lecture est marquée « retirée » (ancienne PPE), sauf pour une liste
+  cumulative et si la liste est anormalement courte (page cassée : rien
+  n'est retiré, la source passe « en erreur »). Pays sans source branchée :
+  seule OpenSanctions, si elle est activée.
 - **Familles d'alertes** : colonne calculée `famille` (`vigie_famille`) :
   compte mule, réseau de blanchiment, lien avec des mandataires, seuil
   légal et fractionnement, pays à risque, identification (PPE, sanctions,
@@ -191,8 +212,7 @@ vigie_dossiers validé ──(déclencheur)──> companies + accounts (nouveau
    empreinte en base
    (`insert into vigie_robot_jetons (empreinte, nom) values (encode(sha256(convert_to('<jeton>', 'UTF8')), 'hex'), 'Robot PPE');`)
    et le jeton lui-même dans le secret `VIGIE_ROBOT_JETON` du dépôt GitHub.
-   Pour les documents scannés, ajouter le secret `ANTHROPIC_API_KEY` (clé de
-   l'IA, console Claude > API keys). Le passage quotidien ne part que si le
+   Aucune autre clé : pas d'IA externe. Le passage quotidien ne part que si le
    workflow `robot-ppe.yml` est sur la branche par défaut du dépôt ; sinon,
    le lancer à la main (Actions > Robot PPE > Run workflow).
 
@@ -202,8 +222,8 @@ L'application n'embarque que l'adresse du projet et la clé publique. Le mot
 de passe de la base et les clés `service_role` / `secret` ne vont **ni dans
 l'application, ni dans le dépôt** : ils ne servent qu'à l'administrateur pour
 exécuter les scripts ci-dessus.
-Le jeton du robot PPE et la clé de l'IA sont des secrets du dépôt GitHub,
-jamais écrits dans un fichier ; la base ne garde que l'empreinte du jeton, et
+Le jeton du robot PPE est un secret du dépôt GitHub, jamais écrit dans un
+fichier ; la base ne garde que l'empreinte du jeton, et
 le jeton ne permet que de déposer des listes officielles.
 
 ## Limites connues

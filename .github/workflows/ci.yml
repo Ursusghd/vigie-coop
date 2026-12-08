@@ -1,6 +1,7 @@
 # Intégration continue VIGIE-Coop (exigence CIF S09 « Tests »).
-# Trois jobs indépendants : tests Rust du backend Tauri, vérification de
-# types du frontend desktop, vérification de types de la PWA mobile.
+# Quatre jobs indépendants : tests Rust du backend Tauri, vérification de
+# types du frontend desktop et de la PWA mobile, tests des règles
+# d'extraction du robot PPE.
 # Voir docs/TESTS.md pour l'inventaire des tests et les limites connues.
 name: CI
 
@@ -106,3 +107,19 @@ jobs:
 
       - name: Vérification de types
         run: npx tsc --noEmit
+
+  robot-ppe:
+    name: Robot PPE (tests des règles d'extraction)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: robot-ppe
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Tests
+        run: python -m unittest -v tests_extraction

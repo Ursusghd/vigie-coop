@@ -142,6 +142,9 @@ export interface CasPpe {
   trouveSur?: TrouveSurListe[];
 }
 
+/** Façon dont le robot lit une source (central/ppe-listes.sql). */
+export type MethodePpe = "page" | "ocr" | "nominations" | "base_ouverte";
+
 export interface TrouveSurListe {
   nomClient: string;
   qui: string;
@@ -149,7 +152,8 @@ export interface TrouveSurListe {
   fonction: string;
   source: string;
   url: string;
-  methode: "page" | "ia";
+  methode: MethodePpe;
+  naissance: string | null;
   retireLe: string | null;
   trouveLe: string;
 }
@@ -159,7 +163,8 @@ export interface SourcePpe {
   id: string;
   nom: string;
   url: string;
-  methode: "page" | "ia";
+  methode: MethodePpe;
+  cumulatif: boolean;
   etat: "attente" | "ok" | "erreur";
   message: string | null;
   derniereLecture: string | null;
@@ -184,7 +189,9 @@ export interface OfficielPpe {
   pays: string;
   source: string;
   url: string;
-  methode: "page" | "ia";
+  methode: MethodePpe;
+  naissance: string | null;
+  alias: string[];
   premiereVue: string;
   derniereVue: string;
   retireLe: string | null;
@@ -287,6 +294,13 @@ export const chercherOfficiels = (pays: string | null, recherche: string) =>
   appeler<OfficielPpe[]>("vigie_ppe_officiels", { p_pays: pays, p_recherche: recherche || null });
 export const surveillerPays = (pays: string, surveille: boolean) =>
   appeler<{ surveille: boolean; correspondances: number }>("vigie_ppe_surveiller_pays", { p_pays: pays, p_surveille: surveille });
+/** Base ouverte OpenSanctions : active ou non, et nombre de personnes gardées. */
+export interface ReglagesPpe {
+  opensanctions: { actif: boolean; modifiePar: string | null; modifieLe: string | null; personnes: number };
+}
+export const lireReglagesPpe = () => appeler<ReglagesPpe>("vigie_ppe_reglages");
+export const reglerOpenSanctions = (actif: boolean) =>
+  appeler<{ actif: boolean; effaces: number; correspondances: number }>("vigie_ppe_regler", { p_cle: "opensanctions", p_actif: actif });
 /** Rappelé toutes les 5 secondes (main.ts) : déclenche le décompte de
  * déconnexion si le compte s'est connecté sur un autre ordinateur. */
 export const verifierSession = () => invoke<boolean>("central_verifier_session");

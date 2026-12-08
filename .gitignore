@@ -2,3 +2,6 @@
 # projet : à garder en local si besoin de retrouver quelque chose, jamais à
 # publier.
 archives-*.tar.gz
+
+# Fichiers compilés de Python (robot PPE).
+__pycache__/

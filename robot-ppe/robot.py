@@ -1,37 +1,40 @@
 """Robot PPE de VIGIE-Coop.
 
 Lit chaque jour les listes officielles de personnes politiquement exposées
-(sources.py) des pays que la conformité surveille (onglet PPE du poste), et
-dépose ce qu'il trouve dans la base centrale (central/ppe-listes.sql). La
-comparaison avec les membres se fait dans la base : le robot ne voit aucune
-donnée de client, et l'IA ne lit que des documents publics.
+(sources.py) des pays que la conformité surveille (onglet PPE du poste), et,
+si la conformité l'a activée, la base ouverte OpenSanctions
+(opensanctions.py). Il dépose ce qu'il trouve dans la base centrale
+(central/ppe-listes.sql), qui le compare aux membres. Le robot ne voit
+aucune donnée de client.
+
+Aucune IA ni API externe : pages lues par des lecteurs écrits pour elles,
+documents scannés lus par Tesseract (OCR) sur la machine du robot, textes de
+nominations lus par des règles (extraction.py, tests_extraction.py).
 
 Variables d'environnement :
   VIGIE_CENTRAL_URL, VIGIE_CENTRAL_CLE  adresse et clé PUBLIQUE de la base ;
-  VIGIE_ROBOT_JETON                     jeton du robot (secret du dépôt) ;
-  ANTHROPIC_API_KEY                     clé de l'IA, facultative : sans elle,
-                                        les sources « ia » sont signalées
-                                        « non lues » et les autres sont lues.
+  VIGIE_ROBOT_JETON                     jeton du robot (secret du dépôt).
 
-  python robot.py            lit et dépose ;
-  python robot.py --essai    lit et affiche, sans rien déposer.
+  python robot.py                          lit et dépose ;
+  python robot.py --essai                  lit les sources officielles et
+                                           affiche, sans rien déposer ;
+  python robot.py --essai --opensanctions  idem, avec OpenSanctions.
 """
 
 from __future__ import annotations
 
-import base64
 import json
 import os
 import sys
 import time
-import unicodedata
 import urllib.error
 import urllib.request
 
-from sources import SOURCES, Personne, Source, texte
+import opensanctions
+from sources import SOURCES, Lecture, Source
 
-AGENT = "VIGIE-Coop-robot-PPE/1.0 (lecture quotidienne des listes officielles de PPE)"
-MODELE_IA = "claude-opus-5-5"
+AGENT = "VIGIE-Coop-robot-PPE/2.0 (lecture quotidienne des listes officielles de PPE)"
+LOT = 500  # personnes par dépôt : la base limite la durée de chaque appel
 
 
 class ErreurSource(Exception):
@@ -74,153 +77,81 @@ def rpc(fonction: str, parametres: dict) -> object:
         raise SystemExit(f"Base centrale : {fonction} refusé ({e.code}) : {e.read().decode(errors='replace')[:300]}")
 
 
-# ---------------------------------------------------------------------------
-# Lecture « ia »
-# ---------------------------------------------------------------------------
-
-CONSIGNE_GENERALE = """Tu relèves des listes de personnes dans des documents officiels publics (décrets, pages \
-d'institutions) pour le service de conformité anti-blanchiment d'une coopérative d'épargne et de crédit.
-
-- Recopie chaque nom exactement comme il est écrit dans le document, prénoms compris, sans titre ni civilité \
-(« M. », « Mme », « Dr », « Pr », « Général »).
-- Ne relève que des personnes nommées dans ce document. N'en ajoute aucune, même si tu sais qui occupe la fonction.
-- « extrait » est la ligne du document où figure la personne, recopiée telle quelle.
-- Si le document n'est pas celui décrit, ou s'il est illisible, mets document_conforme à false, explique pourquoi \
-dans remarque, et laisse la liste vide."""
-
-SCHEMA = {
-    "type": "object",
-    "properties": {
-        "document_conforme": {"type": "boolean"},
-        "remarque": {"type": "string"},
-        "personnes": {
-            "type": "array",
-            "items": {
-                "type": "object",
-                "properties": {"nom": {"type": "string"}, "fonction": {"type": "string"}, "extrait": {"type": "string"}},
-                "required": ["nom", "fonction", "extrait"],
-                "additionalProperties": False,
-            },
-        },
-    },
-    "required": ["document_conforme", "remarque", "personnes"],
-    "additionalProperties": False,
-}
-
-
-def mots(nom: str) -> set[str]:
-    """Comme vigie__mots_nom dans la base : minuscules, sans accents."""
-    sans_accents = "".join(c for c in unicodedata.normalize("NFD", nom.lower()) if unicodedata.category(c) != "Mn")
-    return {m for m in "".join(c if "a" <= c <= "z" else " " for c in sans_accents).split() if len(m) >= 2}
-
-
-def lire_par_ia(source: Source, contenu: bytes, type_contenu: str) -> list[Personne]:
-    if not os.environ.get("ANTHROPIC_API_KEY"):
-        raise ErreurSource("Clé de l'IA non configurée (secret ANTHROPIC_API_KEY du dépôt) : document non lu.")
-    import anthropic
-
-    est_pdf = contenu[:5] == b"%PDF-" or "pdf" in type_contenu
-    if est_pdf:
-        bloc = {"type": "document",
-                "source": {"type": "base64", "media_type": "application/pdf",
-                           "data": base64.standard_b64encode(contenu).decode()}}
-        texte_source = ""
-    else:
-        texte_source = texte(contenu.decode("utf-8", errors="replace"))
-        if len(texte_source) > 400_000:
-            raise ErreurSource("Page trop longue pour être lue par l'IA.")
-        bloc = {"type": "text", "text": f"<document>\n{texte_source}\n</document>"}
-
-    client = anthropic.Anthropic()
-    try:
-        reponse = client.beta.messages.create(
-            model=MODELE_IA,
-            max_tokens=16000,
-            # Si le modèle décline, l'API reprend la demande sur un autre
-            # modèle dans le même appel.
-            betas=["server-side-fallback-2026-07-01"],
-            fallbacks="default",
-            output_config={"effort": "medium", "format": {"type": "json_schema", "schema": SCHEMA}},
-            system=CONSIGNE_GENERALE,
-            messages=[{"role": "user", "content": [bloc, {"type": "text", "text": source.consigne}]}],
-        )
-    except anthropic.AuthenticationError:
-        raise ErreurSource("Clé de l'IA refusée : vérifier le secret ANTHROPIC_API_KEY du dépôt.")
-    except anthropic.RateLimitError:
-        raise ErreurSource("IA momentanément saturée : nouvelle lecture au prochain passage.")
-    except anthropic.APIStatusError as e:
-        raise ErreurSource(f"IA : erreur {e.status_code} ({e.message[:150]}).")
-    except anthropic.APIConnectionError:
-        raise ErreurSource("IA injoignable : nouvelle lecture au prochain passage.")
-
-    if reponse.stop_reason == "refusal":
-        raise ErreurSource("L'IA a refusé de lire ce document.")
-    if reponse.stop_reason == "max_tokens":
-        raise ErreurSource("Réponse de l'IA incomplète (document trop long).")
-    donnees = json.loads(next(b.text for b in reponse.content if b.type == "text"))
-    if not donnees["document_conforme"]:
-        raise ErreurSource(f"Le document ne contient pas la liste attendue : {donnees['remarque'][:300]}")
-
-    personnes = []
-    for p in donnees["personnes"]:
-        p = {"nom": p["nom"].strip(), "fonction": p["fonction"].strip() or source.fonction_par_defaut,
-             "extrait": p["extrait"].strip()}
-        # Garde-fou contre un nom inventé : sur une page texte, chaque mot du
-        # nom doit figurer dans la page. (Un PDF scanné n'a pas de texte à
-        # comparer : la ligne recopiée et la source restent dans le motif.)
-        if texte_source and not mots(p["nom"]) <= mots(texte_source):
-            print(f"    écarté (absent de la page) : {p['nom']}")
-            continue
-        personnes.append(p)
-    return personnes
+def deposer(source: dict, personnes: list[dict], erreur: str | None) -> object:
+    """Dépose une lecture ; une longue liste part en plusieurs lots."""
+    jeton = os.environ["VIGIE_ROBOT_JETON"]
+    lots = [personnes[i:i + LOT] for i in range(0, len(personnes), LOT)] or [[]]
+    bilan = None
+    for numero, lot in enumerate(lots, start=1):
+        bilan = rpc("vigie_robot_deposer", {
+            "p_jeton": jeton, "p_source": source, "p_personnes": lot, "p_erreur": erreur,
+            "p_lot": {"numero": numero, "dernier": numero == len(lots)}})
+        if erreur:
+            break
+    return bilan
 
 
 # ---------------------------------------------------------------------------
 # Passage quotidien
 # ---------------------------------------------------------------------------
 
-def lire(source: Source) -> list[Personne]:
-    if source.methode == "page":
-        pages = {}
-        for url in (source.url, *source.pages_complementaires):
-            contenu, _ = telecharger(url)
-            pages[url] = contenu.decode("utf-8", errors="replace")
-        try:
-            return source.lecteur(pages)
-        except ValueError as e:
-            raise ErreurSource(str(e))
-    if not os.environ.get("ANTHROPIC_API_KEY"):
-        raise ErreurSource("Clé de l'IA non configurée (secret ANTHROPIC_API_KEY du dépôt) : document non lu.")
-    contenu, type_contenu = telecharger(source.url)
-    return lire_par_ia(source, contenu, type_contenu)
+def lire(source: Source) -> Lecture:
+    try:
+        return source.lecteur(telecharger)
+    except ErreurSource:
+        raise
+    except ValueError as e:
+        raise ErreurSource(str(e))
+    except Exception as e:  # page inattendue : les autres sources sont lues quand même
+        raise ErreurSource(f"Erreur inattendue en lisant la source ({type(e).__name__} : {str(e)[:200]}).")
+
+
+def afficher(personnes: list[dict]) -> None:
+    for p in personnes:
+        print(f"    {p['nom']} — {p['fonction']}" + (f"  [fonction {p['fonction_id']}]" if p.get("fonction_id") else ""))
 
 
 def main() -> int:
     essai = "--essai" in sys.argv
     if essai:
         pays = {s.pays for s in SOURCES}
+        avec_opensanctions = "--opensanctions" in sys.argv
     else:
         programme = rpc("vigie_robot_programme", {"p_jeton": os.environ["VIGIE_ROBOT_JETON"]})
         pays = set(programme["pays"])
-    print(f"Pays surveillés : {', '.join(sorted(pays)) or 'aucun'}")
+        avec_opensanctions = bool(programme.get("opensanctions"))
+    print(f"Pays surveillés : {', '.join(sorted(pays)) or 'aucun'} ; "
+          f"OpenSanctions : {'activée' if avec_opensanctions else 'désactivée'}")
 
     for source in SOURCES:
         if source.pays not in pays:
             continue
         print(f"- {source.nom}")
         try:
-            personnes, erreur = lire(source), None
-            print(f"    {len(personnes)} personne(s) lue(s)")
+            lecture, erreur = lire(source), None
+            print(f"    {len(lecture.personnes)} personne(s) lue(s)")
         except ErreurSource as e:
-            personnes, erreur = [], str(e)
+            lecture, erreur = Lecture([]), str(e)
             print(f"    ERREUR : {erreur}")
         if essai:
-            for p in personnes:
-                print(f"    {p['nom']} — {p['fonction']}")
+            afficher(lecture.personnes)
             continue
-        bilan = rpc("vigie_robot_deposer", {"p_jeton": os.environ["VIGIE_ROBOT_JETON"], "p_source": source.description(),
-                                            "p_personnes": personnes, "p_erreur": erreur})
-        print(f"    base : {bilan}")
+        print(f"    base : {deposer(source.description(lecture.url), lecture.personnes, erreur)}")
+
+    if avec_opensanctions and pays:
+        print("- OpenSanctions")
+        try:
+            par_pays, erreur = opensanctions.lire(pays, AGENT), None
+        except (urllib.error.URLError, TimeoutError, OSError) as e:
+            par_pays, erreur = {}, f"Téléchargement d'OpenSanctions impossible ({getattr(e, 'reason', e)})."
+            print(f"    ERREUR : {erreur}")
+        for code in sorted(pays):
+            personnes = par_pays.get(code, [])
+            print(f"  {code} : {len(personnes)} personne(s)")
+            if essai:
+                afficher(personnes[:15])
+                continue
+            print(f"    base : {deposer(opensanctions.description(code), personnes, erreur)}")
 
     for code in sorted(pays - {s.pays for s in SOURCES}):
         print(f"- {code} : aucune source officielle branchée pour l'instant (robot-ppe/sources.py).")

@@ -1,11 +1,18 @@
 """Sources officielles des listes de PPE, pays par pays.
 
-Chaque source est une page ou un document officiel public. Deux façons de la
-lire :
-  - « page » : page HTML bien rangée, lue directement par un petit lecteur
-    écrit pour elle (plus sûr que l'IA quand la page est structurée) ;
-  - « ia »   : document en désordre ou scanné (décret en PDF image), lu par
-    l'IA, qui recopie les noms et la ligne où elle les a trouvés.
+Chaque source est une page ou un document officiel public, lu sans IA
+externe, de l'une de ces façons :
+  - « page »        : page HTML bien rangée, lue par un petit lecteur écrit
+                      pour elle ;
+  - « ocr »         : document scanné (décret en PDF image), rendu en texte
+                      par Tesseract (reconnaissance de caractères, sur la
+                      machine du robot), puis lu par des règles ;
+  - « nominations » : textes officiels qui annoncent des nominations
+                      (comptes rendus du Conseil des ministres, titres des
+                      décrets), lus par les règles d'extraction.py. Liste
+                      cumulative : une personne nommée y reste.
+La base ouverte OpenSanctions (« base_ouverte ») est à part :
+opensanctions.py.
 
 Pour ajouter un pays : ajouter ses sources ici, puis cocher le pays dans
 l'onglet PPE du poste. `fonction_id` renvoie au référentiel des 11 fonctions
@@ -14,19 +21,30 @@ de la loi 2024-01, art. 2 pt 41 (central/ppe.sql, table vigie_ppe_fonctions).
 
 from __future__ import annotations
 
-import html
 import re
-from dataclasses import dataclass, field
+import subprocess
+import tempfile
+from dataclasses import dataclass
+from datetime import date
+from pathlib import Path
 from typing import Callable
 
-# Une personne trouvée : {"nom", "fonction", "extrait"}.
-Personne = dict[str, str]
+from extraction import (classer, composition_gouvernement, fonction_ppe, nomination_par_titre, nominations_conseil,
+                        normaliser, texte)
+
+# Une personne trouvée : nom, fonction, extrait ; et, au besoin, fonction_id
+# (si la source mêle plusieurs fonctions), url (page où elle figure),
+# naissance, alias.
+Personne = dict
+Telecharger = Callable[[str], tuple[bytes, str]]
 
 
-def texte(fragment: str) -> str:
-    """Fragment HTML -> texte sur une ligne."""
-    sans_balises = re.sub(r"<[^>]+>", " ", fragment)
-    return re.sub(r"\s+", " ", html.unescape(sans_balises)).strip()
+@dataclass
+class Lecture:
+    personnes: list[Personne]
+    # Adresse réellement lue, quand elle change d'un jour à l'autre (dernier
+    # décret paru) ; sinon celle de la source.
+    url: str | None = None
 
 
 @dataclass(frozen=True)
@@ -35,19 +53,43 @@ class Source:
     pays: str
     nom: str
     url: str
-    methode: str  # "page" ou "ia"
+    methode: str  # « page », « ocr » ou « nominations »
     fonction_id: int | None
-    # « page » : lecteur qui reçoit {url: html} pour l'url principale et les
-    # pages complémentaires.
-    lecteur: Callable[[dict[str, str]], list[Personne]] | None = None
-    pages_complementaires: tuple[str, ...] = field(default_factory=tuple)
-    # « ia » : ce que le document doit contenir et ce qu'il faut en relever.
-    consigne: str = ""
-    fonction_par_defaut: str = ""
+    lecteur: Callable[[Telecharger], Lecture]
+    cumulatif: bool = False
 
-    def description(self) -> dict:
-        return {"id": self.id, "pays": self.pays, "nom": self.nom, "url": self.url,
-                "methode": self.methode, "fonction_id": self.fonction_id}
+    def description(self, url: str | None = None) -> dict:
+        return {"id": self.id, "pays": self.pays, "nom": self.nom, "url": url or self.url,
+                "methode": self.methode, "fonction_id": self.fonction_id, "cumulatif": self.cumulatif}
+
+
+def page(telecharger: Telecharger, url: str) -> str:
+    return telecharger(url)[0].decode("utf-8", errors="replace")
+
+
+def texte_pdf(contenu: bytes) -> str:
+    """Texte d'un PDF : celui qu'il contient, ou, s'il est scanné, celui que
+    Tesseract y reconnaît (français, 300 points par pouce)."""
+    with tempfile.TemporaryDirectory() as dossier:
+        pdf = Path(dossier) / "document.pdf"
+        pdf.write_bytes(contenu)
+        try:
+            integre = subprocess.run(["pdftotext", "-layout", str(pdf), "-"], capture_output=True, text=True,
+                                     timeout=120).stdout
+            if len(integre.strip()) > 300:
+                return integre
+            subprocess.run(["pdftoppm", "-r", "300", "-gray", "-png", str(pdf), f"{dossier}/p"], check=True,
+                           capture_output=True, timeout=600)
+            images = sorted(Path(dossier).glob("p-*.png"), key=lambda p: int(p.stem.split("-")[-1]))
+            if not images or len(images) > 40:
+                raise ValueError(f"Document de {len(images)} page(s) : lecture abandonnée.")
+            return "\n".join(subprocess.run(["tesseract", str(i), "-", "-l", "fra", "--psm", "4"], capture_output=True,
+                                            text=True, check=True, timeout=300).stdout for i in images)
+        except FileNotFoundError as e:
+            raise ValueError(f"Outil de lecture des documents scannés absent ({e.filename}) : installer "
+                             "tesseract-ocr, tesseract-ocr-fra et poppler-utils.")
+        except subprocess.CalledProcessError as e:
+            raise ValueError(f"Lecture du document scanné impossible ({e.cmd[0]}).")
 
 
 # ---------------------------------------------------------------------------
@@ -57,9 +99,9 @@ class Source:
 URL_DEPUTES_BJ = "https://assemblee-nationale.bj/index.php/depute/menu-liste-des-deputes/liste-des-deputes/"
 
 
-def lire_deputes_bj(pages: dict[str, str]) -> list[Personne]:
+def lire_deputes_bj(telecharger: Telecharger) -> Lecture:
     """Tableau « Nom & Prénoms » de l'Assemblée nationale (un député par ligne)."""
-    s = pages[URL_DEPUTES_BJ]
+    s = page(telecharger, URL_DEPUTES_BJ)
     tableau = re.search(r"<table[^>]*tablepress[^>]*>(.*?)</table>", s, re.S | re.I)
     if not tableau:
         raise ValueError("Tableau des députés introuvable : la page a changé.")
@@ -69,7 +111,7 @@ def lire_deputes_bj(pages: dict[str, str]) -> list[Personne]:
         if not cellules or not cellules[0] or "prénom" in cellules[0].lower():
             continue
         personnes.append({"nom": cellules[0], "fonction": "Député à l'Assemblée nationale", "extrait": cellules[0]})
-    return personnes
+    return Lecture(personnes)
 
 
 URL_COUR_CONSTITUTIONNELLE_BJ = "https://courconstitutionnelle.bj/fr/la-cour/membres"
@@ -77,11 +119,11 @@ URL_COUR_PRESIDENT_BJ = "https://courconstitutionnelle.bj/fr/la-cour/president"
 URL_COUR_VICE_PRESIDENT_BJ = "https://courconstitutionnelle.bj/fr/la-cour/vice-president"
 
 
-def lire_cour_constitutionnelle_bj(pages: dict[str, str]) -> list[Personne]:
+def lire_cour_constitutionnelle_bj(telecharger: Telecharger) -> Lecture:
     """Membres (nom en <h4>, suivi de « Qualité,Membre »), puis les pages du
     président et du vice-président (nom en <h1>, qualité en <h2>)."""
     personnes = []
-    for m in re.finditer(r"<h4[^>]*>(.*?)</h4>(.{0,400})", pages[URL_COUR_CONSTITUTIONNELLE_BJ], re.S | re.I):
+    for m in re.finditer(r"<h4[^>]*>(.*?)</h4>(.{0,400})", page(telecharger, URL_COUR_CONSTITUTIONNELLE_BJ), re.S | re.I):
         nom, suite = texte(m.group(1)), texte(m.group(2))
         if not re.search(r",\s*Membre", suite):
             continue
@@ -89,7 +131,7 @@ def lire_cour_constitutionnelle_bj(pages: dict[str, str]) -> list[Personne]:
         personnes.append({"nom": nom, "fonction": f"Membre de la Cour constitutionnelle ({qualite})",
                           "extrait": f"{nom} — {suite[:80]}"})
     for url, titre in ((URL_COUR_PRESIDENT_BJ, "Président"), (URL_COUR_VICE_PRESIDENT_BJ, "Vice-président")):
-        s = re.sub(r"<(script|style|nav|header)\b.*?</\1>", "", pages[url], flags=re.S | re.I)
+        s = re.sub(r"<(script|style|nav|header)\b.*?</\1>", "", page(telecharger, url), flags=re.S | re.I)
         noms = [texte(x) for x in re.findall(r"<h1[^>]*>(.*?)</h1>", s, re.S | re.I)]
         noms = [n for n in noms if n and n.lower().replace("-", "").replace(" ", "") != titre.lower().replace("-", "")]
         if not noms:
@@ -99,7 +141,117 @@ def lire_cour_constitutionnelle_bj(pages: dict[str, str]) -> list[Personne]:
                           "extrait": f"{noms[0]} — {qualite}"})
     if len(personnes) < 3:
         raise ValueError(f"Seulement {len(personnes)} membre(s) de la Cour trouvé(s) : la page a changé.")
-    return personnes
+    return Lecture(personnes)
+
+
+SGG = "https://sgg.gouv.bj"
+RECHERCHE_GOUVERNEMENT_BJ = SGG + "/recherche/?type=decret&begin=&end=&keywords=composition+du+Gouvernement"
+
+
+def documents_sgg(html_page: str) -> list[tuple[str, str]]:
+    """Liste de documents du SGG -> [(adresse de la page du document, titre complet)]."""
+    resultat = []
+    for m in re.finditer(r"<a href='(/doc/[a-z]+-[0-9-]+/)' class='doc-title[^>]*>(.*?)</a>\s*(?:</h\d>\s*)?"
+                         r"(?:<p[^>]*doc-desc[^>]*>(.*?)</p>)?", html_page, re.S):
+        resultat.append((SGG + m.group(1), texte(m.group(2) + " " + (m.group(3) or ""))))
+    return resultat
+
+
+def lire_gouvernement_bj(telecharger: Telecharger) -> Lecture:
+    """Dernier décret « portant composition du Gouvernement » publié par le
+    SGG (trouvé par la recherche du site : rien à changer au remaniement),
+    lu par OCR."""
+    decrets = [(u, t) for u, t in documents_sgg(page(telecharger, RECHERCHE_GOUVERNEMENT_BJ))
+               if re.search(r"portant composition du Gouvernement\.?$", t, re.I)]
+    if not decrets:
+        raise ValueError("Aucun décret portant composition du Gouvernement trouvé sur le site du SGG.")
+    url, titre = decrets[0]
+    contenu, _ = telecharger(url + "download")
+    personnes = composition_gouvernement(texte_pdf(contenu))
+    if len(personnes) < 8:
+        raise ValueError(f"{titre} : seulement {len(personnes)} membre(s) du Gouvernement reconnu(s) dans le "
+                         "document scanné ; liste précédente conservée.")
+    reference = re.sub(r"\s+portant composition du Gouvernement\.?$", "", titre, flags=re.I)
+    for p in personnes:
+        p["extrait"] = f"{reference} : {p['extrait']}"
+    return Lecture(personnes, url=url)
+
+
+LISTE_CONSEILS_BJ = SGG + "/comptes-rendus-conseils-ministres/"
+LISTE_DECRETS_BJ = SGG + "/documentheque/decrets/"
+PAGES_LUES = 2  # environ 40 conseils (deux ans) et 40 décrets par passage
+
+
+def _rubrique(rubrique: str) -> str:
+    return re.sub(r"^(?:A|À|Au|Aux)\s+(?:la\s+|l[’']\s*|le\s+)?", "", rubrique).strip(" ,:")
+
+
+def intitule_nomination(n: dict, quand: date) -> str:
+    """« Directeur général des Impôts (ministère en charge des Finances), Conseil des ministres du 03/06/2026 »."""
+    f = n["fonction"]
+    if n.get("titre") and classer(f, n["contexte"], n.get("grade")) is None:
+        f = f"{n['titre']} — {f}"  # « Ambassadeurs ainsi qu'il suit — France »
+    if n.get("grade") and normaliser(n["grade"]) not in normaliser(f):
+        f = f"{n['grade']}, {f}"
+    r = _rubrique(n.get("rubrique", ""))
+    if r and normaliser(r) not in normaliser(f):
+        f = f"{f} ({r})"
+    return f"{f[:230]}, Conseil des ministres du {quand:%d/%m/%Y}"
+
+
+def lire_nominations_bj(telecharger: Telecharger) -> Lecture:
+    """Nominations aux fonctions de PPE prononcées en Conseil des ministres
+    (rubrique « Mesures individuelles » des comptes rendus) ou par décret
+    (titre « portant nomination de monsieur X en qualité de Y »), et
+    président de la République qui préside le Conseil."""
+    trouvees: dict[str, Personne] = {}
+    presidents: dict[str, list[date]] = {}
+
+    conseils = set()
+    for numero in range(1, PAGES_LUES + 1):
+        liste = page(telecharger, LISTE_CONSEILS_BJ + (f"{numero}/" if numero > 1 else ""))
+        conseils |= set(re.findall(r"/cm/(\d{4}-\d{2}-\d{2})/", liste))
+    if not conseils:
+        raise ValueError("Aucun compte rendu du Conseil des ministres trouvé : la page du SGG a changé.")
+    lus = 0
+    for jour in sorted(conseils):  # du plus ancien au plus récent : la nomination la plus récente l'emporte
+        url = f"{SGG}/cm/{jour}/"
+        nominations, president = nominations_conseil(page(telecharger, url))
+        quand = date.fromisoformat(jour)
+        lus += 1
+        if president:
+            presidents.setdefault(president, []).append(quand)
+        for n in nominations:
+            numero_fonction = fonction_ppe(n)
+            if numero_fonction is None:
+                continue
+            trouvees[normaliser(n["nom"])] = {
+                "nom": n["nom"], "fonction": intitule_nomination(n, quand), "fonction_id": numero_fonction,
+                "extrait": n["ligne"][:480], "url": url}
+
+    decrets = []
+    for numero in range(1, PAGES_LUES + 1):
+        decrets += documents_sgg(page(telecharger, LISTE_DECRETS_BJ + (f"{numero}/" if numero > 1 else "")))
+    for url, titre in reversed(decrets):
+        for nom, fonction in nomination_par_titre(titre):
+            numero_fonction = classer(fonction)
+            if numero_fonction is None:
+                continue
+            reference = re.sub(r"\s+portant nomination.*$", "", titre, flags=re.I)
+            trouvees[normaliser(nom)] = {
+                "nom": nom, "fonction": f"{fonction[:220]} ({reference})", "fonction_id": numero_fonction,
+                "extrait": titre[:480], "url": url}
+
+    for nom, jours in presidents.items():
+        trouvees[normaliser(nom)] = {
+            "nom": nom, "fonction_id": 1,
+            "fonction": f"Président de la République (a présidé le Conseil des ministres du {min(jours):%d/%m/%Y} "
+                        f"au {max(jours):%d/%m/%Y})",
+            "extrait": f"Le Conseil des ministres s'est réuni sous la présidence de {nom}, Président de la République.",
+            "url": f"{SGG}/cm/{max(jours).isoformat()}/"}
+    if not trouvees:
+        raise ValueError(f"{lus} compte(s) rendu(s) lu(s), aucune nomination reconnue : la présentation a peut-être changé.")
+    return Lecture(list(trouvees.values()), url=LISTE_CONSEILS_BJ)
 
 
 SOURCES: list[Source] = [
@@ -120,25 +272,24 @@ SOURCES: list[Source] = [
         methode="page",
         fonction_id=6,
         lecteur=lire_cour_constitutionnelle_bj,
-        pages_complementaires=(URL_COUR_PRESIDENT_BJ, URL_COUR_VICE_PRESIDENT_BJ),
     ),
     Source(
-        # Décret n° 2026-314 du 24 mai 2026 portant composition du
-        # Gouvernement, publié par le Secrétariat général du Gouvernement.
-        # PDF scanné (aucun texte) : lu par l'IA. À remplacer par le nouveau
-        # décret à chaque remaniement.
         id="bj-gouvernement",
         pays="BJ",
-        nom="Secrétariat général du Gouvernement — décret de composition du Gouvernement",
-        url="https://sgg.gouv.bj/doc/decret-2026-314/download",
-        methode="ia",
+        nom="Secrétariat général du Gouvernement — dernier décret de composition du Gouvernement",
+        url=RECHERCHE_GOUVERNEMENT_BJ,
+        methode="ocr",
         fonction_id=1,
-        consigne=(
-            "Ce document devrait être le décret portant composition du Gouvernement de la République du Bénin. "
-            "Relève chaque membre du Gouvernement qu'il nomme (ministre d'État, ministre, ministre délégué, "
-            "secrétaire d'État), avec l'intitulé de son portefeuille dans « fonction » (par exemple « Ministre "
-            "de l'Économie et des Finances »)."
-        ),
-        fonction_par_defaut="Membre du Gouvernement",
+        lecteur=lire_gouvernement_bj,
+    ),
+    Source(
+        id="bj-nominations",
+        pays="BJ",
+        nom="Secrétariat général du Gouvernement — nominations en Conseil des ministres et par décret",
+        url=LISTE_CONSEILS_BJ,
+        methode="nominations",
+        fonction_id=None,
+        lecteur=lire_nominations_bj,
+        cumulatif=True,
     ),
 ]
