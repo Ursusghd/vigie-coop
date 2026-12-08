@@ -73,5 +73,9 @@ begin
     update public.vigie_dossiers set ppe_reponse = 'non' where reference = 'DM-005';
     perform public.vigie__ppe_reprendre();
   end if;
+  -- Listes officielles de PPE (ppe-listes.sql) : les cas effacés sont repris.
+  if to_regprocedure('public.vigie__ppe_comparer(bigint)') is not null then
+    perform public.vigie__ppe_comparer(null);
+  end if;
 end
 $$;

@@ -123,7 +123,7 @@ export interface CasPpe {
   clientId: number;
   client: string;
   numero: string;
-  chemin: "declaration" | "fonction_declaree" | "famille" | "proche" | "donnees_existantes" | "beneficiaire";
+  chemin: "declaration" | "fonction_declaree" | "famille" | "proche" | "donnees_existantes" | "beneficiaire" | "liste_officielle";
   categorie: string | null;
   fonction: string | null;
   motif: string;
@@ -138,6 +138,56 @@ export interface CasPpe {
   aReevaluer: boolean;
   detecteLe: string;
   alerte: string | null;
+  /** Noms trouvés sur les listes officielles (central/ppe-listes.sql). */
+  trouveSur?: TrouveSurListe[];
+}
+
+export interface TrouveSurListe {
+  nomClient: string;
+  qui: string;
+  officiel: string;
+  fonction: string;
+  source: string;
+  url: string;
+  methode: "page" | "ia";
+  retireLe: string | null;
+  trouveLe: string;
+}
+
+/** Une page ou un document officiel lu chaque jour par le robot PPE. */
+export interface SourcePpe {
+  id: string;
+  nom: string;
+  url: string;
+  methode: "page" | "ia";
+  etat: "attente" | "ok" | "erreur";
+  message: string | null;
+  derniereLecture: string | null;
+  dernierSucces: string | null;
+  nbPersonnes: number;
+}
+
+export interface PaysPpe {
+  code: string;
+  nom: string;
+  surveille: boolean;
+  modifiePar: string | null;
+  modifieLe: string | null;
+  personnes: number;
+  anciens: number;
+  sources: SourcePpe[];
+}
+
+export interface OfficielPpe {
+  nom: string;
+  fonction: string;
+  pays: string;
+  source: string;
+  url: string;
+  methode: "page" | "ia";
+  premiereVue: string;
+  derniereVue: string;
+  retireLe: string | null;
 }
 
 export interface DossierCentral {
@@ -232,6 +282,11 @@ export const deciderPpe = (id: string, decision: "autorisee" | "ecartee", origin
   appeler<unknown>("vigie_decider_ppe", {
     p_ppe: id, p_decision: decision, p_origine_patrimoine: originePatrimoine, p_origine_fonds: origineFonds, p_motif: motif,
   });
+export const lireListesPpe = () => appeler<PaysPpe[]>("vigie_ppe_listes");
+export const chercherOfficiels = (pays: string | null, recherche: string) =>
+  appeler<OfficielPpe[]>("vigie_ppe_officiels", { p_pays: pays, p_recherche: recherche || null });
+export const surveillerPays = (pays: string, surveille: boolean) =>
+  appeler<{ surveille: boolean; correspondances: number }>("vigie_ppe_surveiller_pays", { p_pays: pays, p_surveille: surveille });
 /** Rappelé toutes les 5 secondes (main.ts) : déclenche le décompte de
  * déconnexion si le compte s'est connecté sur un autre ordinateur. */
 export const verifierSession = () => invoke<boolean>("central_verifier_session");

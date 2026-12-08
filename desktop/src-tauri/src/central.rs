@@ -149,6 +149,9 @@ const FONCTIONS: &[&str] = &[
     "vigie_renouveler_piece",
     "vigie_ppe_liste",
     "vigie_decider_ppe",
+    "vigie_ppe_listes",
+    "vigie_ppe_officiels",
+    "vigie_ppe_surveiller_pays",
 ];
 
 /// Fonctions d'administration, réservées au superadmin (gestion des comptes,

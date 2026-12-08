@@ -1,0 +1,56 @@
+# Robot PPE : lit chaque jour les listes officielles de personnes
+# politiquement exposées des pays surveillés (robot-ppe/sources.py) et les
+# dépose dans la base centrale, qui les compare aux membres
+# (central/ppe-listes.sql). Aucune donnée de client ne passe par ici.
+#
+# Secrets du dépôt : VIGIE_ROBOT_JETON (jeton du robot) et, pour les
+# documents scannés, ANTHROPIC_API_KEY (clé de l'IA). Variables :
+# VIGIE_CENTRAL_URL et VIGIE_CENTRAL_CLE (clé publique), déjà utilisées par
+# les autres constructions.
+#
+# Le passage quotidien (schedule) ne part que depuis la branche par défaut du
+# dépôt ; ailleurs, le robot part à chaque modification de ses fichiers et à
+# la demande (onglet Actions > Robot PPE > Run workflow).
+name: Robot PPE
+
+on:
+  schedule:
+    - cron: "0 5 * * *"   # 6 h à Cotonou
+  workflow_dispatch:
+  push:
+    branches:
+      - "sprint2/a09-apk"
+    paths:
+      - "robot-ppe/**"
+      - ".github/workflows/robot-ppe.yml"
+
+concurrency:
+  group: robot-ppe
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  lire:
+    name: Lecture des listes officielles
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Dépendances
+        run: pip install -r robot-ppe/requirements.txt
+
+      - name: Lecture et dépôt
+        working-directory: robot-ppe
+        run: python robot.py
+        env:
+          VIGIE_CENTRAL_URL: ${{ vars.VIGIE_CENTRAL_URL }}
+          VIGIE_CENTRAL_CLE: ${{ vars.VIGIE_CENTRAL_CLE }}
+          VIGIE_ROBOT_JETON: ${{ secrets.VIGIE_ROBOT_JETON }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
