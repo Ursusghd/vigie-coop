@@ -12,9 +12,11 @@ import { bandeau, champ, e, entete, instant, jour, nouvelleRacine, selection, su
 // Réévaluation à 3 ans.
 //
 // Listes officielles (central/ppe-listes.sql) : la conformité choisit les
-// pays surveillés ; le robot PPE (robot-ppe/), sans IA externe, lit chaque
-// jour leurs pages, documents scannés (OCR) et nominations officielles, et,
-// si elle est activée ici, la base ouverte OpenSanctions ; un nom qui
+// pays surveillés (les huit de l'UEMOA et les institutions régionales
+// d'office) ; le robot PPE (robot-ppe/), sans IA externe, lit chaque jour
+// leurs pages, documents scannés (OCR) et nominations officielles, la base
+// libre Wikidata (PPE et leur famille) et, si elle est activée ici, la base
+// ouverte OpenSanctions ; un nom qui
 // correspond à un membre ou à un bénéficiaire effectif crée un cas « À
 // examiner » (homonymie possible : l'agent tranche).
 
@@ -35,6 +37,7 @@ const METHODE: Record<MethodePpe, string> = {
   ocr: "document scanné lu par reconnaissance de texte (OCR)",
   nominations: "nominations lues dans les textes officiels (liste cumulative)",
   base_ouverte: "base ouverte OpenSanctions",
+  wikidata: "base libre Wikidata (licence CC0, libre d'usage)",
 };
 
 const lien = (url: string, libelle: string) => `<a href="#" data-lien="${e(url)}">${e(libelle)}</a>`;
@@ -88,11 +91,11 @@ export function renderPpeCentral(container: HTMLElement) {
           <div style="margin-bottom:var(--space-2);">
             ${badgeSource(s)} ${lien(s.url, s.nom)} <span class="fiche__aide">· ${METHODE[s.methode] ?? s.methode}</span><br/>
             <span class="fiche__aide">${s.dernierSucces ? `Dernière lecture réussie : ${e(instant(s.dernierSucces))}` : "Jamais lue avec succès"}${s.message ? ` · ${e(s.message)}` : ""}</span>
-          </div>`).join("") : `<span class="fiche__aide">${p.surveille ? "Aucune source branchée pour ce pays pour l'instant : le robot n'a rien à lire." : "—"}</span>`}</td>
+          </div>`).join("") : `<span class="fiche__aide">${p.surveille ? "Pas encore lu : le robot lira ce pays à son prochain passage (chaque matin)." : "—"}</span>`}</td>
       </tr>`).join("");
     const pays = listes.filter((p) => p.personnes || p.anciens);
     return `${blocOpenSanctions()}
-      <table class="table"><thead><tr><th>Pays surveillé</th><th>Personnes connues</th><th>Sources officielles</th></tr></thead><tbody>${lignes}</tbody></table>
+      <table class="table"><thead><tr><th>Pays ou zone surveillé</th><th>Personnes connues</th><th>Sources</th></tr></thead><tbody>${lignes}</tbody></table>
       <form data-recherche style="display:flex;gap:var(--space-2);flex-wrap:wrap;align-items:flex-end;padding:var(--space-3);">
         <label class="field">Chercher un nom ou une fonction<input class="login__input" name="texte" value="${e(recherche.texte)}" placeholder="ex. ADJOVI, ministre, directeur général…" /></label>
         <label class="field">Pays<select class="login__input" name="pays"><option value="">Tous</option>${pays.map((p) => `<option value="${e(p.code)}" ${recherche.pays === p.code ? "selected" : ""}>${e(p.nom)}</option>`).join("")}</select></label>
@@ -157,7 +160,7 @@ export function renderPpeCentral(container: HTMLElement) {
         surface(`Décidés (${decides.length})`, decides.length ? decides.map(carte).join("") : vide("Aucune décision pour l'instant"), true)}
       ${surface("Listes officielles de PPE (lues chaque jour par le robot)", blocListes(), true)}
       <p class="fiche__aide">Cas détectés par la base : réponse du membre à la question PPE de son dossier, fonction déclarée comparée aux 11 fonctions de la loi 2024-01 (art. 2 pt 41), données déjà connues, ou nom trouvé sur une liste officielle d'un pays surveillé. Chaque cas a aussi une alerte dans la file commune.</p>
-      <p class="fiche__aide">Listes officielles : une fois par jour, sans IA externe, le robot PPE lit les sources officielles des pays cochés : pages (députés, hautes juridictions), documents scannés par reconnaissance de texte (dernier décret de composition du Gouvernement) et nominations publiées (comptes rendus du Conseil des ministres, décrets : directeurs généraux, secrétaires généraux, ambassadeurs, officiers généraux…), classées selon les 11 fonctions de la loi 2024-01. Les postes reçoivent les listes à leur connexion. La comparaison se fait dans la base, à une faute de frappe près, avec les autres noms connus ; une date de naissance connue des deux côtés écarte un homonyme né une autre année. Aucune donnée de membre n'est envoyée au robot. Un nom qui correspond n'est qu'un indice : vérifiez l'identité avant de décider. Une personne qui ne figure plus sur une liste reste connue comme ancienne PPE.</p>`;
+      <p class="fiche__aide">Listes officielles : une fois par jour, sans IA externe, le robot PPE lit les sources des pays et zones cochés (les huit pays de l'UEMOA et les institutions régionales BCEAO, BOAD, UEMOA d'office) : pages officielles (gouvernements, députés, hautes juridictions, Gouverneur de la BCEAO), documents scannés par reconnaissance de texte (décret de composition du Gouvernement du Bénin), nominations publiées en Conseil des ministres au Bénin, au Sénégal, en Côte d'Ivoire et au Togo (directeurs généraux, secrétaires généraux, ambassadeurs, officiers supérieurs…, et anciens titulaires remplacés), et la base libre Wikidata (licence CC0 : PPE de tous les pays cochés, et membres de leur famille : conjoint, enfants, parents, frères et sœurs). Les fonctions sont classées selon les 11 fonctions de la loi uniforme LBC/FT (loi 2024-01 au Bénin). Les postes reçoivent les listes à leur connexion. La comparaison se fait dans la base, à une faute de frappe près, avec les autres noms connus ; une date de naissance connue des deux côtés écarte un homonyme né une autre année. Aucune donnée de membre n'est envoyée au robot. Un nom qui correspond n'est qu'un indice : vérifiez l'identité avant de décider. Une personne qui ne figure plus sur une liste reste connue comme ancienne PPE.</p>`;
 
     racine.querySelectorAll<HTMLElement>("[data-lien]").forEach((a) => a.addEventListener("click", (ev) => {
       ev.preventDefault();

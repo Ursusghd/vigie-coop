@@ -1,9 +1,10 @@
 """Robot PPE de VIGIE-Coop.
 
 Lit chaque jour les listes officielles de personnes politiquement exposées
-(sources.py) des pays que la conformité surveille (onglet PPE du poste), et,
-si la conformité l'a activée, la base ouverte OpenSanctions
-(opensanctions.py). Il dépose ce qu'il trouve dans la base centrale
+(sources.py) des pays que la conformité surveille (onglet PPE du poste), la
+base libre Wikidata (wikidata.py, licence CC0 : PPE et leur famille, pour
+tous les pays surveillés et les institutions régionales), et, si la
+conformité l'a activée, la base ouverte OpenSanctions (opensanctions.py). Il dépose ce qu'il trouve dans la base centrale
 (central/ppe-listes.sql), qui le compare aux membres. Le robot ne voit
 aucune donnée de client.
 
@@ -18,7 +19,9 @@ Variables d'environnement :
   python robot.py                          lit et dépose ;
   python robot.py --essai                  lit les sources officielles et
                                            affiche, sans rien déposer ;
-  python robot.py --essai --opensanctions  idem, avec OpenSanctions.
+  python robot.py --essai --opensanctions  idem, avec OpenSanctions ;
+  python robot.py --essai --wikidata       idem, avec Wikidata ;
+  python robot.py --essai --pays SN,TG     seulement ces pays.
 """
 
 from __future__ import annotations
@@ -31,6 +34,7 @@ import urllib.error
 import urllib.request
 
 import opensanctions
+import wikidata
 from sources import SOURCES, Lecture, Source
 
 AGENT = "VIGIE-Coop-robot-PPE/2.0 (lecture quotidienne des listes officielles de PPE)"
@@ -113,9 +117,13 @@ def afficher(personnes: list[dict]) -> None:
 
 def main() -> int:
     essai = "--essai" in sys.argv
+    avec_wikidata = True
     if essai:
-        pays = {s.pays for s in SOURCES}
+        pays = {s.pays for s in SOURCES} | set(wikidata.PAYS)
+        if "--pays" in sys.argv:
+            pays = set(sys.argv[sys.argv.index("--pays") + 1].upper().split(","))
         avec_opensanctions = "--opensanctions" in sys.argv
+        avec_wikidata = "--wikidata" in sys.argv
     else:
         programme = rpc("vigie_robot_programme", {"p_jeton": os.environ["VIGIE_ROBOT_JETON"]})
         pays = set(programme["pays"])
@@ -138,14 +146,30 @@ def main() -> int:
             continue
         print(f"    base : {deposer(source.description(lecture.url), lecture.personnes, erreur)}")
 
-    if avec_opensanctions and pays:
+    if avec_wikidata and pays & (set(wikidata.PAYS) | {wikidata.REGION}):
+        print("- Wikidata (base libre, CC0)")
+        try:
+            par_pays, erreur = wikidata.lire(pays, AGENT), None
+        except OSError as e:
+            par_pays, erreur = {}, str(e)
+            print(f"    ERREUR : {erreur}")
+        for code in sorted(pays & (set(wikidata.PAYS) | {wikidata.REGION})):
+            personnes = par_pays.get(code, [])
+            print(f"  {code} : {len(personnes)} personne(s)")
+            if essai:
+                afficher(personnes[:10])
+                continue
+            print(f"    base : {deposer(wikidata.description(code), personnes, erreur)}")
+
+    pays_os = {c for c in pays if c != wikidata.REGION}  # OpenSanctions : pays seulement
+    if avec_opensanctions and pays_os:
         print("- OpenSanctions")
         try:
-            par_pays, erreur = opensanctions.lire(pays, AGENT), None
+            par_pays, erreur = opensanctions.lire(pays_os, AGENT), None
         except (urllib.error.URLError, TimeoutError, OSError) as e:
             par_pays, erreur = {}, f"Téléchargement d'OpenSanctions impossible ({getattr(e, 'reason', e)})."
             print(f"    ERREUR : {erreur}")
-        for code in sorted(pays):
+        for code in sorted(pays_os):
             personnes = par_pays.get(code, [])
             print(f"  {code} : {len(personnes)} personne(s)")
             if essai:
@@ -154,7 +178,7 @@ def main() -> int:
             print(f"    base : {deposer(opensanctions.description(code), personnes, erreur)}")
 
     for code in sorted(pays - {s.pays for s in SOURCES}):
-        print(f"- {code} : aucune source officielle branchée pour l'instant (robot-ppe/sources.py).")
+        print(f"- {code} : pas encore de source officielle lue directement (Wikidata et OpenSanctions seulement).")
     return 0
 
 

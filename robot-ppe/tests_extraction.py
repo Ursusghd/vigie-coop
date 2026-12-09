@@ -1,13 +1,17 @@
 """Tests des règles d'extraction, sur des lignes réelles des comptes rendus
-du Conseil des ministres et des décrets publiés par le SGG du Bénin.
+du Conseil des ministres et des décrets publiés par le SGG du Bénin, des
+communiqués du Conseil des ministres du Sénégal, de Côte d'Ivoire et du Togo,
+et des postes lus dans Wikidata.
 
     python -m unittest tests_extraction -v
 """
 
 import unittest
 
-from extraction import (classer, composition_gouvernement, fonction_ppe, nom_en_tete, nomination_par_titre,
-                        nominations_conseil, personnes_dans)
+from extraction import (classer, composition_gouvernement, fonction_ppe, membres_par_civilite, nom_en_tete,
+                        nomination_par_titre, nominations_conseil, nominations_est_nomme, personnes_dans)
+from sources import date_fr
+from wikidata import classer_poste
 
 
 def compte_rendu(*lignes: str) -> str:
@@ -173,6 +177,110 @@ Le présent décret abroge les dispositions du décret n° 2025-327 ; monsieur P
             "Yvon DETCHENOU", "Benjamin Ignace Bodounrin HOUNKPATIN", "François Janvier YAHOUÉDÉOU",
             "Aurelie Adam SOULE épouse ZOUMAROU", "Benoît K. M. DATO", "Hugues Oscar LOKOSSOU"])
         self.assertEqual(personnes[0]["fonction"], "Garde des Sceaux, Ministre de la Justice et de la Législation")
+
+
+
+def communique(*lignes: str, rubrique: bool = True) -> str:
+    """Communiqué minimal au format du Sénégal ou de la Côte d'Ivoire."""
+    corps = "".join(f"<p>{l}</p>" for l in lignes)
+    return ("<p>Le Conseil des ministres s’est tenu le mercredi 20 mai 2026, sous la présidence de Son Excellence "
+            "Monsieur Bassirou Diomaye Diakhar FAYE, Président de la République.</p>"
+            + ("<p>AU TITRE DES MESURES INDIVIDUELLES</p>" if rubrique else "") + corps
+            + "<p>Le Ministre de la Communication, Porte-parole du Gouvernement</p>")
+
+
+class UEMOA(unittest.TestCase):
+    """Communiqués du Sénégal, de Côte d'Ivoire et du Togo (lignes réelles)."""
+
+    def test_senegal_nomination_et_ancien_titulaire(self):
+        n, president = nominations_est_nomme(communique(
+            "Au titre de la Présidence de la République",
+            "Monsieur Lamine DIAGNE, titulaire d’un Master en Relations internationales et Négociations stratégiques, "
+            "est nommé Directeur général de la Société de Gestion des Infrastructures publiques dans les Pôles Urbains "
+            "de Diamniadio et du Lac Rose (SOGIP SA), en remplacement de Monsieur Dame MBODJ;"))
+        self.assertEqual(president, "Bassirou Diomaye Diakhar FAYE")
+        self.assertEqual((n[0]["nom"], n[0]["remplace"], n[0]["rubrique"]),
+                         ("Lamine DIAGNE", "Dame MBODJ", "Présidence de la République"))
+        self.assertEqual(fonction_ppe(n[0]), 10)
+
+    def test_senegal_grades_successifs(self):
+        n, _ = nominations_est_nomme(communique(
+            "• Lieutenant-Colonel Biram Simon NDIAYE, Médecin-spécialiste en Santé publique, matricule de solde "
+            "n° 412 922/D, est nommé Directeur régional de la Santé de Ziguinchor, en remplacement du Médecin "
+            "Lieutenant-Colonel Youssouf TINE, appelé à d’autres fonctions ;"))
+        self.assertEqual((n[0]["nom"], n[0]["grade"]), ("Biram Simon NDIAYE", "Lieutenant-Colonel"))
+        self.assertEqual((n[0]["remplace"], n[0]["remplace_grade"]), ("Youssouf TINE", "Médecin Lieutenant-Colonel"))
+        self.assertEqual(fonction_ppe(dict(n[0], grade=n[0]["remplace_grade"])), 9)
+
+    def test_senegal_poste_hors_ppe(self):
+        n, _ = nominations_est_nomme(communique(
+            "Madame Dieynaba SECK, titulaire d’un Master en Droit privé, est nommée Directeur de l’Equité sociale, "
+            "en remplacement de Madame Fatoumata Bintou DIEDHIOU ;"))
+        self.assertEqual(n[0]["nom"], "Dieynaba SECK")
+        self.assertIsNone(fonction_ppe(n[0]))
+
+    def test_cote_d_ivoire_ambassadeurs(self):
+        n, _ = nominations_est_nomme(communique(
+            "Au titre du Ministère des Affaires Etrangères et de la Coopération Internationale ;",
+            "Ainsi sont nommés :",
+            "• Madame KONE née FOFANA Nanzeguela, Ambassadeur, 2e échelon, Matricule 303.479-J, en qualité "
+            "d’Ambassadeur Extraordinaire et Plénipotentiaire de la République de Côte d’Ivoire près la République "
+            "Fédérale Démocratique d’Ethiopie, avec résidence à Addis-Abeba ;",
+            "C/–  COMMUNICATIONS", "Monsieur Pierre AUTRE, est nommé Ministre de rien ;"))
+        self.assertEqual([x["nom"] for x in n], ["KONE née FOFANA Nanzeguela"])
+        self.assertTrue(n[0]["fonction"].startswith("Ambassadeur Extraordinaire et Plénipotentiaire"))
+        self.assertEqual(fonction_ppe(n[0]), 8)
+
+    def test_togo_sans_rubrique(self):
+        n, _ = nominations_est_nomme(communique(
+            "– Le Colonel (R) AKAGNA Kodjo est nommé préfet de Bas-Mono ;",
+            "Au ministère de l’administration territoriale, de la gouvernance locale et des affaires coutumières, "
+            "le Colonel Pidassa Bakaï est nommé préfet de Kpendjal Ouest.",
+            "– Le Lieutenant-Colonel ATOULELOU Kpatcha est nommé directeur général de l’Agence nationale de la "
+            "sécurité alimentaire (ANSAT).", rubrique=False))
+        self.assertEqual([(x["nom"], x["grade"]) for x in n], [
+            ("AKAGNA Kodjo", "Colonel"), ("Pidassa Bakaï", "Colonel"), ("ATOULELOU Kpatcha", "Lieutenant-Colonel")])
+        self.assertTrue(n[1]["rubrique"].startswith("ministère de l’administration territoriale"))
+        self.assertEqual([fonction_ppe(x) for x in n], [9, 9, 9])
+
+    def test_gouvernement_senegal(self):
+        page = ("<div>Monsieur Ahmadou Alhaminou Mohamed LO</div><div>Premier Ministre</div>"
+                "<div>Madame Marie Angélique Mame Selbé DIOUF</div>"
+                "<div>Ministre de la Famille, de l’Action sociale et des Solidarités</div>")
+        self.assertEqual([(p["nom"], p["fonction"]) for p in membres_par_civilite(page)], [
+            ("Ahmadou Alhaminou Mohamed LO", "Premier Ministre"),
+            ("Marie Angélique Mame Selbé DIOUF", "Ministre de la Famille, de l’Action sociale et des Solidarités")])
+
+    def test_dates(self):
+        self.assertEqual(str(date_fr("conseil-des-ministres-du-25-novembre-2026")), "2026-11-25")
+        self.assertEqual(str(date_fr("Le mercredi 1er juillet 2026, un Conseil")), "2026-07-01")
+        self.assertEqual(str(date_fr("du 30 Décembre 2025")), "2025-12-30")
+
+
+class Wikidata(unittest.TestCase):
+    """Libellés réels de postes Wikidata (français, anglais)."""
+
+    def test_postes(self):
+        cas = {
+            ("membre du Sénat du Bénin", None): 5,
+            ("président de l'Assemblée nationale du Bénin", "President of the National Assembly of Benin"): 5,
+            ("député", "Deputy"): 5,
+            ("président de la république du Bénin", "President of the Republic of Benin"): 1,
+            ("Premier ministre du Bénin", "Prime Minister of Benin"): 1,
+            ("garde des Sceaux, ministre de la Justice", "Minister of Justice"): 1,
+            (None, "Minister of the Environment of Benin"): 1,
+            ("président de la Cour constitutionnelle", "President of the Constitutional Court of Benin"): 6,
+            ("Haute Cour de Justice du Bénin", "High Court of Justice"): 6,
+            ("ambassadeur de France au Bénin", "ambassador of France to Benin"): 8,
+            ("nonce apostolique au Bénin", "apostolic nuncio to Benin"): 8,
+        }
+        for (fr, en), attendu in cas.items():
+            self.assertEqual(classer_poste(fr, en), attendu, fr or en)
+
+    def test_postes_hors_ppe(self):
+        for fr, en in (("première dame du Bénin", "First Lady of Benin"), ("maire de Cotonou", "mayor of Cotonou"),
+                       ("médiateur de la République", "Mediator of the Republic")):
+            self.assertIsNone(classer_poste(fr, en), fr)
 
 
 if __name__ == "__main__":

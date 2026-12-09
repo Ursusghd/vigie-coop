@@ -19,7 +19,7 @@ A01 et A04).
 | `ppe.sql` | Circuit des personnes politiquement exposées : question PPE du dossier d'ouverture, référentiel des 11 fonctions (loi 2024-01, art. 2 pt 41), cas détectés avec alerte, décision de la conformité, réévaluation à 3 ans. Rejouable. |
 | `administration.sql` | Une session par compte et par type d'appareil, gestion des comptes et rapport d'activité pour le superadmin, famille de chaque alerte. Rejouable. |
 | `donnees-enrichies.sql` | Données fictives ajoutées : 18 mois d'opérations, 15 membres particuliers, cas à détecter. Rejouable. |
-| `ppe-listes.sql` | Listes officielles de PPE : pays surveillés, sources, personnes lues chaque jour par le robot (`robot-ppe/`), base ouverte OpenSanctions (activable), comparaison aux membres et bénéficiaires effectifs. À rejouer après `ppe.sql`. Rejouable. |
+| `ppe-listes.sql` | Listes officielles de PPE : pays surveillés (UEMOA et institutions régionales d'office), sources, personnes lues chaque jour par le robot (`robot-ppe/`), base libre Wikidata, base ouverte OpenSanctions (activable), comparaison aux membres et bénéficiaires effectifs. À rejouer après `ppe.sql`. Rejouable. |
 | `evaluation-ppe.sql` | Mesure de la comparaison des noms (précision, rappel, F1) sur 30 cas fictifs étiquetés, règle exacte contre règle actuelle. Lecture seule. |
 | `donnees-demo.sql` | Remise à zéro avant une séance de test : alertes non lues, 5 dossiers membres, pièces. |
 | `tests-roles.sql` | Vérifie les règles d'accès sous chaque rôle, puis annule tout (`rollback`). |
@@ -71,7 +71,10 @@ vigie_dossiers validé ──(déclencheur)──> companies + accounts (nouveau
   jamais bloquée.
 - **Listes officielles de PPE** (`ppe-listes.sql`, `robot-ppe/`) : la
   conformité coche les pays à surveiller (onglet PPE du poste,
-  `vigie_ppe_surveiller_pays`). Une fois par jour, le robot PPE (workflow
+  `vigie_ppe_surveiller_pays`) ; les huit pays de l'UEMOA et la zone
+  « Institutions régionales » (code XU : BCEAO, BOAD, UEMOA, AMF-UMOA) le
+  sont d'office, car la définition des PPE vient de la même loi uniforme
+  LBC/FT dans les huit pays. Une fois par jour, le robot PPE (workflow
   GitHub « Robot PPE »), **sans IA ni API externe**, lit les sources
   officielles de ces pays (`robot-ppe/sources.py`) et dépose les listes
   (`vigie_robot_deposer`, réservé au jeton du robot dont seule l'empreinte
@@ -88,6 +91,22 @@ vigie_dossiers validé ──(déclencheur)──> companies + accounts (nouveau
     des 11 fonctions ; les autres nominations (conseillers techniques,
     directeurs départementaux…) sont écartées. Liste cumulative : une
     personne nommée y reste.
+  Pour le **Sénégal** : membres du Gouvernement (page de la Primature) et
+  nominations des communiqués du Conseil des ministres ; **Côte d'Ivoire** et
+  **Togo** : nominations des comptes rendus du Conseil des ministres (portail
+  du Gouvernement ; site de la Présidence du Conseil). Les phrases « X, …,
+  est nommé F, en remplacement de Y » donnent aussi l'**ancien titulaire**
+  Y (« a exercé » : il reste une PPE). **BCEAO** : Gouverneur, lu sur la
+  page officielle.
+  - Base libre **Wikidata** (`robot-ppe/wikidata.py`, licence **CC0** :
+    libre même pour l'usage réel, sans licence à acheter) : pour chaque pays
+    ou zone surveillé, les personnes vivantes qui occupent ou ont occupé un
+    poste classé dans les 11 fonctions (chefs d'État, ministres,
+    parlementaires, hautes juridictions, ambassadeurs, officiers…), avec
+    dates de naissance et autres noms, et **les membres de leur famille**
+    (conjoint, enfants, parents, frères et sœurs). Lu par le moteur QLever
+    (copie de Wikidata, sans clé), sinon par le service de Wikidata ;
+    quatre requêtes par passage.
   - Base ouverte **OpenSanctions** (`robot-ppe/opensanctions.py`, réglage
     `vigie_ppe_regler`) : PPE du monde entier, avec dates de naissance et
     autres noms, gardées pour les pays surveillés. Licence CC BY-NC 4.0 :

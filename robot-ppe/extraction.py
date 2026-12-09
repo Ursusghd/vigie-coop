@@ -65,7 +65,7 @@ CIVILITES = {"monsieur", "madame", "mademoiselle", "messieurs", "mesdames", "m."
 TITRES = {"professeur", "docteur", "dr", "dr.", "pr", "pr.", "maitre", "maître", "me", "honorable", "ingenieur", "ingénieur"}
 LIENS_NOM = {"épouse", "epouse", "épse", "epse", "née", "nee", "veuve", "vve"}
 DEBUTS_GRADE = {"general", "generale", "colonel", "lieutenant", "commandant", "capitaine", "contre", "vice", "amiral",
-                "intendant", "medecin", "controleur", "inspecteur"}
+                "intendant", "medecin", "controleur", "inspecteur", "chef", "commissaire"}
 RE_CIVILITE = re.compile(r"(?<![\w’'])(?:Monsieur|Madame|Mademoiselle|M\.|Mme|Mlle)\s", re.I)
 
 
@@ -143,11 +143,22 @@ def personnes_dans(fragment: str) -> list[tuple[str, str | None]]:
             mots = mots[1:]
         grade = None
         g = _grade_en_tete(mots)
-        if g:
-            grade, mots = g
+        while g:  # « Médecin Lieutenant-Colonel Youssouf TINE » : grades successifs
+            grade, mots = (f"{grade} {g[0]}" if grade else g[0]), g[1]
+            g = _grade_en_tete(mots)
         while mots and (mots[0].lower() in CIVILITES or normaliser(mots[0]) in TITRES):
             mots = mots[1:]
         trouve = nom_en_tete(mots)
+        if not trouve and grade:
+            # Après un grade, le nom peut être écrit sans capitales (« le Colonel Pidassa Bakaï »).
+            pris = []
+            for brut in mots:
+                if not _mot_de_nom(brut):
+                    break
+                pris.append(_sans_ponctuation(brut))
+                if re.search(r"[,;:)]$", brut):
+                    break
+            trouve = (" ".join(pris), len(pris)) if 2 <= len(pris) <= 5 else None
         if trouve:
             resultat.append((trouve[0], grade))
     return resultat
@@ -173,7 +184,8 @@ ORGANISME_PUBLIC = re.compile(
 SIEGE_GOUVERNEMENT = re.compile(r"\b(ministere|presidence|gouvernement|primature|vice presidence)\b")
 GRADES_SUPERIEURS = re.compile(
     r"^(general|generale|colonel|lieutenant colonel|contre amiral|vice amiral|amiral|intendant general|medecin general"
-    r"|capitaine de vaisseau|capitaine de fregate|capitaine de corvette|commandant|inspecteur general de police"
+    r"|capitaine de vaisseau|capitaine de fregate|capitaine de corvette|commandant|chef d escadrons?|chef de bataillon"
+    r"|inspecteur general de police"
     r"|controleur general de police|chef d etat major)\b")
 
 
@@ -187,8 +199,10 @@ def classer(fonction: str, contexte: str = "", grade: str | None = None) -> int 
 
     if re.search(r"\bsenat\b", c) or re.match(r"(senateur|senatrice|depute|deputee)\b", f):
         return 5  # parlementaire
-    if (grade and GRADES_SUPERIEURS.match(normaliser(grade))) or GRADES_SUPERIEURS.match(f):
-        return 9  # officier supérieur
+    mots_grade = normaliser(grade or "").split()
+    if any(GRADES_SUPERIEURS.match(" ".join(mots_grade[i:])) for i in range(len(mots_grade))) \
+            or GRADES_SUPERIEURS.match(f):
+        return 9  # officier supérieur (« Médecin Lieutenant-Colonel » compris)
     if re.match(r"(premier ministre|ministre|secretaire d etat|vice president de la republique|president de la republique)\b", f):
         return 1  # chef de l'État, ministre
     # Haute juridiction, mais pas les cours d'appel ni les tribunaux qui
@@ -206,7 +220,8 @@ def classer(fonction: str, contexte: str = "", grade: str | None = None) -> int 
                     r"|vice presidence)\b.*)?", f) and SIEGE_GOUVERNEMENT.search(tout):
         return 3  # secrétaire général de ministère, de la présidence
     dirigeant = re.match(r"((directeur|directrice) generale?|presidente? directeur general|presidente? directrice generale"
-                         r"|presidente? du conseil d administration|administrat(eur|rice) generale?)\b", f)
+                         r"|presidente? du conseil d administration|presidente? du conseil de surveillance"
+                         r"|(directeur|directrice) executi(f|ve)|administrat(eur|rice) generale?)\b", f)
     if dirigeant:
         if ORGANISME_PUBLIC.search(f):
             return 10  # dirigeant d'entreprise ou d'établissement public
@@ -227,7 +242,8 @@ RUBRIQUE = re.compile(
     r"|Cour|Haute|Conseil|Secrétariat|Médiat|Autorité|Commission|Grande|Ambassade)", re.I)
 INTRODUCTION = re.compile(r"^(?:Les|La|Sous ce chapitre|Le Conseil|Il a été|Ont été|En plus)\b.*\b(?:prononc|nomm|promotion|désign)", re.I)
 LISTE_SANS_CIVILITE = re.compile(r"^(?:Messieurs|Mesdames|Madame et messieurs|Mesdames et messieurs|Monsieur et madame)\.?$", re.I)
-RE_PRESIDENT = re.compile(r"sous la présidence de (?:Monsieur|Madame)\s+(.+?),\s*Président(?:e)? de la République", re.I)
+RE_PRESIDENT = re.compile(r"sous la (?:haute )?présidence de (?:Son Excellence,?\s+)?(?:Monsieur|Madame)\s+(.+?),"
+                          r"\s*Président(?:e)? (?:de la République|du Conseil)", re.I)
 
 
 def nominations_conseil(page: str) -> tuple[list[dict], str | None]:
@@ -310,6 +326,95 @@ def fonction_ppe(nomination: dict) -> int | None:
         # est dans le titre de la liste.
         n = classer(nomination["titre"], nomination["contexte"], nomination.get("grade"))
     return n
+
+
+# ---------------------------------------------------------------------------
+# Communiqués rédigés « X, qualité, est nommé F, en remplacement de Y »
+# (Sénégal, Côte d'Ivoire...)
+# ---------------------------------------------------------------------------
+
+RE_AU_TITRE = re.compile(r"^(?:\d+\s*[-–.]\s*)?(?:Au titre (?:du|de la|de l[’']|des)|Au|À la|A la)\s*"
+                         r"(?P<rubrique>(?:minist[eè]re|Présidence|Primature|Secrétariat)[^:;]*?)\s*[:;]?$", re.I)
+RE_EST_NOMME = re.compile(
+    r"^(?P<qui>.+?),?\s+(?:est|a été)\s+(?:nommée?|désignée?|reconduite?|confirmée?|promue?)\s+"
+    r"(?:dans les fonctions de\s+|en qualité de\s+|aux fonctions de\s+|au poste de\s+)?(?P<fonction>.+?)"
+    r"(?:,?\s+en remplacement d(?:e|u|e la|es)?\s+(?P<remplace>.+?))?\s*[;.]?\s*$", re.I)
+RE_EN_QUALITE = re.compile(
+    r"^(?P<qui>(?:Monsieur|Madame|M\.|Mme|Le|La)\s.+?),.*?\ben qualité d[e’']\s*(?P<fonction>.+?)"
+    r"(?:,\s*avec résidence.*)?\s*[;.]?\s*$", re.I)
+FIN_COMMUNIQUE = re.compile(r"^(?:Fait à |Date de publication|Les derniers conseils|Le Ministre .*Porte-?parole"
+                            r"|Le Porte-?parole|Le Secrétaire général du Gouvernement$"
+                            r"|[A-Z]\s*/?\s*[-–]\s*(?:COMMUNICATIONS?|DIVERS)\b)", re.I)
+
+
+def _personne_de(qui: str) -> tuple[str, str | None] | None:
+    """« Monsieur A B, titulaire d'un Master... » ou « Le professeur titulaire
+    en histoire, BATCHANA Essohanam » : la personne est dans le premier
+    morceau (entre virgules) qui en nomme exactement une."""
+    for morceau in re.sub(r"\s*\(R\)", "", qui).split(","):
+        personnes = personnes_dans(morceau)
+        if len(personnes) == 1:
+            return personnes[0]
+    return None
+
+
+def nominations_est_nomme(page: str) -> tuple[list[dict], str | None]:
+    """Communiqué du Conseil des ministres (« Mesures individuelles ») rédigé
+    phrase par phrase -> (nominations, président de séance). Chaque
+    nomination : nom, fonction, contexte (rubrique « Au titre du
+    ministère... »), grade, ligne, et remplace : personne remplacée (ancien
+    titulaire), ou None."""
+    ls = lignes(page)
+    president = next((m.group(1).strip() for l in ls if (m := RE_PRESIDENT.search(l))), None)
+    # Sans rubrique « Mesures individuelles » (Togo), tout le texte est lu.
+    debut = max((i for i, l in enumerate(ls) if re.search(r"mesures individuelles", l, re.I)), default=-1)
+    resultat, rubrique = [], ""
+    for ligne in ls[debut + 1:]:
+        if debut >= 0 and FIN_COMMUNIQUE.match(ligne):
+            break
+        m = RE_AU_TITRE.match(ligne)
+        if m and not RE_EST_NOMME.match(ligne):
+            rubrique = m.group("rubrique").rstrip(" :;")
+            continue
+        m = RE_EST_NOMME.match(ligne) or RE_EN_QUALITE.match(ligne)
+        if not m:
+            continue
+        qui = m.group("qui")
+        # « Au ministère de X, le Colonel A est nommé... » : rubrique en tête de phrase.
+        t = re.match(r"^(?:Au|À la|A la)\s+((?:minist[eè]re|Présidence|Primature)[^,:]*)\s*[,:]\s*(.+)$", qui, re.I)
+        if t:
+            rubrique, qui = t.group(1).strip(), t.group(2)
+        personne = _personne_de(qui)
+        if not personne:
+            continue
+        nom, grade = personne
+        fonction = m.group("fonction").strip(" ,;")
+        remplace, remplace_grade = None, None
+        if "remplace" in m.groupdict() and m.group("remplace"):
+            ancien = _personne_de(m.group("remplace"))
+            remplace, remplace_grade = ancien if ancien else (None, None)
+        resultat.append({"nom": nom, "fonction": fonction, "titre": "", "contexte": rubrique, "rubrique": rubrique,
+                         "grade": grade, "ligne": ligne, "remplace": remplace, "remplace_grade": remplace_grade})
+    return resultat, president
+
+
+# ---------------------------------------------------------------------------
+# Pages « Monsieur NOM » suivi de sa fonction (composition du Gouvernement)
+# ---------------------------------------------------------------------------
+
+def membres_par_civilite(page: str) -> list[dict]:
+    """Page où chaque membre est écrit « Monsieur Prénoms NOM » puis, à la
+    ligne suivante, sa fonction -> [{nom, fonction, extrait}]."""
+    ls = lignes(page)
+    resultat = []
+    for i, ligne in enumerate(ls[:-1]):
+        if not re.match(r"^(?:Monsieur|Madame|M\.|Mme)\s", ligne) or RE_CIVILITE.search(ls[i + 1]):
+            continue
+        personnes = personnes_dans(ligne)
+        fonction = ls[i + 1].strip()
+        if len(personnes) == 1 and 3 <= len(fonction) <= 250:
+            resultat.append({"nom": personnes[0][0], "fonction": fonction, "extrait": f"{ligne} — {fonction}"})
+    return resultat
 
 
 # ---------------------------------------------------------------------------

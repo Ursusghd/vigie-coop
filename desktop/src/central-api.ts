@@ -143,7 +143,7 @@ export interface CasPpe {
 }
 
 /** Façon dont le robot lit une source (central/ppe-listes.sql). */
-export type MethodePpe = "page" | "ocr" | "nominations" | "base_ouverte";
+export type MethodePpe = "page" | "ocr" | "nominations" | "base_ouverte" | "wikidata";
 
 export interface TrouveSurListe {
   nomClient: string;

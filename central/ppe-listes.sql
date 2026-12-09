@@ -7,8 +7,12 @@
 --   - la conformité choisit les pays à surveiller (onglet PPE du poste) ;
 --   - le robot tourne une fois par jour hors des appareils, sans IA ni API
 --     externe : il lit les pages officielles, les documents scannés (OCR),
---     les nominations publiées (règles d'extraction) et, si la conformité
---     l'active, la base ouverte OpenSanctions ; il dépose les listes ici ;
+--     les nominations publiées (règles d'extraction), la base libre
+--     Wikidata (PPE et leur famille) et, si la conformité l'active, la base
+--     ouverte OpenSanctions ; il dépose les listes ici ;
+--   - zone couverte : les huit pays de l'UEMOA (sources officielles lues
+--     directement pour le Bénin, le Sénégal, la Côte d'Ivoire et le Togo) et
+--     les institutions régionales (BCEAO, BOAD, UEMOA) ;
 --     les postes les lisent à leur connexion ;
 --   - un nom trouvé sur une liste n'est qu'un indice (homonymes) : il crée un
 --     cas « À examiner » du circuit PPE, jamais une qualification
@@ -40,11 +44,14 @@ create table if not exists public.vigie_ppe_pays (
 alter table public.vigie_ppe_pays enable row level security;
 revoke all on public.vigie_ppe_pays from anon, authenticated;
 
--- Le Bénin est surveillé d'office ; les autres pays le sont à la demande.
+-- Les huit pays de l'UEMOA et les institutions régionales (XU : BCEAO,
+-- BOAD, UEMOA, AMF-UMOA) sont surveillés d'office ; le Nigeria et le Ghana à
+-- la demande. Un pays déjà présent garde le choix de la conformité.
 insert into public.vigie_ppe_pays (code, nom, surveille) values
-  ('BJ', 'Bénin', true), ('BF', 'Burkina Faso', false), ('CI', 'Côte d''Ivoire', false),
-  ('GW', 'Guinée-Bissau', false), ('ML', 'Mali', false), ('NE', 'Niger', false),
-  ('SN', 'Sénégal', false), ('TG', 'Togo', false), ('NG', 'Nigeria', false), ('GH', 'Ghana', false)
+  ('BJ', 'Bénin', true), ('BF', 'Burkina Faso', true), ('CI', 'Côte d''Ivoire', true),
+  ('GW', 'Guinée-Bissau', true), ('ML', 'Mali', true), ('NE', 'Niger', true),
+  ('SN', 'Sénégal', true), ('TG', 'Togo', true), ('NG', 'Nigeria', false), ('GH', 'Ghana', false),
+  ('XU', 'Institutions régionales (BCEAO, BOAD, UEMOA)', true)
 on conflict (code) do update set nom = excluded.nom;
 
 -- Une source = une page ou un document officiel. Le robot la décrit à chaque
@@ -66,11 +73,12 @@ alter table public.vigie_ppe_sources enable row level security;
 revoke all on public.vigie_ppe_sources from anon, authenticated;
 -- page : page HTML lue directement ; ocr : document scanné lu par
 -- reconnaissance de caractères ; nominations : nominations lues dans les
--- textes officiels (liste cumulative) ; base_ouverte : OpenSanctions.
+-- textes officiels (liste cumulative) ; base_ouverte : OpenSanctions ;
+-- wikidata : base libre Wikidata (CC0), PPE et membres de leur famille.
 alter table public.vigie_ppe_sources drop constraint if exists vigie_ppe_sources_methode_check;
 update public.vigie_ppe_sources set methode = 'ocr' where methode = 'ia';
 alter table public.vigie_ppe_sources add constraint vigie_ppe_sources_methode_check
-  check (methode in ('page', 'ocr', 'nominations', 'base_ouverte'));
+  check (methode in ('page', 'ocr', 'nominations', 'base_ouverte', 'wikidata'));
 -- Liste cumulative : personne n'en est retiré. Lecture en plusieurs lots :
 -- début de la lecture en cours et nombre de personnes avant elle.
 alter table public.vigie_ppe_sources add column if not exists cumulatif boolean not null default false;
@@ -296,6 +304,7 @@ begin
       || case r.methode when 'ocr' then '. Liste lue par reconnaissance de texte (OCR) dans un document scanné'
                         when 'nominations' then '. Nomination lue dans un texte officiel publié'
                         when 'base_ouverte' then '. Donnée de la base ouverte OpenSanctions (licence CC BY-NC 4.0)'
+                        when 'wikidata' then '. Donnée de la base libre Wikidata (licence CC0)'
                         else '' end
       || '. Homonymie possible : vérifier l''identité (pièce, date de naissance) avant de décider. Source : ' || r.url;
 
@@ -411,7 +420,7 @@ begin
   v_fonction := nullif(p_source ->> 'fonction_id', '')::int;
   v_numero := coalesce(p_lot ->> 'numero', '1')::int;
   if coalesce(p_source ->> 'url', '') !~ '^https?://' or length(p_source ->> 'url') > 500
-     or coalesce(v_methode, '') not in ('page', 'ocr', 'nominations', 'base_ouverte')
+     or coalesce(v_methode, '') not in ('page', 'ocr', 'nominations', 'base_ouverte', 'wikidata')
      or length(coalesce(p_source ->> 'nom', '')) not between 3 and 200
      or (v_fonction is not null and not exists (select 1 from public.vigie_ppe_fonctions where id = v_fonction)) then
     raise exception 'Source : description invalide.' using errcode = '22023';
