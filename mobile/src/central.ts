@@ -1,4 +1,5 @@
 import { mettreEnAttente } from "./attente";
+import { copie, garderCopie, garderIdentite, majRafraichissement, modifierCopie, preparerEmpreinte, verifierHorsLigne } from "./horsligne";
 import { suivi } from "./connectivite";
 // Liaison avec la base centrale (Supabase : authentification + API REST sur
 // PostgreSQL). Schéma et règles d'accès : dossier central/ du dépôt.
@@ -167,6 +168,9 @@ interface Facteur {
 export interface ConnexionEnCours {
   email: string;
   jeton: string;
+  /** Empreinte du mot de passe, gardée sur le téléphone seulement si le code
+   * à 6 chiffres est validé (connexion sans réseau, horsligne.ts). */
+  empreinte?: { sel: string; empreinte: string } | null;
   facteurId: string;
   /** Premier passage : le second facteur vient d'être créé et doit être
    * enregistré dans l'application d'authentification. */
@@ -190,8 +194,9 @@ export async function connexionCentrale(identifiant: string, motDePasse: string)
   if (!u.ok) throw new ErreurCentrale(messageDuServeur(u.corps, "Compte illisible sur la base centrale."), "config");
   const facteurs = ((u.corps as { factors?: Facteur[] }).factors ?? []).filter((f) => f.factor_type === "totp");
 
+  const empreinte = await preparerEmpreinte(motDePasse);
   const verifie = facteurs.find((f) => f.status === "verified");
-  if (verifie) return { email, jeton, facteurId: verifie.id, nouveau: false };
+  if (verifie) return { email, jeton, facteurId: verifie.id, nouveau: false, empreinte };
 
   // Premier passage, ou enregistrement abandonné la fois précédente : un
   // second facteur non validé bloquerait la création d'un nouveau.
@@ -209,6 +214,7 @@ export async function connexionCentrale(identifiant: string, motDePasse: string)
   return {
     email,
     jeton,
+    empreinte,
     facteurId: f.id,
     nouveau: true,
     qrCode: svg.startsWith("data:") ? svg : `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`,
@@ -264,24 +270,60 @@ export async function validerSecondFacteur(c: ConnexionEnCours, code: string): P
       ? "Votre compte était ouvert sur un autre téléphone : cette session-là vient d'être fermée. Si ce n'était pas vous, prévenez le superadmin."
       : undefined,
   });
+  if (c.empreinte) {
+    garderIdentite({
+      identifiant: profil.identifiant.trim().toLowerCase(),
+      email: c.email,
+      sel: c.empreinte.sel,
+      empreinte: c.empreinte.empreinte,
+      profil: { nom: profil.nom, role: profil.role, agence: profil.agence },
+      rafraichissement: jetons.refresh_token,
+      codeValideLe: new Date().toISOString(),
+    });
+  }
   tracerActe("connexion", "session", "double authentification");
   return session;
+}
+
+/** Connexion sans réseau : mot de passe vérifié sur le téléphone. La session
+ * reprend toute seule avec le serveur au retour du réseau (jeton de
+ * renouvellement gardé). */
+export async function connexionHorsLigne(identifiant: string, motDePasse: string): Promise<Session> {
+  const id = await verifierHorsLigne(identifiant, motDePasse);
+  return ouvrirSession({
+    nom: id.profil.nom,
+    role: id.profil.role as Role,
+    mode: "central",
+    agence: id.profil.agence,
+    identifiant: id.identifiant,
+    email: id.email,
+    jeton: "",
+    rafraichissement: id.rafraichissement,
+    expire: 0,
+  });
 }
 
 /** Ré-authentification : le mot de passe est revérifié par le serveur, pas
  * comparé sur le téléphone. Lève ErreurCentrale si le serveur est injoignable. */
 export async function verifierMotDePasseCentral(session: Session, motDePasse: string): Promise<boolean> {
   if (!session.email || !motDePasse) return false;
-  return (await demanderJetons(session.email, motDePasse)) !== null;
+  try {
+    return (await demanderJetons(session.email, motDePasse)) !== null;
+  } catch (e) {
+    // Sans réseau : vérification sur le téléphone (empreinte de la dernière
+    // connexion complète).
+    if (!(e instanceof ErreurCentrale && e.nature === "reseau") || !session.identifiant) throw e;
+    return verifierHorsLigne(session.identifiant, motDePasse).then(() => true, () => false);
+  }
 }
 
 /** Jeton valide de la session en cours, renouvelé s'il arrive à expiration. */
 async function jetonCourant(forcer = false): Promise<string> {
   const session = sessionActive();
-  if (!session || session.mode !== "central" || !session.jeton) {
+  if (!session || session.mode !== "central" || (!session.jeton && !session.rafraichissement)) {
     throw new ErreurCentrale("Session terminée. Reconnectez-vous.", "session");
   }
-  if (!forcer && (session.expire ?? 0) - Date.now() > 60_000) return session.jeton;
+  if (!forcer && session.jeton && (session.expire ?? 0) - Date.now() > 60_000) return session.jeton;
 
   const r = await appel("/auth/v1/token?grant_type=refresh_token", {
     methode: "POST",
@@ -295,6 +337,9 @@ async function jetonCourant(forcer = false): Promise<string> {
     rafraichissement: j.refresh_token,
     expire: Date.now() + j.expires_in * 1000,
   });
+  // Le serveur change le jeton de renouvellement à chaque usage : celui de
+  // la connexion sans réseau doit suivre.
+  majRafraichissement(session.identifiant, j.refresh_token);
   return j.access_token;
 }
 
@@ -456,26 +501,69 @@ function versActionPrise(a: LigneAction): Alerte["actionsPrises"][number] {
 /** Toutes les alertes, avec les dispositions déjà prises par l'ensemble des
  * agents. Les plus urgentes d'abord. */
 export async function chargerAlertes(): Promise<Alerte[]> {
-  const lignes = await requete<LigneAlerte[]>(
+  const lignes = await avecCopie("alertes", () => requete<LigneAlerte[]>(
     "/rest/v1/vigie_alertes?select=*,vigie_actions(code,libelle,motif,auteur_nom,horodatage)&order=echeance.asc.nullslast,recue_le.desc"
-  );
+  ));
   return lignes.map(versAlerte);
 }
 
-/** Enregistre la consultation (et la première lecture) côté serveur. */
-export async function ouvrirAlerteCentrale(alerteId: string): Promise<{ luePar: string | null }> {
-  const l = await rpc<LigneAlerte>("vigie_ouvrir_alerte", { p_alerte: alerteId });
-  return { luePar: versAlerte(l).luePar };
+/** Lecture « serveur d'abord, copie ensuite » : sans réseau, la dernière
+ * copie gardée sur le téléphone (chiffrée) est servie. */
+async function avecCopie<T>(cle: string, lecture: () => Promise<T>): Promise<T> {
+  try {
+    const valeur = await lecture();
+    garderCopie(cle, valeur);
+    return valeur;
+  } catch (e) {
+    if (!(e instanceof ErreurCentrale && e.nature === "reseau")) throw e;
+    const gardee = copie<T>(cle);
+    if (gardee === undefined) throw new ErreurCentrale("Pas encore de copie sur ce téléphone : nécessite le réseau une première fois.", "reseau");
+    return gardee;
+  }
 }
 
+/** Écriture qui peut attendre le réseau : sans réseau, elle part dans la file
+ * du téléphone (chiffrée) et sera envoyée dans l'ordre au retour du réseau.
+ * Renvoie vrai si l'acte a été mis en file. */
+async function ecrireOuAttendre(fonction: EnFile, parametres: Record<string, unknown>, libelle: string): Promise<{ enFile: boolean; reponse?: unknown }> {
+  try {
+    return { enFile: false, reponse: await rpc<unknown>(fonction, parametres) };
+  } catch (e) {
+    if (!(e instanceof ErreurCentrale && e.nature === "reseau")) throw e;
+    if (!mettreEnAttente({ fonction, parametres, libelle })) {
+      throw new ErreurCentrale("Pas de réseau, et l'acte n'a pas pu être gardé sur le téléphone.", "reseau");
+    }
+    return { enFile: true };
+  }
+}
+type EnFile = "vigie_ouvrir_alerte" | "vigie_agir" | "vigie_renouveler_piece";
+
+/** Enregistre la consultation (et la première lecture) côté serveur. */
+export async function ouvrirAlerteCentrale(alerteId: string): Promise<{ luePar: string | null }> {
+  const r = await ecrireOuAttendre("vigie_ouvrir_alerte", { p_alerte: alerteId }, "Lecture d'une alerte");
+  if (r.enFile) return { luePar: sessionActive()?.nom ?? null };
+  return { luePar: versAlerte(r.reponse as LigneAlerte).luePar };
+}
+
+/** Disposition sur une alerte, y compris à effet réel : sans réseau, elle est
+ * gardée sur le téléphone et part au retour du réseau, avec son heure réelle
+ * (même règle que le poste). */
 export async function agirCentrale(alerteId: string, action: Action, motif: string): Promise<Alerte["actionsPrises"][number]> {
-  const l = await rpc<LigneAction>("vigie_agir", {
-    p_alerte: alerteId,
-    p_code: action.code,
-    p_libelle: action.libelle,
-    p_motif: motif,
+  const parametres = { p_alerte: alerteId, p_code: action.code, p_libelle: action.libelle, p_motif: motif };
+  const r = await ecrireOuAttendre("vigie_agir", parametres, `Disposition « ${action.libelle} »`);
+  if (!r.enFile) return versActionPrise(r.reponse as LigneAction);
+  const ligne: LigneAction = {
+    code: action.code,
+    libelle: `${action.libelle} (en attente d'envoi)`,
+    motif,
+    auteur_nom: sessionActive()?.nom ?? "",
+    horodatage: new Date().toISOString(),
+  };
+  modifierCopie<LigneAlerte[]>("alertes", (alertes) => {
+    const a = alertes.find((x) => (x as unknown as { id: string }).id === alerteId) as unknown as { vigie_actions?: LigneAction[] } | undefined;
+    if (a) a.vigie_actions = [...(a.vigie_actions ?? []), ligne];
   });
-  return versActionPrise(l);
+  return versActionPrise(ligne);
 }
 
 // --- Clients de la base centrale -------------------------------------------------
@@ -509,7 +597,7 @@ export interface FicheClient {
 
 /** Fiche d'un client ; la consultation est inscrite au journal du serveur. */
 export function chargerClient(id: number): Promise<FicheClient> {
-  return rpc<FicheClient>("vigie_client", { p_client: id });
+  return avecCopie(`client:${id}`, () => rpc<FicheClient>("vigie_client", { p_client: id }));
 }
 
 /** Réseau de comptes joint à une alerte par le moteur du poste. Le compte
@@ -522,7 +610,7 @@ export interface GrapheReseau {
 }
 
 export function chargerReseau(alerteId: string): Promise<GrapheReseau | null> {
-  return rpc<GrapheReseau | null>("vigie_reseau", { p_alerte: alerteId });
+  return avecCopie(`reseau:${alerteId}`, () => rpc<GrapheReseau | null>("vigie_reseau", { p_alerte: alerteId }));
 }
 
 export interface PieceClient {
@@ -536,11 +624,11 @@ export interface PieceClient {
 
 /** Pièces des clients (front officer). */
 export function chargerPieces(): Promise<PieceClient[]> {
-  return rpc<PieceClient[]>("vigie_pieces", {});
+  return avecCopie("pieces", () => rpc<PieceClient[]>("vigie_pieces", {}));
 }
 
 export async function renouvelerPiece(id: number, emise: string, expire: string): Promise<void> {
-  await rpc("vigie_renouveler_piece", { p_piece: id, p_emise: emise, p_expire: expire });
+  await ecrireOuAttendre("vigie_renouveler_piece", { p_piece: id, p_emise: emise, p_expire: expire }, "Renouvellement d'une pièce");
 }
 
 // --- Dossiers membres (front officer, puis validation par la conformité) -------
@@ -641,17 +729,25 @@ export const REPONSES_PPE: Record<ReponsePpe, string> = {
 };
 
 export function chargerDossiers(): Promise<Dossier[]> {
-  return requete<Dossier[]>("/rest/v1/vigie_dossiers?select=*,vigie_manquants&order=reference.asc");
+  return avecCopie("dossiers", () => requete<Dossier[]>("/rest/v1/vigie_dossiers?select=*,vigie_manquants&order=reference.asc"));
 }
 
 export async function chargerDossier(id: string): Promise<Dossier | null> {
-  const l = await requete<Dossier[]>(`/rest/v1/vigie_dossiers?select=*,vigie_manquants&id=eq.${encodeURIComponent(id)}`);
-  return l[0] ?? null;
+  try {
+    const l = await requete<Dossier[]>(`/rest/v1/vigie_dossiers?select=*,vigie_manquants&id=eq.${encodeURIComponent(id)}`);
+    return l[0] ?? null;
+  } catch (e) {
+    if (!(e instanceof ErreurCentrale && e.nature === "reseau")) throw e;
+    // Sans réseau : le dossier tel que la dernière liste l'a vu.
+    const liste = copie<Dossier[]>("dossiers");
+    if (!liste) throw e;
+    return liste.find((d) => d.id === id) ?? null;
+  }
 }
 
 /** Nombre de dossiers en attente de validation (rôle conformité). */
 export async function compterDossiersTransmis(): Promise<number> {
-  const l = await requete<{ id: string }[]>("/rest/v1/vigie_dossiers?select=id&statut=eq.transmis");
+  const l = await avecCopie("transmis", () => requete<{ id: string }[]>("/rest/v1/vigie_dossiers?select=id&statut=eq.transmis"));
   return l.length;
 }
 

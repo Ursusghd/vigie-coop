@@ -7,8 +7,10 @@
 //     impression…) ;
 //   - les compléments d'un dossier membre saisis par le front officer, et sa
 //     transmission à la conformité.
-// Une disposition sur une alerte, elle, ne se met jamais en attente : elle
-// engage l'institution et exige le serveur au moment où elle est prise.
+// Depuis la finale, comme sur le poste : les dispositions sur une alerte
+// (y compris à effet réel), la lecture d'une alerte et le renouvellement
+// d'une pièce attendent aussi, avec leur heure réelle ; la base revérifie
+// tout à l'envoi.
 //
 // La file est rangée sur le téléphone (localStorage) avec l'identifiant de
 // son auteur ; elle ne part qu'avec une session de ce même compte, et la
@@ -23,7 +25,9 @@ const INTERVALLE_MS = 20_000;
 export interface EnAttente {
   identifiant: string;
   conflit?: boolean;
-  fonction: "vigie_saisir_dossier" | "vigie_tracer" | "vigie_enregistrer_dossier" | "vigie_transmettre_dossier";
+  fonction:
+    | "vigie_saisir_dossier" | "vigie_tracer" | "vigie_enregistrer_dossier" | "vigie_transmettre_dossier"
+    | "vigie_agir" | "vigie_ouvrir_alerte" | "vigie_renouveler_piece";
   parametres: Record<string, unknown>;
   /** Ce que la personne verra si l'envoi est refusé. */
   libelle: string;

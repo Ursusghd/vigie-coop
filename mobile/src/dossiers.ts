@@ -14,6 +14,7 @@
 import { conflitDossier, retirerConflit, dossierEnAttente, mettreEnAttente, nombreEnAttente } from "./attente";
 import type { Session } from "./auth";
 import type { BeneficiaireEffectif } from "./central";
+import { copieServie, libelleCopie } from "./horsligne";
 import {
   chargerDossier,
   chargerDossiers,
@@ -144,7 +145,8 @@ export function ecranDossiers({ session, sortie }: OptionsListe) {
       dernier = dossiers;
       if (s === signature) return;
       signature = s;
-      dessiner(dossiers, `Base centrale · à jour à ${new Date().toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" })}`);
+      const copieDu = copieServie();
+      dessiner(dossiers, copieDu ? `Base centrale · ${libelleCopie(copieDu)}` : `Base centrale · à jour à ${new Date().toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" })}`);
     } catch (e) {
       const message = messageErreur(e);
       if (!estEcranCourant(numero)) return;

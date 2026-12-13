@@ -3,6 +3,7 @@ import { nombreEnAttente, arreterEnvoiAutomatique, demarrerEnvoiAutomatique, CLE
 import "./styles/app.css";
 import { installerProtections } from "./protections";
 import { ecrireSecret, lireSecret, ouvrirCoffre } from "./coffre";
+import { CLE_COPIES, CLE_IDENTITES, copieServie, libelleCopie } from "./horsligne";
 import { CLE_SESSION, ouvrirSession, sessionActive, seConnecterDemo, seDeconnecter, verifierCode, type Session } from "./auth";
 import {
   alertes,
@@ -32,6 +33,7 @@ import {
   compterDossiersTransmis,
   configCentrale,
   connexionCentrale,
+  connexionHorsLigne,
   enregistrerConfigCentrale,
   ErreurCentrale,
   chargerReseau,
@@ -253,7 +255,21 @@ function ecranConnexion(message = "", mode: "central" | "demo" = demoPermise() ?
         }
         afficherErreur("Identifiant ou mot de passe incorrect.");
       })
-      .catch((e: unknown) => afficherErreur(e instanceof ErreurCentrale ? e.message : "Connexion impossible."))
+      .catch(async (e: unknown) => {
+        // Sans réseau : le mot de passe est vérifié sur le téléphone, si la
+        // dernière connexion avec code y date de moins de 7 jours.
+        if (e instanceof ErreurCentrale && e.nature === "reseau") {
+          try {
+            const session = await connexionHorsLigne(identifiant, mdp);
+            tracerActe("connexion", "session", "sans réseau, mot de passe vérifié sur le téléphone");
+            accueil(session);
+          } catch (h) {
+            afficherErreur(h instanceof Error ? h.message : "Connexion impossible sans réseau.");
+          }
+          return;
+        }
+        afficherErreur(e instanceof ErreurCentrale ? e.message : "Connexion impossible.");
+      })
       .finally(() => {
         bouton.disabled = false;
         bouton.textContent = "Continuer";
@@ -584,7 +600,8 @@ function ecranFileCentrale(session: Session) {
       if (s === signature) return;
       signature = s;
       alertes.splice(0, alertes.length, ...recues);
-      dessinerFile(session, { statut: `Base centrale · à jour à ${heureCourante()}`, dossiersTransmis });
+      const copieDu = copieServie();
+      dessinerFile(session, { statut: copieDu ? `Base centrale · ${libelleCopie(copieDu)}` : `Base centrale · à jour à ${heureCourante()}`, dossiersTransmis });
     } catch (e) {
       const message = texteErreur(e);
       if (!estEcranCourant(numero)) return;
@@ -1075,7 +1092,7 @@ document.addEventListener("visibilitychange", () => {
 
 // Le jeton du poste est lu dans le coffre (Keystore Android) avant le
 // premier écran : les écrans le lisent ensuite sans attendre.
-void ouvrirCoffre([CLE_JETON_POSTE, CLE_ATTENTE], [CLE_SESSION]).finally(() => {
+void ouvrirCoffre([CLE_JETON_POSTE, CLE_ATTENTE, CLE_COPIES, CLE_IDENTITES], [CLE_SESSION]).finally(() => {
   // File d'attente dans le coffre chiffré (Keystore dans l'APK, WebCrypto
   // dans un navigateur).
   utiliserStockage({ getItem: (cle) => lireSecret(cle) || null, setItem: (cle, valeur) => ecrireSecret(cle, valeur) });
