@@ -165,6 +165,8 @@ async fn import_core_banking_file(
         }
     };
     informer("3/3 · Journalisation…");
+    // Alertes du lot vers la file commune (téléphones, autres postes).
+    let _ = deposer_alertes_import(&app.state::<CacheCentral>(), &profilage);
     resultat.profilage_transactions_transmises = bilan.transactions_transmises;
     resultat.profilage_transactions_ecartees = bilan.transactions_ecartees;
     resultat.profilage_transactions_retirees = bilan.transactions_retirees;
@@ -1048,6 +1050,31 @@ async fn central_lire(
     lire_avec_copie(&format!("lire:{ressource}"), &etat, &cache, central.lire(&ressource)).await
 }
 
+/// File du poste (pas d'un agent) : alertes produites par un import du core
+/// banking, à déposer dans la file commune. Elle part avec la session de
+/// n'importe quel agent de conformité connecté au réseau (suivre_centrale).
+pub const FILE_DU_POSTE: &str = "poste";
+
+/// Met en file le dépôt des alertes d'import dans la base centrale. Le
+/// serveur ignore les comptes qu'il ne connaît pas et met à jour une alerte
+/// déjà déposée pour le même compte (pas de doublon).
+pub fn deposer_alertes_import(cache: &CacheCentral, profilage: &ProfilageState) -> Result<usize, String> {
+    let a_deposer = synchro_centrale::regrouper_import(&profilage.alertes()?);
+    if a_deposer.is_empty() {
+        return Ok(0);
+    }
+    let nombre = a_deposer.len();
+    for lot in a_deposer.chunks(400) {
+        cache.mettre_en_file(
+            FILE_DU_POSTE,
+            "vigie_deposer_alertes",
+            &serde_json::json!({ "p_alertes": lot }),
+            &format!("{} alerte(s) d'import vers la file commune", lot.len()),
+        )?;
+    }
+    Ok(nombre)
+}
+
 /// Libellé lisible d'un acte mis en file.
 fn libelle_acte(fonction: &str, parametres: &serde_json::Value) -> String {
     let texte = |cle: &str| parametres.get(cle).and_then(|v| v.as_str()).unwrap_or_default().to_string();
@@ -1421,9 +1448,19 @@ async fn suivre_centrale(app: AppHandle) {
         }
 
         if en_ligne == Some(true) && central.session_ouverte() {
-            // 0. La file des actes faits sans réseau part, dans l'ordre.
+            // 0. La file des actes faits sans réseau part, dans l'ordre ;
+            // pour un agent de conformité, aussi celle du poste (alertes
+            // d'import), puis la copie de la file commune est rafraîchie
+            // (lue par l'API du poste, GET /api/v1/alertes).
             if let Ok(acteur) = auth.exiger_en_fond() {
-                for (id, fonction, parametres, libelle, _le) in cache.file(&acteur.identifiant).unwrap_or_default() {
+                let mut file = cache.file(&acteur.identifiant).unwrap_or_default();
+                if acteur.role == Role::Conformite {
+                    file.extend(cache.file(FILE_DU_POSTE).unwrap_or_default());
+                    if let Ok(alertes) = central.lire("alertes").await {
+                        let _ = cache.garder("lire:alertes", &alertes);
+                    }
+                }
+                for (id, fonction, parametres, libelle, _le) in file {
                     match central.fonction(&fonction, parametres).await {
                         Ok(_) => {
                             let _ = cache.retirer(id);

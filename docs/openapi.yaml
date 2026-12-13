@@ -241,6 +241,14 @@ paths:
           required: false
           schema: { type: string, enum: [ouverte, traitee] }
           description: Ne garder que les alertes de ce statut.
+        - name: source
+          in: query
+          required: false
+          schema: { type: string, enum: [toutes, poste, centrale], default: toutes }
+          description: |
+            `poste` : alertes des moteurs du poste ; `centrale` : file
+            commune de la base centrale (partagée avec les téléphones),
+            telle que le poste l'a lue en dernier (`copieDu`).
       responses:
         '200':
           description: Page d'alertes.
@@ -320,7 +328,8 @@ paths:
       summary: Déposer des clients et des opérations du core banking
       description: |
         Même traitement qu'un import de fichier : profilage, détection,
-        règles locales. Une référence déjà reçue est mise à jour (pas de
+        règles locales ; les alertes produites partent ensuite vers la file
+        commune de la base centrale. Une référence déjà reçue est mise à jour (pas de
         doublon). Une opération de statut `annulee` sort du profil du client
         si elle y était, et ses alertes sont closes.
       security:
@@ -434,7 +443,8 @@ components:
       required: [id, source, clientId, clientNom, typeAlerte, motif, detecteLe, statut]
       properties:
         id: { type: string }
-        source: { type: string, enum: [profilage, regle_locale] }
+        source: { type: string, enum: [profilage, regle_locale, base_centrale] }
+        copieDu: { type: string, description: 'File commune : heure de la copie lue par le poste.' }
         clientId: { type: string }
         clientNom: { type: string }
         typeAlerte: { type: string, description: Type d'alerte du profilage, ou libellé de la règle locale. }
@@ -519,6 +529,7 @@ components:
               motif: { type: string }
         alertesProfilageNouvelles: { type: integer }
         alertesReglesLocales: { type: integer }
+        alertesEnFileVersBaseCentrale: { type: integer, description: Alertes regroupées par compte et mises en file vers la file commune ; envoyées dès qu'un agent de conformité est connecté au réseau. Les comptes inconnus de la base centrale sont ignorés par elle. }
     Verdict:
       type: string
       description: |

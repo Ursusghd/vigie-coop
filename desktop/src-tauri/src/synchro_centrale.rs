@@ -193,7 +193,7 @@ fn date_fr(horodatage: &str) -> Option<String> {
 /// de démonstration et d'import du poste n'en font pas partie.
 /// Un réseau détecté autour d'un compte passe en tête de son alerte.
 pub fn regrouper(alertes: &[AlerteProfilView], reseaux: &[ReseauDetecte]) -> Vec<AlerteADeposer> {
-    let mut a_deposer = regrouper_profils(alertes);
+    let mut a_deposer = regrouper_profils(alertes, PREFIXE);
     for r in reseaux {
         let fondement = format!(
             "Indicateurs de risque {} du catalogue, sans obligation légale propre : ils orientent l'analyse de l'agent.",
@@ -229,10 +229,17 @@ pub fn regrouper(alertes: &[AlerteProfilView], reseaux: &[ReseauDetecte]) -> Vec
     a_deposer
 }
 
-fn regrouper_profils(alertes: &[AlerteProfilView]) -> Vec<AlerteADeposer> {
+/// Alertes des clients venus d'un import du core banking (fichier ou API
+/// `POST /api/v1/transactions`), à déposer dans la file commune. La base
+/// centrale ne garde que celles dont le compte y est connu.
+pub fn regrouper_import(alertes: &[AlerteProfilView]) -> Vec<AlerteADeposer> {
+    regrouper_profils(alertes, crate::passerelle_profilage::PREFIXE_IMPORT)
+}
+
+fn regrouper_profils(alertes: &[AlerteProfilView], prefixe: &str) -> Vec<AlerteADeposer> {
     let mut par_compte: BTreeMap<&str, Vec<&AlerteProfilView>> = BTreeMap::new();
     for alerte in alertes {
-        if let Some(compte) = alerte.client_id.strip_prefix(PREFIXE) {
+        if let Some(compte) = alerte.client_id.strip_prefix(prefixe) {
             par_compte.entry(compte).or_default().push(alerte);
         }
     }

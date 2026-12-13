@@ -669,6 +669,9 @@ struct AlerteApi {
     montant: Option<f64>,
     detecte_le: String,
     statut: String,
+    /// File commune : heure de la copie lue par le poste.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    copie_du: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -677,6 +680,54 @@ struct FiltreAlertes {
     taille: Option<usize>,
     /// 'ouverte' pour n'avoir que les alertes à traiter.
     statut: Option<String>,
+    /// 'poste' (moteurs du poste), 'centrale' (file commune de la base
+    /// centrale, partagée avec les téléphones) ou 'toutes' (par défaut).
+    source: Option<String>,
+}
+
+/// File commune de la base centrale, telle que le poste l'a lue en dernier
+/// (rafraîchie en continu quand un agent de conformité est connecté).
+fn alertes_centrales(etat: &ApiState) -> Vec<AlerteApi> {
+    let Some(copie) = etat
+        .app
+        .as_ref()
+        .and_then(|app| app.try_state::<crate::cache_central::CacheCentral>())
+        .and_then(|cache| cache.copie("lire:alertes").ok().flatten())
+    else {
+        return Vec::new();
+    };
+    let (liste, le) = copie;
+    liste
+        .as_array()
+        .map(|l| {
+            l.iter()
+                .map(|a| {
+                    let texte = |cle: &str| a.get(cle).and_then(|v| v.as_str()).unwrap_or_default().to_string();
+                    let traitee = a
+                        .get("vigie_actions")
+                        .and_then(|v| v.as_array())
+                        .is_some_and(|actions| actions.iter().any(|x| x.get("code").and_then(|c| c.as_str()) != Some("prendre_en_charge")));
+                    AlerteApi {
+                        id: texte("reference"),
+                        source: "base_centrale",
+                        client_id: texte("comptes"),
+                        client_nom: texte("client"),
+                        type_alerte: texte("categorie"),
+                        motif: a
+                            .get("motifs")
+                            .and_then(|v| v.as_array())
+                            .map(|m| m.iter().filter_map(|x| x.as_str()).collect::<Vec<_>>().join(" ; "))
+                            .unwrap_or_default(),
+                        reference_legale: Some(texte("fondement")).filter(|t| !t.is_empty()),
+                        montant: a.get("montant").and_then(|v| v.as_f64()),
+                        detecte_le: texte("recue_le"),
+                        statut: if traitee { "traitee".to_string() } else { "ouverte".to_string() },
+                        copie_du: Some(le.clone()),
+                    }
+                })
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 async fn lister_alertes(State(etat): State<ApiState>, Extension(portee): Extension<Portee>, Query(filtre): Query<FiltreAlertes>) -> Response {
@@ -701,6 +752,7 @@ async fn lister_alertes(State(etat): State<ApiState>, Extension(portee): Extensi
             montant: a.montant,
             detecte_le: a.detecte_le,
             statut: a.statut,
+            copie_du: None,
         })
         .chain(regles.into_iter().map(|a| AlerteApi {
             id: a.id,
@@ -713,7 +765,14 @@ async fn lister_alertes(State(etat): State<ApiState>, Extension(portee): Extensi
             montant: Some(a.montant_constate),
             detecte_le: a.detecte_le,
             statut: a.statut,
+            copie_du: None,
         }))
+        .chain(alertes_centrales(&etat))
+        .filter(|a| match filtre.source.as_deref() {
+            Some("poste") => a.source != "base_centrale",
+            Some("centrale") => a.source == "base_centrale",
+            _ => true,
+        })
         .filter(|a| filtre.statut.as_deref().map_or(true, |s| a.statut == s))
         .collect();
     alertes.sort_by(|a, b| b.detecte_le.cmp(&a.detecte_le));
@@ -944,6 +1003,17 @@ async fn deposer_transactions(State(etat): State<ApiState>, Extension(portee): E
     })();
     match resultat {
         Ok(bilan) => {
+            // Les alertes produites partent aussi vers la file commune
+            // (téléphones, autres postes), dès qu'un agent de conformité est
+            // connecté au réseau.
+            let en_file = etat
+                .app
+                .as_ref()
+                .and_then(|app| app.try_state::<crate::cache_central::CacheCentral>())
+                .map(|cache| crate::deposer_alertes_import(&cache, &etat.profilage).unwrap_or(0))
+                .unwrap_or(0);
+            let mut bilan = bilan;
+            bilan["alertesEnFileVersBaseCentrale"] = serde_json::json!(en_file);
             etat.tracer(
                 portee,
                 "api_depot_operations",

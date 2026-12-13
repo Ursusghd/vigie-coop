@@ -23,7 +23,7 @@ use crate::regles::ReglesState;
 
 /// Préfixe des dossiers et opérations venus d'un import : ils ne peuvent pas
 /// entrer en collision avec les identifiants de démonstration (`pc-…`, `pt_…`).
-const PREFIXE_IMPORT: &str = "imp-";
+pub const PREFIXE_IMPORT: &str = "imp-";
 
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct BilanPasserelle {
