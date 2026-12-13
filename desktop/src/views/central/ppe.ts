@@ -1,4 +1,5 @@
 import { openUrl } from "@tauri-apps/plugin-opener";
+import { exigerInternet } from "../../mode";
 import {
   chercherOfficiels, confirmerIdentite, deciderPpe, lireListesPpe, lirePpe, lireReglagesPpe, reglerOpenSanctions,
   surveillerPays, type CasPpe, type MethodePpe, type OfficielPpe, type PaysPpe, type ReglagesPpe, type SourcePpe,
@@ -166,6 +167,9 @@ export function renderPpeCentral(container: HTMLElement) {
       ev.preventDefault();
       void openUrl(a.dataset.lien!);
     }));
+    // Réglages qui agissent tout de suite sur la base commune : sans réseau,
+    // grisés (« nécessite Internet »), le reste de l'écran fonctionne.
+    racine.querySelectorAll<HTMLInputElement>("[data-pays], [data-opensanctions]").forEach(exigerInternet);
     racine.querySelectorAll<HTMLInputElement>("[data-pays]").forEach((c) => c.addEventListener("change", async () => {
       c.disabled = true;
       try {

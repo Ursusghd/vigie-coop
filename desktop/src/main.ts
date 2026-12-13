@@ -53,7 +53,7 @@ import { seDeconnecter, sessionActive, synchroniserSession, type Role, type Sess
 import { surveillerInactivite, arreterSurveillance } from "./verrouillage";
 import logoUrl from "./assets/icon-source.svg";
 import { etatSources } from "./identity-api";
-import { chargerEtatApplication, etatApplication, exemplesAutorises } from "./mode";
+import { changerHorsLigne, chargerEtatApplication, etatApplication, exemplesAutorises } from "./mode";
 import { installerProtections } from "./erreurs";
 import { renderPoste } from "./views/poste";
 
@@ -278,37 +278,60 @@ interface EtatCentrale {
 /** Base centrale : en ligne ou non, actes en attente d'envoi, dernière
  * analyse automatique. Le suivi tourne côté Rust (lib.rs, suivre_centrale) ;
  * l'écran le relit toutes les 15 secondes. */
+interface EtatHorsLigne {
+  horsLigne: boolean;
+  copieDu: string | null;
+  enAttente: number;
+  refuses: number;
+}
+
+/** « données du 13/12 à 22h40 » */
+function dateCopie(iso: string): string {
+  const d = new Date(iso);
+  const jour = d.toLocaleDateString("fr-FR", { day: "2-digit", month: "2-digit" });
+  const heure = `${String(d.getHours()).padStart(2, "0")}h${String(d.getMinutes()).padStart(2, "0")}`;
+  return `données du ${jour} à ${heure}`;
+}
+
+// Barre d'état : jamais « injoignable » ni « connexion coupée ». Sans réseau,
+// le poste continue sur sa copie ; on montre au plus les actions en attente
+// d'envoi et la date de la copie, en gris.
 function suivreBaseCentrale(racine: HTMLElement) {
   const reseau = racine.querySelector<HTMLElement>("#statut-reseau");
   const sync = racine.querySelector<HTMLElement>("#statut-sync");
+  let refusesVus = 0;
   const maj = async () => {
     if (!reseau?.isConnected) return window.clearInterval(minuterie);
     let etat: EtatCentrale;
+    let hl: EtatHorsLigne = { horsLigne: false, copieDu: null, enAttente: 0, refuses: 0 };
     try {
       etat = await invoke<EtatCentrale>("etat_centrale");
+      hl = await invoke<EtatHorsLigne>("etat_hors_ligne").catch(() => hl);
     } catch {
       return;
     }
-    const attente = etat.actesEnAttente
-      ? ` · ${etat.actesEnAttente} acte${etat.actesEnAttente > 1 ? "s" : ""} en attente d'envoi`
-      : "";
-    if (!etat.configuree) {
-      reseau.innerHTML = `Poste autonome (pas de base centrale)`;
-    } else if (etat.enLigne === null) {
-      reseau.innerHTML = `<span class="statusbar__dot"></span> Base centrale : vérification…`;
-    } else if (etat.enLigne) {
-      reseau.innerHTML = `<span class="statusbar__dot statusbar__dot--ok"></span> Base centrale : en ligne${attente}`;
-    } else {
-      reseau.innerHTML = `<span class="statusbar__dot statusbar__dot--warn"></span> Base centrale injoignable${attente}${attente ? ", envoi automatique au retour du réseau" : ""}`;
+    const sansReseau = hl.horsLigne || etat.enLigne === false;
+    changerHorsLigne(etat.configuree && sansReseau);
+    const enAttente = hl.enAttente + (etat.actesEnAttente ?? 0);
+    const morceaux: string[] = [];
+    if (!etat.configuree) morceaux.push("Poste autonome");
+    else if (!sansReseau && etat.enLigne) morceaux.push(`<span class="statusbar__dot statusbar__dot--ok"></span> Base centrale : en ligne`);
+    if (enAttente > 0) morceaux.push(`${enAttente} action${enAttente > 1 ? "s" : ""} en attente d'envoi`);
+    if (sansReseau && hl.copieDu) morceaux.push(`<span style="color:var(--gray-500, #6b7280);">${dateCopie(hl.copieDu)}</span>`);
+    if (hl.refuses > refusesVus) {
+      const n = hl.refuses - refusesVus;
+      morceaux.push(`${n} acte${n > 1 ? "s" : ""} refusé${n > 1 ? "s" : ""} à l'envoi, voir le journal`);
+      refusesVus = hl.refuses;
     }
-    reseau.classList.toggle("statusbar__item--alerte", etat.enLigne === false);
+    reseau.innerHTML = morceaux.join(" · ");
+    reseau.classList.remove("statusbar__item--alerte");
     if (sync) {
       sync.textContent = etat.derniereAnalyse
         ? `Analyse automatique à ${new Date(etat.derniereAnalyse).toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" })}${etat.bilanAnalyse ? ` : ${etat.bilanAnalyse}` : ""}`
         : "Filtrage local actif";
     }
   };
-  const minuterie = window.setInterval(() => void maj(), 15_000);
+  const minuterie = window.setInterval(() => void maj(), 5_000);
   void maj();
 }
 

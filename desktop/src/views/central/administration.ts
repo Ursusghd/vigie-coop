@@ -1,3 +1,4 @@
+import { exigerInternet } from "../../mode";
 import {
   confirmerIdentite, creerCompte, exporterRapportActivite, lireComptes, lireRapportActivite, nouveauMotDePasse,
   reactiverCompte, reinitialiserDoubleAuth, supprimerCompte, suspendreCompte,
@@ -181,6 +182,8 @@ export function renderComptes(container: HTMLElement) {
         dessiner();
       }),
     );
+    // Gestion des comptes : seulement avec la base centrale joignable.
+    racine.querySelectorAll<HTMLButtonElement>("[data-action], #nouveau").forEach(exigerInternet);
     racine.querySelectorAll<HTMLElement>("[data-action]").forEach((b) =>
       b.addEventListener("click", () => {
         action = { type: b.dataset.action as Action, compte: comptes!.find((c) => c.identifiant === b.dataset.compte) ?? null };

@@ -5,8 +5,8 @@
 const REGLES: Array<[RegExp, string]> = [
   [/SESSION_REMPLACEE/i, "Votre compte s'est connecté sur un autre appareil : reconnectez-vous."],
   [/session expir|jwt expired|invalid jwt|token.*expired/i, "Session expirée : reconnectez-vous."],
-  [/error sending request|failed to fetch|networkerror|connection refused|dns error|timed out|délai dépassé|tcp connect|injoignable/i,
-    "Connexion impossible pour le moment. Vérifiez le réseau ; ce qui est en attente partira automatiquement au retour de la connexion."],
+  [/error sending request|failed to fetch|networkerror|connection refused|dns error|timed out|tcp connect|injoignable|non joignable/i,
+    "Cette action nécessite Internet ; le reste du poste fonctionne normalement."],
   [/database is locked|database table is locked|SQLITE_BUSY/i, "Le poste est occupé par une autre opération : réessayez dans quelques secondes."],
   [/\b42501\b|permission denied|row-level security/i, "Action non autorisée pour votre rôle ou votre périmètre."],
   [/unique constraint|duplicate key|23505/i, "Cet élément existe déjà : rien n'a été enregistré en double."],

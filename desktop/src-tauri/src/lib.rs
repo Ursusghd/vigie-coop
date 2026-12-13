@@ -1263,11 +1263,19 @@ async fn central_verifier_session(auth: State<'_, AuthState>, central: State<'_,
 async fn central_confirmer_identite(
     auth: State<'_, AuthState>,
     central: State<'_, CentralState>,
+    cache: State<'_, CacheCentral>,
     mot_de_passe: String,
 ) -> Result<bool, String> {
     exiger_session_centrale(&auth)?;
     let email = auth.email_session_centrale()?.ok_or("Session de la base centrale requise")?;
-    central.verifier_mot_de_passe(&email, &mot_de_passe).await
+    match central.verifier_mot_de_passe(&email, &mot_de_passe).await {
+        // Sans réseau : vérification sur le poste, avec l'empreinte gardée à
+        // la dernière connexion complète.
+        Err(erreur) if erreur_de_reseau(&erreur) => Ok(cache
+            .identite_par_email(&email)?
+            .is_some_and(|identite| auth::verifier_empreinte(&identite.empreinte, &mot_de_passe))),
+        autre => autre,
+    }
 }
 
 /// Lit clients et opérations de la base centrale, relance le moteur de
