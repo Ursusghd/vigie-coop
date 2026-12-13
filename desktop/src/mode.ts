@@ -29,7 +29,9 @@ export function etatApplication(): EtatApplication {
 
 /** Les écrans d'exemple (données écrites dans le code) sont-ils permis ? */
 export function exemplesAutorises(): boolean {
-  return etat.donneesDemo;
+  // Le mode démonstration est retiré : les exemples écrits dans le code ne
+  // sont plus jamais montrés, quelle que soit la configuration.
+  return false;
 }
 
 // État « sans réseau », tenu à jour par la barre d'état (main.ts) à partir

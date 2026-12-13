@@ -56,7 +56,7 @@ import { seDeconnecter, sessionActive, synchroniserSession, type Role, type Sess
 import { surveillerInactivite, arreterSurveillance } from "./verrouillage";
 import logoUrl from "./assets/icon-source.svg";
 import { etatSources } from "./identity-api";
-import { changerHorsLigne, chargerEtatApplication, etatApplication, exemplesAutorises } from "./mode";
+import { changerHorsLigne, chargerEtatApplication } from "./mode";
 import { installerProtections } from "./erreurs";
 import { renderPoste } from "./views/poste";
 
@@ -89,7 +89,6 @@ const NAV_PAR_ROLE: Record<Role, NavItem[]> = {
     { path: "/journal", label: "Journal des actions" },
     { path: "/comptes", label: "Comptes" },
     { path: "/rapport-activite", label: "Rapport d'activité" },
-    { path: "/poste", label: "Poste : sauvegarde" },
   ],
 };
 
@@ -117,7 +116,6 @@ const NAV_CENTRALE: Record<Role, NavItem[]> = {
     { path: "/journal", label: "Journal des actions" },
     { path: "/comptes", label: "Comptes" },
     { path: "/rapport-activite", label: "Rapport d'activité" },
-    { path: "/poste", label: "Poste : sauvegarde" },
   ],
 };
 
@@ -199,7 +197,6 @@ function buildShell(session: Session): HTMLElement {
     <div class="shell shell--${session.role}">
       <div class="statusbar">
         <span class="statusbar__item statusbar__agence">VIGIE-Coop${session.agence ? ` · ${echapperHtml(session.agence)}` : ""}</span>
-        ${etatApplication().donneesDemo ? `<span class="statusbar__item statusbar__item--alerte" title="Comptes et données fictifs : ne pas utiliser avec de vraies données">Mode démonstration</span>` : ""}
         <span class="statusbar__spacer"></span>
         <span class="statusbar__item" id="statut-reseau"></span>
         <span class="statusbar__item" id="statut-listes"></span>
@@ -332,7 +329,7 @@ function renderNav({ role, centrale }: Session, activePath: string) {
   if (!navEl) return;
 
   navEl.innerHTML = (centrale ? NAV_CENTRALE : NAV_PAR_ROLE)[role]
-    .concat({ path: "/etat", label: "À propos / état" })
+    .concat(role === "superadmin" ? [] : [{ path: "/etat", label: "À propos / état" }])
     .filter(item => centrale || demoActive || !routesDemo.has(item.path))
     .map(
       (item) => `
@@ -442,8 +439,8 @@ function afficherAvertissement(texte: string) {
 async function bootstrap() {
   installerProtections();
   await chargerEtatApplication();
-  // Une seule lecture du mode (lib.rs, etat_application) pour tout l'écran.
-  demoActive = exemplesAutorises();
+  // Plus de mode démonstration : les écrans d'exemple ne sont jamais proposés.
+  demoActive = false;
   const session = await synchroniserSession();
   if (session) {
     afficherApplication(session);

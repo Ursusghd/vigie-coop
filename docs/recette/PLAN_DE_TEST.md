@@ -29,10 +29,9 @@ Les jeux de données se régénèrent à l'identique avec
 | # | Action | Résultat attendu |
 |---|---|---|
 | 1.1 | Installer le `.exe` (SmartScreen : « Exécuter quand même ») | VIGIE-Coop dans le menu Démarrer |
-| 1.2 | Lancer | Écran de connexion unique (pas de choix « local / central ») ; bandeau « Mode démonstration » si construction de démo |
-| 1.3 | Se connecter en superadmin, ouvrir **Poste : sauvegarde** | « Bases chiffrées (SQLCipher, AES-256) » |
+| 1.2 | Lancer | Écran de connexion unique (pas de choix « local / central »), aucun mode démonstration |
 | 1.4 | Fermer l'application, ouvrir `%APPDATA%\com.cif.vigiecoop\vigie-coop-profilage.sqlite` avec *DB Browser for SQLite* | **Refusé** : « file is not a database » (la base est chiffrée) |
-| 1.5 | Ouvrir **À propos / état** | Version, schéma, SQLite, API en écoute sur 4737, état de la liste ONU |
+| 1.5 | En `conformite.test`, ouvrir **À propos / état** | Version, schéma, SQLite, API en écoute sur 4737, état de la liste ONU |
 
 ## 2. Connexion, rôles, sessions
 
@@ -49,6 +48,9 @@ Les jeux de données se régénèrent à l'identique avec
 | 2.9 | Journal (superadmin) : retrouver les connexions, les refus, la fenêtre de session remplacée | Lignes présentes, chaînage vérifié |
 
 ## 3. Import core banking et moteurs
+
+Sans mode démonstration, les moteurs du poste démarrent **vides** : tout ce
+qui suit vient des fichiers de recette importés.
 
 Compte `conformite.test`, écran **Import données**.
 
@@ -78,6 +80,15 @@ Résultats attendus (vérifiés dans le moteur le 13/12/2026) :
 | 3.6 | Ouvrir l'alerte de RC-0002 | La phrase donne la période, la **médiane**, le **seuil** (Q3 + 3 × IQR), le **montant observé**, la **confiance** et le verdict d'un seuil fixe |
 | 3.7 | Importer `transactions_annulation.csv` (le dépôt de 500 000 d'AGBO est annulé par la caisse) | 1 opération retirée ; l'alerte de RC-0002 passe à **traitée**, motif « opération annulée par la Coopec » |
 | 3.8 | Écran **Performance du moteur** | Trois lignes : profilage seul, seuil fixe 500 000, combiné ; précision, rappel, F1 ; export CSV |
+
+### 3 bis. Import automatique depuis le core banking
+
+| # | Action | Résultat attendu |
+|---|---|---|
+| 3b.1 | Écran Import données : relever le **dossier de dépôt** | `…\com.cif.vigiecoop\Depot core banking` |
+| 3b.2 | Copier `comptes_recette.csv` dans `comptes\`, puis `transactions_recette.csv` dans `transactions\` | Sous 1 minute : fichiers déplacés dans `traites\`, lignes « réussi » dans l'écran, alertes dans Profilage |
+| 3b.3 | Déposer un fichier texte quelconque dans `transactions\` | Déplacé dans `rejetes\` avec un rapport `.txt` ; ligne ❌ à l'écran |
+| 3b.4 | (Avec l'informaticien) écrire `connecteur.json` vers une base de test, pilote `sqlite` ou `odbc` (voir `docs/IMPORT_CORE_BANKING.md`, fin) | Extraction toutes les N minutes, visible à l'écran et au journal ; une seconde extraction ne crée aucun doublon |
 
 ## 4. Rapprochement d'identités
 
@@ -242,8 +253,6 @@ curl.exe -H "x-vigie-token: faux" http://127.0.0.1:4737/api/v1/alertes
 |---|---|---|
 | 13.1 | Créer, suspendre, réactiver un compte | Effet immédiat ; un compte suspendu est refusé à sa prochaine action |
 | 13.2 | Rapport d'activité, export PDF | PDF dans `Exports\Rapports d'activité` |
-| 13.3 | **Poste : sauvegarde** → « Sauvegarder maintenant » | Dossier `Sauvegardes\<date>` avec les 7 bases (chiffrées) |
-| 13.4 | « Renouveler la clé », redémarrer l'application | Démarre normalement, données intactes, rotation au journal |
 
 ## 14. Tests automatisés (avant chaque envoi)
 

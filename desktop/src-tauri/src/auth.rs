@@ -172,6 +172,16 @@ impl AuthState {
         connection.execute_batch(SCHEMA).map_err(db_error)?;
         ajouter_colonnes_rattachement(&connection)?;
         admettre_superadmin(&connection)?;
+        if !donnees_demo {
+            // Comptes de démonstration d'une version précédente (mot de
+            // passe « demo ») : supprimés, ils ne doivent plus ouvrir de
+            // session sur un poste réel.
+            for (identifiant, _, _) in COMPTES_DEMO {
+                connection
+                    .execute("DELETE FROM comptes WHERE identifiant = ?1", params![identifiant])
+                    .map_err(db_error)?;
+            }
+        }
         if donnees_demo {
             for (identifiant, nom, role) in COMPTES_DEMO {
                 let existe: bool = connection

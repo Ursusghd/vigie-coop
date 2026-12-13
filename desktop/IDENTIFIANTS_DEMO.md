@@ -1,3 +1,8 @@
+> **Retiré le 14 décembre 2026.** Le mode démonstration n'existe plus : ces
+> comptes ne sont plus créés et sont supprimés au démarrage d'un poste qui
+> les avait. Ils ne reviennent qu'en développement, avec
+> `VIGIE_DONNEES_DEMO=1`. Utiliser les comptes de la base centrale.
+
 # Identifiants de démonstration
 
 ### VIGIE-Coop, comptes fictifs pour tester l'application

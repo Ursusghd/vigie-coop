@@ -177,12 +177,10 @@ function accueil(session: Session) {
   }
 }
 
-// Construction de production (VITE_PRODUCTION=1) : aucun mode démonstration.
-// Base centrale configurée : la démonstration n'est plus proposée, pour qu'un
-// agent ne confonde jamais exemples fictifs et vraies alertes.
-const PRODUCTION = import.meta.env.VITE_PRODUCTION === "1";
+// Mode démonstration retiré : la connexion se fait toujours par la base
+// centrale (une session de démonstration encore ouverte est fermée).
 function demoPermise(): boolean {
-  return !PRODUCTION && !configCentrale();
+  return false;
 }
 
 function ecranConnexion(message = "", mode: "central" | "demo" = demoPermise() ? "demo" : "central") {

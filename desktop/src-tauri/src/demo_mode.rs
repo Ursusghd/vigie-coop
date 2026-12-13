@@ -24,7 +24,11 @@ pub const CONSTRUCTION_PRODUCTION: bool = match option_env!("VIGIE_PRODUCTION") 
 /// espaces ignorés). Absente : la valeur de la construction (démo active,
 /// sauf installateur de production). Toute autre valeur : `true`.
 pub fn donnees_demo_actives() -> bool {
-    interpreter_avec_defaut(std::env::var(VARIABLE_DONNEES_DEMO).ok().as_deref(), !CONSTRUCTION_PRODUCTION)
+    // Mode démonstration retiré : aucune donnée ni aucun compte fictif par
+    // défaut. `VIGIE_DONNEES_DEMO=1` les réamorce seulement pour un essai
+    // de développement.
+    let _ = CONSTRUCTION_PRODUCTION;
+    matches!(std::env::var(VARIABLE_DONNEES_DEMO).ok().as_deref().map(normaliser).as_deref(), Some("1" | "true" | "oui"))
 }
 
 #[cfg(test)]
@@ -32,6 +36,7 @@ fn interpreter(valeur: Option<&str>) -> bool {
     interpreter_avec_defaut(valeur, true)
 }
 
+#[cfg(test)]
 fn interpreter_avec_defaut(valeur: Option<&str>, defaut: bool) -> bool {
     match valeur {
         None => defaut,

@@ -18,9 +18,11 @@ Version de test, données entièrement **fictives**. Durée : 5 minutes.
 
 ## 2. Se connecter
 
-Les deux comptes de démonstration (agent de conformité et front officer)
-sont communiqués avec ce fichier par l'équipe ; ils sont aussi listés dans
-`desktop/IDENTIFIANTS_DEMO.md` du dépôt.
+Le mode démonstration est retiré (14 décembre 2026) : il n'y a plus de
+comptes ni de données fictifs intégrés. Se connecter avec un compte
+personnel de la base centrale (mot de passe puis code à 6 chiffres), créé
+par le superadmin, puis importer les jeux de `docs/recette/donnees/`
+(voir `docs/recette/PLAN_DE_TEST.md`).
 
 ## 3. Parcours conseillé
 
