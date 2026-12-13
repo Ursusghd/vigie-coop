@@ -139,6 +139,9 @@ const MOIS_DEBUT_TEST: i64 = 19;
 const SEUIL_NETTOYAGE_TRAIN_MONTANT: f64 = 5_000_000.0;
 const MULTIPLICATEUR_IQR: f64 = 3.0;
 const HEURE_LIMITE_BANQUE: f64 = 18.0;
+/// Avant l'ouverture des guichets : une opération « au guichet » à 2 h du
+/// matin est aussi anormale qu'à 21 h.
+const HEURE_OUVERTURE_BANQUE: f64 = 7.0;
 /// Choix propre à ce portage (absent du prototype, qui s'en servait pour
 /// décider d'entraîner un modèle ML dédié) : en dessous de ce nombre de
 /// transactions en baseline, la fiabilité statistique de l'IQR est jugée
@@ -496,7 +499,8 @@ fn evaluer_transactions(transactions: &[TransactionLue], globale: &Baseline, his
         let depasse_montant = t.montant > seuil_m;
         let depasse_cumul = cumul_jour > seuil_c;
         let horaire_inhabituel =
-            t.canal == "guichet" && (t.heure_decimale() > HEURE_LIMITE_BANQUE || t.est_dimanche());
+            t.canal == "guichet"
+                && (t.heure_decimale() > HEURE_LIMITE_BANQUE || t.heure_decimale() < HEURE_OUVERTURE_BANQUE || t.est_dimanche());
 
         if !(depasse_montant || depasse_cumul || horaire_inhabituel) {
             continue;
@@ -1184,6 +1188,15 @@ impl ProfilageState {
         for id in retraits {
             retirees += tx.execute(
                 "UPDATE profil_transactions SET hors_profil = 1 WHERE id = ?1 AND hors_profil = 0",
+                [id],
+            ).map_err(db_error)?;
+            // L'opération n'a pas eu lieu : les alertes qu'elle portait sont
+            // closes, avec la raison, et ne réapparaissent pas.
+            tx.execute(
+                "UPDATE profil_alertes
+                    SET statut = 'traitee',
+                        motif = motif || ' (opération annulée par la Coopec : alerte close)'
+                  WHERE transaction_id = ?1 AND statut = 'ouverte'",
                 [id],
             ).map_err(db_error)?;
         }

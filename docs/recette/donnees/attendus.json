@@ -1,0 +1,11 @@
+{
+  "RC-0001": "aucune alerte comportementale (650 000 est habituel pour lui) ; une règle fixe à 500 000 alerterait à tort",
+  "RC-0002": "alerte comportementale : 500 000 contre une médiane d'environ 55 000",
+  "RC-0003": "seuil réglementaire de cumul (15 M) franchi par fractionnement",
+  "RC-0004": "seuil réglementaire espèces (20 M)",
+  "RC-0005": "horaire inhabituel (2 h 40)",
+  "RC-0006": "virement vers une juridiction de la liste GAFI",
+  "RC-0007": "montant très au-dessus du profil ; réseau collecteur (convergence puis sortie) dans l'analyse de la base centrale",
+  "RC-0013/RC-0014": "même personne (même NPI) : consolidation du solde",
+  "RC-0015": "homonyme : ne doit pas être fusionné sans décision humaine"
+}

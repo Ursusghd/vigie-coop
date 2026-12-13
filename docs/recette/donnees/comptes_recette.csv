@@ -1,0 +1,16 @@
+account_number;owner_identifier;owner_name;party_type;opened_at;status;city;profession;activity;monthly_income
+RC-0001;1979031401001;KOUDJO Firmin;personne physique;2025-01-10;actif;Cotonou;Commerçant;Vente de tissus au marché Dantokpa;600000
+RC-0002;1990061501002;AGBO Rosine;personne physique;2025-01-10;actif;Bohicon;Salariée agricole;Récolte et conditionnement;60000
+RC-0003;1984111201003;SOSSA Gédéon;personne physique;2025-01-10;actif;Porto-Novo;Transporteur;Location de véhicules;250000
+RC-0004;1975020801004;HOUNGBO Aristide;personne physique;2025-01-10;actif;Cotonou;Importateur;Pièces détachées;900000
+RC-0005;1993072201005;DOSSOU Mireille;personne physique;2025-01-10;actif;Abomey-Calavi;Coiffeuse;Salon de coiffure;120000
+RC-0006;1981100301006;AHOLOU Bertin;personne physique;2025-01-10;actif;Cotonou;Consultant;Conseil aux entreprises;400000
+RC-0007;1996041801007;ZINSOU Brice;personne physique;2025-01-10;actif;Cotonou;Étudiant;Sans activité déclarée;30000
+RC-0008;1998012001008;KPOVIESSI Léa;personne physique;2025-01-10;actif;Cotonou;Étudiante;Sans activité déclarée;25000
+RC-0009;1997050501009;TOSSOU Marcel;personne physique;2025-01-10;actif;Ouidah;Apprenti mécanicien;Garage;40000
+RC-0010;1999090901010;HOUESSOU Prisca;personne physique;2025-01-10;actif;Cotonou;Vendeuse;Vente de beignets;45000
+RC-0011;1995121201011;GBENOU Rodrigue;personne physique;2025-01-10;actif;Cotonou;Zémidjan;Moto-taxi;70000
+RC-0012;1994030301012;ADJAHO Carine;personne physique;2025-01-10;actif;Cotonou;Couturière;Atelier;80000
+RC-0013;1987080801013;ADJOVI Kossi Romaric;personne physique;2025-01-10;actif;Cotonou;Enseignant;Lycée public;180000
+RC-0014;1987080801013;ADJOVY Kossi;personne physique;2025-01-10;actif;Lokossa;Enseignant;Lycée public;180000
+RC-0015;1986020201015;ADJOVI Kossi;personne physique;2025-01-10;actif;Natitingou;Infirmier;Centre de santé;150000

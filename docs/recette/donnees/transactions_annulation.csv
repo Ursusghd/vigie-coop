@@ -1,0 +1,2 @@
+reference;source_account_number;destination_account_number;amount;currency;occurred_at;status;operation_type;channel;city;counterparty_country
+RC-OP-00422;RC-0002;RC-0002;500000;XOF;2026-12-02 11:00:00;reversed;depot;guichet;Bohicon;
