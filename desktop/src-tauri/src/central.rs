@@ -30,8 +30,26 @@ const DELAI_RESEAU: Duration = Duration::from_secs(12);
 const DUREE_ATTENTE_CODE: Duration = Duration::from_secs(5 * 60);
 
 pub const ERREUR_IDENTIFIANTS: &str = "Identifiant ou mot de passe incorrect";
-pub const ERREUR_RESEAU: &str =
-    "Base centrale injoignable. Vérifiez la connexion Internet, ou utilisez un compte local du poste.";
+pub const ERREUR_RESEAU: &str = "Base centrale non joignable pour le moment.";
+/// Session de connexion ouverte sans réseau (mot de passe vérifié sur le
+/// poste) : pas encore de jetons du serveur. Traité comme une absence de
+/// réseau par la copie locale (lib.rs).
+pub const SESSION_RESEAU_ABSENTE: &str = "Session de la base centrale terminée : reconnectez-vous";
+
+/// Fonctions qui ne font que lire : leur réponse est gardée sur le poste et
+/// servie sans réseau.
+pub const FONCTIONS_LECTURE: &[&str] = &[
+    "vigie_liste_clients",
+    "vigie_client",
+    "vigie_pieces",
+    "vigie_ppe_liste",
+    "vigie_ppe_listes",
+    "vigie_ppe_reglages",
+    "vigie_ppe_officiels",
+];
+/// Réglages qui agissent tout de suite sur la base commune (surveillance
+/// d'un pays, OpenSanctions) : jamais mis en file, « nécessite Internet ».
+pub const FONCTIONS_EN_LIGNE: &[&str] = &["vigie_ppe_surveiller_pays", "vigie_ppe_regler"];
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct ConfigCentrale {
@@ -530,7 +548,7 @@ impl CentralState {
             .lock()
             .map_err(|_| "Connexion indisponible".to_string())?
             .clone()
-            .ok_or_else(|| "Session de la base centrale terminée : reconnectez-vous".to_string())?;
+            .ok_or_else(|| SESSION_RESEAU_ABSENTE.to_string())?;
         if session.expire.saturating_duration_since(Instant::now()) > Duration::from_secs(60) {
             return Ok(session.jeton);
         }

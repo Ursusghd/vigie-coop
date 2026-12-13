@@ -41,6 +41,8 @@ use identity::{
     SignalModuleAval, WatchlistHealthView,
 };
 use journal::{EntreeJournal, JournalState, VerificationJournal};
+use cache_central::CacheCentral;
+use std::sync::Mutex;
 use watchlist_onu::ResultatImportOnu;
 use network::{
     CoreImportActor, CoreImportKind, CoreImportResult, NetworkGraph, NetworkPartySummary,
@@ -838,11 +840,91 @@ async fn valider_code_central(
     Ok(session)
 }
 
+/// État « sans réseau » du poste, lu par la barre d'état (`etat_hors_ligne`).
+#[derive(Default)]
+pub struct EtatHorsLigne {
+    pub hors_ligne: bool,
+    /// Heure de la copie servie en dernier, RFC 3339.
+    pub copie_du: Option<String>,
+    /// Actes refusés par le serveur à l'envoi, depuis le démarrage.
+    pub refuses: usize,
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct VueHorsLigne {
+    hors_ligne: bool,
+    copie_du: Option<String>,
+    en_attente: usize,
+    refuses: usize,
+}
+
+#[tauri::command]
+fn etat_hors_ligne(etat: State<'_, Mutex<EtatHorsLigne>>, cache: State<'_, CacheCentral>) -> Result<VueHorsLigne, String> {
+    let etat = etat.lock().map_err(|_| "État indisponible".to_string())?;
+    Ok(VueHorsLigne {
+        hors_ligne: etat.hors_ligne,
+        copie_du: etat.copie_du.clone(),
+        en_attente: cache.nombre_en_file().unwrap_or(0),
+        refuses: etat.refuses,
+    })
+}
+
+/// L'erreur vient-elle de l'absence de réseau (ou d'une session ouverte sans
+/// réseau, pas encore reprise) ? Seules celles-là sont couvertes par la copie
+/// locale ; un refus du serveur reste un refus.
+fn erreur_de_reseau(erreur: &str) -> bool {
+    erreur == central::ERREUR_RESEAU || erreur == central::SESSION_RESEAU_ABSENTE
+}
+
+const PAS_DE_COPIE: &str = "Pas encore de copie sur ce poste : nécessite Internet une première fois.";
+
+/// Lecture « réseau d'abord, copie ensuite ».
+async fn lire_avec_copie<F>(
+    cle: &str,
+    etat: &Mutex<EtatHorsLigne>,
+    cache: &CacheCentral,
+    lecture: F,
+) -> Result<serde_json::Value, String>
+where
+    F: std::future::Future<Output = Result<serde_json::Value, String>>,
+{
+    match lecture.await {
+        Ok(valeur) => {
+            let _ = cache.garder(cle, &valeur);
+            if let Ok(mut e) = etat.lock() {
+                e.hors_ligne = false;
+                e.copie_du = None;
+            }
+            Ok(valeur)
+        }
+        Err(erreur) if erreur_de_reseau(&erreur) => {
+            let copie = cache.copie(cle)?;
+            if let Ok(mut e) = etat.lock() {
+                e.hors_ligne = true;
+                if let Some((_, le)) = &copie {
+                    e.copie_du = Some(le.clone());
+                }
+            }
+            copie.map(|(valeur, _)| valeur).ok_or_else(|| PAS_DE_COPIE.to_string())
+        }
+        Err(erreur) => Err(erreur),
+    }
+}
+
+/// Clé de copie d'un appel de fonction : nom et paramètres (objet JSON, clés
+/// triées par serde_json).
+fn cle_fonction(fonction: &str, parametres: &serde_json::Value) -> String {
+    format!("fn:{fonction}:{parametres}")
+}
+
 /// Lecture d'une liste commune (alertes, dossiers).
 #[tauri::command]
 async fn central_lire(
     auth: State<'_, AuthState>,
     central: State<'_, CentralState>,
+    etat: State<'_, Mutex<EtatHorsLigne>>,
+    cache: State<'_, CacheCentral>,
     ressource: String,
     fond: bool,
 ) -> Result<serde_json::Value, String> {
@@ -852,22 +934,116 @@ async fn central_lire(
         auth.exiger_agent()?;
         exiger_session_centrale(&auth)?;
     }
-    central.lire(&ressource).await
+    lire_avec_copie(&format!("lire:{ressource}"), &etat, &cache, central.lire(&ressource)).await
+}
+
+/// Libellé lisible d'un acte mis en file.
+fn libelle_acte(fonction: &str, parametres: &serde_json::Value) -> String {
+    let texte = |cle: &str| parametres.get(cle).and_then(|v| v.as_str()).unwrap_or_default().to_string();
+    match fonction {
+        "vigie_agir" => format!("Disposition « {} »", texte("p_libelle")),
+        "vigie_ouvrir_alerte" => "Lecture d'une alerte".to_string(),
+        "vigie_enregistrer_dossier" => "Compléments d'un dossier".to_string(),
+        "vigie_transmettre_dossier" => "Transmission d'un dossier à la conformité".to_string(),
+        "vigie_decider_dossier" => format!("Décision sur un dossier ({})", texte("p_decision")),
+        "vigie_renouveler_piece" => "Renouvellement d'une pièce".to_string(),
+        "vigie_decider_ppe" => format!("Décision PPE ({})", texte("p_decision")),
+        autre => autre.to_string(),
+    }
+}
+
+/// L'écran montre tout de suite l'acte mis en file : la copie locale est
+/// corrigée comme le serveur le fera à l'envoi.
+fn appliquer_a_la_copie(cache: &CacheCentral, acteur: &auth::Acteur, fonction: &str, parametres: &serde_json::Value) {
+    let p = |cle: &str| parametres.get(cle).cloned().unwrap_or(serde_json::Value::Null);
+    let id_dossier = p("p_dossier");
+    let id_alerte = p("p_alerte");
+    let maintenant = chrono::Utc::now().to_rfc3339();
+    let pour_chaque = |cle: &str, id: &serde_json::Value, f: &dyn Fn(&mut serde_json::Map<String, serde_json::Value>)| {
+        let _ = cache.modifier_copie(cle, |liste| {
+            if let Some(liste) = liste.as_array_mut() {
+                for ligne in liste.iter_mut() {
+                    if ligne.get("id") == Some(id) {
+                        if let Some(objet) = ligne.as_object_mut() {
+                            f(objet);
+                        }
+                    }
+                }
+            }
+        });
+    };
+    match fonction {
+        "vigie_enregistrer_dossier" => pour_chaque("lire:dossiers", &id_dossier, &|d| {
+            if let Some(champs) = parametres.get("p_champs").and_then(|c| c.as_object()) {
+                for (k, v) in champs {
+                    d.insert(k.clone(), v.clone());
+                }
+            }
+            d.insert("modifie_par_nom".into(), acteur.nom.clone().into());
+        }),
+        "vigie_transmettre_dossier" => pour_chaque("lire:dossiers", &id_dossier, &|d| {
+            d.insert("statut".into(), "transmis".into());
+            d.insert("transmis_par_nom".into(), acteur.nom.clone().into());
+            d.insert("transmis_le".into(), maintenant.clone().into());
+        }),
+        "vigie_decider_dossier" => pour_chaque("lire:dossiers", &id_dossier, &|d| {
+            d.insert("statut".into(), p("p_decision"));
+            d.insert("decide_par_nom".into(), acteur.nom.clone().into());
+            d.insert("decide_le".into(), maintenant.clone().into());
+            d.insert("motif_renvoi".into(), p("p_motif"));
+        }),
+        "vigie_ouvrir_alerte" => pour_chaque("lire:alertes", &id_alerte, &|a| {
+            if a.get("lue_par_nom").is_none_or(|v| v.is_null()) {
+                a.insert("lue_par_nom".into(), acteur.nom.clone().into());
+                a.insert("lue_le".into(), maintenant.clone().into());
+            }
+        }),
+        "vigie_agir" => pour_chaque("lire:alertes", &id_alerte, &|a| {
+            let action = serde_json::json!({
+                "code": p("p_code"), "libelle": p("p_libelle"), "motif": p("p_motif"),
+                "auteur_nom": acteur.nom, "horodatage": maintenant, "enAttente": true
+            });
+            match a.get_mut("vigie_actions").and_then(|v| v.as_array_mut()) {
+                Some(actions) => actions.push(action),
+                None => {
+                    a.insert("vigie_actions".into(), serde_json::Value::Array(vec![action]));
+                }
+            }
+            if p("p_code") == "prendre_en_charge" {
+                a.insert("prise_en_charge_nom".into(), acteur.nom.clone().into());
+                a.insert("prise_en_charge_le".into(), maintenant.clone().into());
+            }
+        }),
+        _ => {}
+    }
 }
 
 /// Appel d'une des fonctions autorisées (central.rs, `FONCTIONS`). Le serveur
 /// revérifie le rôle et inscrit l'acte à son journal ; le poste en garde aussi
-/// la trace dans le sien.
+/// la trace dans le sien. Sans réseau : les lectures sont servies depuis la
+/// copie du poste, les écritures partent dans la file d'attente et seront
+/// envoyées dans l'ordre au retour du réseau (suivre_centrale).
 #[tauri::command]
 async fn central_appeler(
     auth: State<'_, AuthState>,
     central: State<'_, CentralState>,
     journal: State<'_, JournalState>,
+    etat: State<'_, Mutex<EtatHorsLigne>>,
+    cache: State<'_, CacheCentral>,
     fonction: String,
     parametres: serde_json::Value,
 ) -> Result<serde_json::Value, String> {
     auth.exiger_agent()?;
     let acteur = exiger_session_centrale(&auth)?;
+    if central::FONCTIONS_LECTURE.contains(&fonction.as_str()) {
+        let cle = cle_fonction(&fonction, &parametres);
+        let reponse = lire_avec_copie(&cle, &etat, &cache, central.appeler(&fonction, parametres.clone())).await?;
+        if fonction == "vigie_client" {
+            let objet = parametres.get("p_client").map(|v| v.to_string()).unwrap_or_default();
+            journal.tracer(&acteur, &fonction, &format!("base centrale:{objet}"), "")?;
+        }
+        return Ok(reponse);
+    }
     let objet = ["p_alerte", "p_dossier", "p_client", "p_piece", "p_ppe", "p_pays", "p_cle"]
         .iter()
         .find_map(|cle| parametres.get(cle))
@@ -879,9 +1055,29 @@ async fn central_appeler(
         .and_then(|v| v.as_str())
         .unwrap_or_default()
         .to_string();
-    let reponse = central.appeler(&fonction, parametres).await?;
-    journal.tracer(&acteur, &fonction, &format!("base centrale:{objet}"), &details)?;
-    Ok(reponse)
+    match central.appeler(&fonction, parametres.clone()).await {
+        Ok(reponse) => {
+            if let Ok(mut e) = etat.lock() {
+                e.hors_ligne = false;
+            }
+            journal.tracer(&acteur, &fonction, &format!("base centrale:{objet}"), &details)?;
+            Ok(reponse)
+        }
+        Err(erreur) if erreur_de_reseau(&erreur) => {
+            if central::FONCTIONS_EN_LIGNE.contains(&fonction.as_str()) {
+                return Err("Ce réglage nécessite Internet.".to_string());
+            }
+            if let Ok(mut e) = etat.lock() {
+                e.hors_ligne = true;
+            }
+            let libelle = libelle_acte(&fonction, &parametres);
+            cache.mettre_en_file(&acteur.identifiant, &fonction, &parametres, &libelle)?;
+            appliquer_a_la_copie(&cache, &acteur, &fonction, &parametres);
+            journal.tracer(&acteur, "acte_en_attente", &format!("base centrale:{objet}"), &format!("{libelle} {details}"))?;
+            Ok(serde_json::Value::Null)
+        }
+        Err(erreur) => Err(erreur),
+    }
 }
 
 /// Journal commun à tous les téléphones et postes, par pages. Le serveur
@@ -992,11 +1188,17 @@ async fn central_synchroniser(
 async fn central_reseau(
     auth: State<'_, AuthState>,
     central: State<'_, CentralState>,
+    etat: State<'_, Mutex<EtatHorsLigne>>,
+    cache: State<'_, CacheCentral>,
     compte: String,
-) -> Result<Option<reseaux::ReseauDetecte>, String> {
+) -> Result<serde_json::Value, String> {
     exiger_session_centrale(&auth)?;
     auth.exiger_conformite()?;
-    synchro_centrale::reseau(&central, &compte).await
+    let lecture = async {
+        let reseau = synchro_centrale::reseau(&central, &compte).await?;
+        serde_json::to_value(reseau).map_err(|e| e.to_string())
+    };
+    lire_avec_copie(&format!("reseau:{compte}"), &etat, &cache, lecture).await
 }
 
 // --- Suivi de la base centrale : reprise automatique au retour du réseau -------
@@ -1376,6 +1578,7 @@ pub fn run() {
             let cache_central = cache_central::CacheCentral::open(&app_data_dir.join("vigie-coop-central-cache.sqlite"))
                 .map_err(|error| format!("Copie locale de la base centrale impossible : {error}"))?;
             app.manage(cache_central);
+            app.manage(Mutex::new(EtatHorsLigne::default()));
             let config_centrale = ConfigCentrale::charger(&app_data_dir);
             if let Some(config) = &config_centrale {
                 eprintln!("Connexion par la base centrale disponible : {}", config.url);
@@ -1495,6 +1698,7 @@ pub fn run() {
             deverrouiller_session,
             comptes_existent,
             etat_application,
+            etat_hors_ligne,
             etat_api,
             sauvegarder_bases,
             renouveler_cle_bases,
