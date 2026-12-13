@@ -65,6 +65,7 @@ use tower_http::cors::{AllowOrigin, CorsLayer};
 // Lecture seule : les décisions sur une correspondance de sanction restent
 // des commandes Tauri, prises depuis le desktop.
 
+pub static EN_ECOUTE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 pub const PORT: u16 = 4737;
 const NOM_FICHIER_JETON: &str = "api-token.txt";
 const EN_TETE_JETON: &str = "x-vigie-token";
@@ -209,7 +210,7 @@ fn jeton_appairage(chemin: &Path) -> Result<String, String> {
 /// `true` si `VIGIE_API_RESEAU` vaut "1", "true" ou "oui" (casse et espaces
 /// ignorés, comme `VIGIE_DONNEES_DEMO`). Absente ou toute autre valeur :
 /// boucle locale seulement.
-fn exposition_reseau_demandee(valeur: Option<&str>) -> bool {
+pub(crate) fn exposition_reseau_demandee(valeur: Option<&str>) -> bool {
     crate::demo_mode::est_affirmatif(valeur)
 }
 
@@ -304,9 +305,12 @@ pub async fn demarrer(
         );
     }
 
-    axum::serve(ecouteur, app)
+    EN_ECOUTE.store(true, std::sync::atomic::Ordering::Relaxed);
+    let resultat = axum::serve(ecouteur, app)
         .await
-        .map_err(|erreur| format!("serveur arrêté : {erreur}"))
+        .map_err(|erreur| format!("serveur arrêté : {erreur}"));
+    EN_ECOUTE.store(false, std::sync::atomic::Ordering::Relaxed);
+    resultat
 }
 
 async fn sante() -> impl IntoResponse {

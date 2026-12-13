@@ -1,3 +1,4 @@
+import { invoke } from "@tauri-apps/api/core";
 import {
   deciderRapprochement,
   detecterRapprochements,
@@ -120,6 +121,12 @@ export function renderRapprochements(container: HTMLElement) {
       <span></span>
       <div><button class="btn btn--sm" id="basculer-recherche">${panneauRechercheOuvert ? "Fermer la recherche" : "Faire une recherche"}</button></div>
     </div>
+    ${!chargement && !panneauRechercheOuvert ? rapprochements.filter(r=>r.decision==="fusion").map(r=>
+      `<form class="surface annulation" data-id="${echapper(r.id)}"><div class="surface__body">
+      <strong>Fusion confirmée · ${echapper(r.nomCompletA)} / ${echapper(r.nomCompletB)}</strong>
+      <label class="field">Motif de l’annulation<input class="login__input" name="motif" maxlength="500" required></label>
+      <button class="btn btn--sm" type="submit">Annuler ce lien et réexaminer</button>
+      <small>Les autres liens confirmés restent actifs.</small><p role="status"></p></div></form>`).join("") : ""}
     <div id="liste-rapprochements">
       ${
         panneauRechercheOuvert
@@ -134,6 +141,20 @@ export function renderRapprochements(container: HTMLElement) {
       }
     </div>`;
 
+    container.querySelectorAll<HTMLFormElement>(".annulation").forEach(form => {
+      form.onsubmit = async ev => {
+        ev.preventDefault();
+        const bouton = form.querySelector("button")!;
+        const motif = String(new FormData(form).get("motif") ?? "").trim();
+        if (!motif || bouton.disabled) return;
+        bouton.disabled = true;
+        form.querySelector("p")!.textContent = "Recalcul des profils…";
+        try {
+          await invoke("annuler_fusion",{id:form.dataset.id,motif});
+          await charger(false);
+        } catch (x) { form.querySelector("p")!.textContent = String(x); bouton.disabled=false; }
+      };
+    });
     container.querySelector("#reessayer")?.addEventListener("click", () => void charger());
     container.querySelector("#basculer-recherche")?.addEventListener("click", () => {
       panneauRechercheOuvert = !panneauRechercheOuvert;

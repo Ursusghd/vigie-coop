@@ -1,3 +1,4 @@
+import { oublierInstruction } from "./views/central/instruction";
 import { verifierSession } from "./central-api";
 // Sous-ensembles latin uniquement (langue de l'interface : français).
 // Les autres alphabets embarqués par défaut (cyrillique, grec, vietnamien...)
@@ -40,6 +41,8 @@ import { renderRapprochements } from "./views/conformite/rapprochements";
 import { renderRapports } from "./views/conformite/rapports";
 import { renderJournal } from "./views/conformite/journal";
 import { renderImports } from "./views/conformite/imports";
+import { renderPerformance } from "./views/conformite/performance";
+import { renderEtat, statutOnu } from "./views/etat";
 import { renderProfilage } from "./views/conformite/profilage";
 import { renderRegles } from "./views/conformite/regles";
 import { renderCatalogue } from "./views/conformite/catalogue";
@@ -62,18 +65,19 @@ interface NavItem {
 
 const NAV_PAR_ROLE: Record<Role, NavItem[]> = {
   front: [
-    { path: "/front/tableau-bord", label: "Tableau de bord" },
-    { path: "/front/membres", label: "Nouveaux membres", badge: () => dossiers.filter((d) => d.statut === "a_completer").length },
-    { path: "/front/historique", label: "Mes dossiers transmis" },
+    { path: "/front/tableau-bord", label: "Accueil · démo" },
+    { path: "/front/membres", label: "Nouveaux membres · démo", badge: () => dossiers.filter((d) => d.statut === "a_completer").length },
+    { path: "/front/historique", label: "Mes dossiers transmis · démo" },
   ],
   conformite: [
     { path: "/conformite/tableau-bord", label: "Tableau de bord" },
-    { path: "/alertes", label: "Alertes", badge: () => alertes.filter((a) => !a.luePar).length },
-    { path: "/validation", label: "Validation", badge: () => dossiers.filter((d) => d.statut === "en_attente_validation").length },
-    { path: "/clients", label: "Clients" },
+    { path: "/alertes", label: "Alertes · démo", badge: () => alertes.filter((a) => !a.luePar).length },
+    { path: "/validation", label: "Validation · démo", badge: () => dossiers.filter((d) => d.statut === "en_attente_validation").length },
+    { path: "/clients", label: "Clients · démo" },
     { path: "/sanctions", label: "Listes" },
     { path: "/rapprochements", label: "Rapprochements" },
     { path: "/profilage", label: "Profilage" },
+    { path: "/performance", label: "Performance du moteur" },
     { path: "/regles", label: "Règles Coopec" },
     { path: "/imports", label: "Import données" },
     { path: "/rapports", label: "Rapports" },
@@ -101,6 +105,7 @@ const NAV_CENTRALE: Record<Role, NavItem[]> = {
     { path: "/ppe", label: "PPE" },
     { path: "/rapprochements", label: "Rapprochements" },
     { path: "/profilage", label: "Profilage" },
+    { path: "/performance", label: "Performance du moteur" },
     { path: "/regles", label: "Règles Coopec" },
     { path: "/imports", label: "Import données" },
   ],
@@ -128,6 +133,7 @@ function echapperHtml(texte: string): string {
 }
 
 function afficherLogin(avis = "") {
+  oublierInstruction();
   const app = document.getElementById("app")!;
   app.innerHTML = `<div id="login-root"></div>`;
   void renderLogin(app.querySelector("#login-root")!, (session) => {
@@ -272,25 +278,33 @@ async function majBarreEtat(racine: HTMLElement) {
 
   const listes = racine.querySelector("#statut-listes");
   if (!listes) return;
-  try {
-    const sources = await etatSources();
-    const perimees = sources.filter((source) => !source.fraiche);
-    const ageMax = Math.ceil(Math.max(0, ...sources.map((source) => source.ageHeures ?? 24)));
-    listes.innerHTML = perimees.length > 0
-      ? `<span class="statusbar__dot statusbar__dot--warn"></span> ${perimees.length} source${perimees.length > 1 ? "s" : ""} à actualiser`
-      : `Listes réglementaires : à jour (${ageMax} h)`;
-    listes.classList.toggle("statusbar__item--alerte", perimees.length > 0);
-  } catch {
-    listes.innerHTML = `<span class="statusbar__dot statusbar__dot--warn"></span> État des listes indisponible`;
-    listes.classList.add("statusbar__item--alerte");
-  }
+  const actualiser = async () => {
+    try {
+      const sources = await etatSources();
+      const onu = statutOnu(sources);
+      listes.textContent = onu.texte;
+      listes.classList.toggle("statusbar__item--alerte", onu.alerte);
+    } catch {
+      listes.innerHTML = `<span class="statusbar__dot statusbar__dot--warn"></span> État des listes indisponible`;
+      listes.classList.add("statusbar__item--alerte");
+    }
+    if (listes.isConnected) window.setTimeout(actualiser, 60000);
+  };
+  await actualiser();
 }
+
+let demoActive = false;
+const routesDemo = new Set(["/alertes", "/alerte", "/clients", "/client", "/validation", "/validation/dossier",
+  "/front/tableau-bord", "/front/membre", "/front/membres", "/front/historique", "/declaration",
+  "/fiche-analyse", "/declaration-centif", "/assistant"]);
 
 function renderNav({ role, centrale }: Session, activePath: string) {
   const navEl = document.getElementById("nav");
   if (!navEl) return;
 
   navEl.innerHTML = (centrale ? NAV_CENTRALE : NAV_PAR_ROLE)[role]
+    .concat({ path: "/etat", label: "À propos / état" })
+    .filter(item => centrale || demoActive || !routesDemo.has(item.path))
     .map(
       (item) => `
     <button class="sidebar__link${estNavigationActive(item.path, activePath) ? " is-active" : ""}" data-path="${item.path}">
@@ -314,6 +328,7 @@ function estNavigationActive(itemPath: string, activePath: string): boolean {
 }
 
 function afficherApplication(session: Session) {
+  oublierInstruction();
   buildShell(session);
 
   // Routes agent de conformité
@@ -330,6 +345,8 @@ function afficherApplication(session: Session) {
   registerRoute("/sanctions", renderSanctions);
   registerRoute("/rapprochements", renderRapprochements);
   registerRoute("/imports", renderImports);
+  registerRoute("/etat", renderEtat);
+  registerRoute("/performance", renderPerformance);
   registerRoute("/profilage", renderProfilage);
   registerRoute("/regles", renderRegles);
   registerRoute("/catalogue", renderCatalogue);
@@ -362,10 +379,18 @@ function afficherApplication(session: Session) {
     registerRoute("/rapport-activite", renderRapportActivite);
   }
 
+  if (!session.centrale && !demoActive) {
+    for (const route of routesDemo) {
+      registerRoute(route, (conteneur) => {
+        conteneur.innerHTML = '<div class="empty">Ce parcours nécessite un compte de la base centrale. Les exemples locaux sont désactivés.</div>';
+      });
+    }
+  }
+
   onRouteChange((path) => renderNav(session, path));
 
   const content = document.getElementById("content")!;
-  navigate(ACCUEIL_PAR_ROLE[session.role]);
+  navigate(!session.centrale && session.role === "superadmin" ? "/comptes" : ACCUEIL_PAR_ROLE[session.role]);
   startRouter(content);
   surveillerInactivite();
   if (session.avertissement) afficherAvertissement(session.avertissement);
@@ -384,6 +409,7 @@ function afficherAvertissement(texte: string) {
 }
 
 async function bootstrap() {
+  demoActive = await invoke<boolean>("donnees_demo_actives").catch(() => false);
   const session = await synchroniserSession();
   if (session) {
     afficherApplication(session);

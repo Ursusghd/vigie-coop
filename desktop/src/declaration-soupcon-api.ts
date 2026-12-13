@@ -1,4 +1,4 @@
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "./operation";
 
 // Déclaration de Soupçon — reproduit le formulaire officiel CENTIF-BENIN
 // (article 79 de la loi n°2018-17 du 25 juillet 2018). Proposée en projet

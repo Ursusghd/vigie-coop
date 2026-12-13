@@ -89,6 +89,11 @@ function renderResult(result: CoreImportResult): string {
       <div><span>Nouvelles alertes de règles locales</span><strong>${result.alertesReglesLocales}</strong></div>
     </div>
     ${
+      result.profilageTransactionsRetirees > 0
+        ? `<div class="screening-note">Opérations précédemment importées retirées des calculs : ${result.profilageTransactionsRetirees}. Profils recalculés. Les alertes antérieures sont conservées et restent à examiner.</div>`
+        : ""
+    }
+    ${
       result.errors.length === 0
         ? `<div class="feedback-bar">Import terminé sans erreur bloquante.</div>`
         : listeErreurs(result.errors, result.rejectedRows)
@@ -345,7 +350,9 @@ export function renderImports(container: HTMLElement) {
     );
     container.querySelector("#confirmer-import")?.addEventListener("click", () =>
       etape("Import en cours…", async () => {
-        const resultat = await importerFichierCore(p.kind, p.fichier, p.choix);
+        const resultat = await importerFichierCore(p.kind, p.fichier, p.choix, texte => {
+          if (preparation === p && p.occupe) { p.occupe = texte; repeindre(); }
+        });
         memoriserChoix(p);
         states[p.kind] = renderResult(resultat);
         preparation = null;

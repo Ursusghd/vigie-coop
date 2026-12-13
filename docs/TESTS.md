@@ -17,7 +17,7 @@ exécutables sur le dépôt tel que livré, résultat reproduit en revue ».
 - Node.js 22 (Vite 8 du desktop exige au minimum Node 20.19 / 22.12) et npm ;
 - aucune base de données externe : les tests utilisent SQLite embarqué
   (`rusqlite` en mode `bundled`), en mémoire ;
-- aucun accès réseau ni Ollama n'est nécessaire pour les tests (voir §3).
+- aucun accès réseau requis pour les tests unitaires.
 
 ### Linux (Debian/Ubuntu)
 
@@ -90,13 +90,10 @@ asynchrone.
 | `network.rs` | 5 | Graphe relationnel : familles de relations d'une personne physique, représentants d'une personne morale, motifs transactionnels avec preuves, profondeur de parcours, couverture de tous les codes de relation |
 | `ppe.rs` | 5 | Détection PPE (ministre et DG qualifié reconnus, DG d'entreprise privée rejeté), propagation familiale (père, enfant, fratrie), approbation exigeant l'origine du patrimoine, signal aval toujours « surveillance », jamais bloquant |
 | `catalogue.rs` | 5 | Cohérence du catalogue de détection : codes uniques, fondement légal réservé aux obligations, scénarios ne référençant que des règles existantes, justification des règles écartées, présence du scénario « réseau sanctionné » |
-| `assistant/mod.rs` | 5 | Assistant IA : contrôle des rôles (conformité seule), sérialisation du modèle de repli, compatibilité d'une config sans champ `fallback`, alias `latest` des noms de modèles |
 | `fiche_analyse.rs` | 4 | PDF de fiche d'analyse réellement écrit (en-tête `%PDF-`), retour à la ligne sans perte de mots, refus d'export pour un acteur hors conformité, génération d'un exemplaire de démonstration |
-| `assistant/tools.rs` | 3 | Planification des outils de l'assistant : outils pertinents pour expliquer une alerte, relance qui réutilise les outils et change la période, recommandations sans prise de décision |
 | `watchlist_onu.rs` | 3 | Parseur XML de la liste ONU (sur un extrait en dur) : personnes et entités, intervalle de naissance et motif absent, rejet d'un fichier non-ONU |
 | `declaration_soupcon.rs` | 3 | PDF de déclaration de soupçon réellement écrit, présence des 18 indices du formulaire papier, génération d'un exemplaire de démonstration |
 | `schema_version.rs` | 2 | Garde-fou de version de schéma : version 0 sur base neuve, relecture de la version écrite |
-| `assistant/ollama.rs` | 1 | Seules les URL Ollama en boucle locale sont acceptées (validation de chaîne, aucun appel réseau) |
 | `reports.rs` | 1 | PDF de rapport réellement écrit (en-tête `%PDF-`) |
 | **Total** | **75** | |
 
@@ -125,29 +122,27 @@ foi ; le README est à corriger.
   embarquées à la compilation (`include_bytes!`) : aucune dépendance aux
   polices du système.
 
-### Réseau et Ollama
+### Réseau
 
-Aucun test n'appelle le réseau ni Ollama. Le test d'`ollama.rs` ne valide que
-la forme d'une URL ; la liste ONU utilisée par `identity.rs` est embarquée
-(`assets/liste-onu-consolidee.xml`) et non téléchargée.
+Les tests du parseur ONU utilisent des données embarquées.
 
-## 3. Ce qui n'est PAS testé
+## 3. Couverture complémentaire et limites
 
-- **Frontend (desktop et mobile) : aucun test TypeScript.** Ni test
-  unitaire, ni test de composant, ni test de bout en bout. La CI se limite à
-  `tsc --noEmit` (vérification de types), ce qui détecte les erreurs de typage
-  mais aucune erreur de comportement.
+Après installation des dépendances npm des deux applications, lancer depuis la racine :
+
+```bash
+node --test desktop/tests/*.test.cjs mobile/tests/*.test.cjs
+python3 scripts/test-profilage-sql.py -v
+```
+
+Les tests couvrent le tableau de bord, le rapport, la reprise des dossiers mobiles et les soldes par devise avec des services simulés. Les tests SQLite exercent les requêtes de retrait en mémoire. Les essais sur le poste installé et le téléphone restent nécessaires. Voir [la recette métier](../RECETTE_METIER.md).
+
 - **API HTTP** (serveur `axum` exposé à la PWA mobile) : aucune route n'est
   testée (ni statut, ni format de réponse, ni CORS, ni authentification).
 - **Commandes Tauri** (`#[tauri::command]`) : non testées en tant que telles ;
   seule la logique métier sous-jacente l'est, module par module.
-- **Intégration import → profilage** : aucun test n'enchaîne l'import d'un
-  fichier réel (CSV/Excel via `csv`/`calamine`) puis le profilage et la
-  levée d'alertes. Chaque étape est testée isolément sur des données
-  construites dans le test.
-- **Assistant IA en conditions réelles** : aucune réponse d'Ollama n'est
-  simulée ni testée ; seules la planification des outils et la configuration
-  le sont.
+- **Intégration import → profilage** : les tests Rust de `passerelle_profilage.rs` couvrent notamment le lot MEDJI, le rejeu et les annulations. Vérifier séparément les effets du parcours complet sur la base réseau et le journal.
+- Vérifier la consultation de l’aide et sa trace sur le poste installé.
 - **Téléchargement de la liste ONU** depuis `scsanctions.un.org` : non testé
   (seul le parseur l'est).
 - **Contenu visuel des PDF** : seul l'en-tête `%PDF-` est vérifié.

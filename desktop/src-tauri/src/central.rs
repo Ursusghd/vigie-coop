@@ -143,6 +143,7 @@ const FONCTIONS: &[&str] = &[
     "vigie_liste_clients",
     "vigie_client",
     "vigie_decider_dossier",
+    "vigie_saisir_dossier",
     "vigie_enregistrer_dossier",
     "vigie_transmettre_dossier",
     "vigie_pieces",

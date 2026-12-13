@@ -11,12 +11,17 @@ import { listerJournal, verifierJournal, type EntreeJournal, type VerificationJo
 //     empreintes.
 
 export const LIBELLES: Record<string, string> = {
+  export_mesure: "Export de la performance du moteur",
+  consultation_aide: "Consultation de l’aide locale",
+  demande_annulation_fusion: "Demande d’annulation du rapprochement",
+  annulation_fusion: "Rapprochement annulé",
   connexion: "Connexion",
   connexion_refusee: "Connexion refusée",
   deconnexion: "Déconnexion",
   verrouillage: "Verrouillage",
   deverrouillage: "Déverrouillage",
   deverrouillage_refuse: "Déverrouillage refusé",
+  creation_agent_local: "Création d’un agent local",
   creation_premier_compte: "Création du premier compte",
   lecture_alerte: "Accusé de lecture",
   consultation_profil: "Consultation d'un profil",

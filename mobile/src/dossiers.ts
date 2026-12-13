@@ -11,7 +11,7 @@
 // client fait l'objet d'un soupçon. C'est le serveur qui l'impose (règles
 // d'accès de central/schema.sql), pas seulement cet écran.
 
-import { mettreEnAttente, nombreEnAttente } from "./attente";
+import { conflitDossier, retirerConflit, dossierEnAttente, mettreEnAttente, nombreEnAttente } from "./attente";
 import type { Session } from "./auth";
 import {
   chargerDossier,
@@ -20,7 +20,6 @@ import {
   deciderDossier,
   enregistrerDossier,
   ErreurCentrale,
-  transmettreDossier,
   type ComplementsDossier,
   type Dossier,
   type StatutDossier,
@@ -76,7 +75,7 @@ function carte(d: Dossier, pourConformite: boolean): string {
       <div class="carte__bas">
         <span>${echapper(d.reference)} · ${echapper(d.agence)}</span>
       </div>
-      <div class="carte__bas"><span>${resume(d, pourConformite)}</span></div>
+      <div class="carte__bas"><span>${!pourConformite && conflitDossier(d.id) ? "⚠ Saisie locale à comparer" : resume(d, pourConformite)}</span></div>
     </button>`;
 }
 
@@ -112,7 +111,7 @@ export function ecranDossiers({ session, sortie }: OptionsListe) {
         </div>
         <div class="corps">
           <div class="compteur">${echapper(statut)}</div>
-          ${nombreEnAttente() ? `<div class="info">${nombreEnAttente()} enregistrement(s) fait(s) sans réseau, en attente d'envoi : ils partiront tout seuls au retour du réseau.</div>` : ""}
+          ${nombreEnAttente() ? `<div class="info">${nombreEnAttente()} action(s) en attente. Les saisies refusées restent à comparer dans leur dossier.</div>` : ""}
           ${erreur ? `<div class="erreur">${echapper(erreur)}</div>` : ""}
           ${
             dossiers === null
@@ -140,7 +139,7 @@ export function ecranDossiers({ session, sortie }: OptionsListe) {
     try {
       const dossiers = await chargerDossiers();
       if (!estEcranCourant(numero)) return;
-      const s = JSON.stringify(dossiers);
+      const s = JSON.stringify([dossiers, nombreEnAttente(), dossiers.filter(d=>conflitDossier(d.id)).map(d=>d.id)]);
       dernier = dossiers;
       if (s === signature) return;
       signature = s;
@@ -311,6 +310,9 @@ function ecranDossier(options: OptionsListe, id: string, message = "") {
   app.querySelector("#retour")!.addEventListener("click", retour);
 
   const dessiner = (d: Dossier, info: string, erreur = "") => {
+    const conflit = session.role === "front" && conflitDossier(d.id);
+    const differences = conflit ? Object.entries(conflit.parametres.p_champs ?? {}).filter(([k,v]) =>
+      k in d && d[k as keyof Dossier] !== v) : [];
     const modifiable = session.role === "front" && (d.statut === "a_completer" || d.statut === "renvoye");
     const aDecider = session.role === "conformite" && d.statut === "transmis";
     app.innerHTML = `
@@ -324,6 +326,9 @@ function ecranDossier(options: OptionsListe, id: string, message = "") {
           ${erreur ? `<div class="erreur">${echapper(erreur)}</div>` : ""}
           ${d.statut === "renvoye" && modifiable ? `<div class="erreur">Renvoyé par ${echapper(d.decide_par_nom)} : ${echapper(d.motif_renvoi)}</div>` : ""}
           ${blocIdentite(d)}
+          ${conflit ? `<div class="erreur">Saisie locale refusée. Le formulaire affiche la version centrale. Reportez les valeurs à garder puis retirez la copie avant de sauvegarder.
+            ${differences.map(([k,v])=>`<p><strong>${echapper(k.replace(/_/g," "))}</strong> · téléphone ${echapper(String(v??"—"))} · centrale ${echapper(String(d[k as keyof Dossier]??"—"))}</p>`).join("") || "<p>Valeurs identiques.</p>"}
+            <button class="btn" id="ecarter-copie">Retirer la copie locale</button></div>` : ""}
           ${
             modifiable
               ? `${formulaire(d)}
@@ -361,12 +366,25 @@ function ecranDossier(options: OptionsListe, id: string, message = "") {
     const occupe = (b: boolean) => app.querySelectorAll<HTMLButtonElement>(".btn").forEach((x) => (x.disabled = b));
     // Recharge depuis le serveur : c'est lui qui dit ce qui manque encore.
     const recharger = async (texteInfo: string) => {
-      const frais = await chargerDossier(d.id);
+      let frais;
+      try {
+        frais = await chargerDossier(d.id);
+      } catch {
+        if (!estEcranCourant(numero)) return;
+        app.innerHTML = `<div class="corps"><p>${echapper(texteInfo)}</p>
+          <p>Confirmation reçue, mais relecture impossible. Ne répétez pas cette action.</p>
+          <button class="btn" id="liste">Revenir aux dossiers</button></div>`;
+        app.querySelector("#liste")!.addEventListener("click", retour);
+        return;
+      }
       if (!estEcranCourant(numero)) return;
       if (frais) dessiner(frais, texteInfo);
       else retour();
     };
+    let enCours = false;
     const tenter = async (tache: () => Promise<void>, saisie?: ComplementsDossier) => {
+      if (enCours) return;
+      enCours = true;
       occupe(true);
       try {
         await tache();
@@ -378,6 +396,12 @@ function ecranDossier(options: OptionsListe, id: string, message = "") {
       }
     };
 
+    app.querySelector("#ecarter-copie")?.addEventListener("click", ev => {
+      if (confirm("Retirer définitivement la copie locale ? Les champs à l’écran restent inchangés.")) {
+        if (retirerConflit(d.id)) (ev.currentTarget as HTMLElement).parentElement?.remove();
+        else alert("Stockage indisponible.");
+      }
+    });
     if (modifiable) {
       app.querySelector<HTMLInputElement>("#sans_mandataire")!.addEventListener("change", (e) => {
         app.querySelector<HTMLElement>("#zone-mandataire")!.hidden = (e.target as HTMLInputElement).checked;
@@ -394,15 +418,20 @@ function ecranDossier(options: OptionsListe, id: string, message = "") {
           return;
         }
         void tenter(async () => {
+          if (dossierEnAttente(d.id)) throw new Error("Une saisie attend déjà pour ce dossier. Vérifiez son envoi avant toute nouvelle modification.");
+          const parametres = {p_dossier:d.id, p_version:d.modifie_le, p_decision:d.decide_le, p_champs:saisie, p_transmettre:transmettre};
           try {
-            await enregistrerDossier(d.id, saisie);
+            await enregistrerDossier(parametres);
           } catch (e) {
             if (!(e instanceof ErreurCentrale && e.nature === "reseau")) throw e;
             // Pas de réseau : la saisie attend sur le téléphone et partira
             // seule au retour du réseau (attente.ts).
             const ref = `Dossier ${d.reference}`;
-            mettreEnAttente({ fonction: "vigie_enregistrer_dossier", parametres: { p_dossier: d.id, p_champs: saisie }, libelle: ref });
-            if (transmettre) mettreEnAttente({ fonction: "vigie_transmettre_dossier", parametres: { p_dossier: d.id }, libelle: `${ref} (transmission)` });
+            const gardee = mettreEnAttente(
+              { fonction: "vigie_saisir_dossier", parametres, libelle: ref }, undefined,
+              session.identifiant,
+            );
+            if (!gardee) throw new Error("Saisie non sauvegardée. Vérifiez la session et l’espace disponible avant de quitter cet écran.");
             if (!estEcranCourant(numero)) return;
             dessiner({ ...d, ...saisie }, transmettre
               ? "Pas de réseau : la saisie et la transmission sont gardées sur ce téléphone. Elles partiront toutes seules dès le retour du réseau."
@@ -410,7 +439,6 @@ function ecranDossier(options: OptionsListe, id: string, message = "") {
             return;
           }
           if (transmettre) {
-            await transmettreDossier(d.id);
             await recharger("Dossier transmis à la conformité. Il n'est plus modifiable.");
           } else {
             await recharger("Enregistré.");

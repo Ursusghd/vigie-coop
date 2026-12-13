@@ -830,6 +830,24 @@ impl IdentityState {
         importer_liste_onu_inner(&mut connection, &liste)
     }
 
+    pub fn charger_onu_recente(&self, xml: &str) -> Result<String, String> {
+        let liste = crate::watchlist_onu::analyser(xml)?;
+        let date = chrono::NaiveDate::parse_from_str(liste.version.trim_start_matches("ONU-"), "%Y-%m-%d")
+            .map_err(|_| "Date ONU invalide")?;
+        if date > chrono::Utc::now().date_naive() || liste.entrees.is_empty() {
+            return Err("Liste ONU invalide".into());
+        }
+        let mut connexion = self.connection.lock().map_err(lock_error)?;
+        let sources = watchlist_health_inner(&connexion)?;
+        if let Some(source) = sources.iter().find(|s| s.source == crate::watchlist_onu::SOURCE_ONU) {
+            if liste.version < source.version_liste || (liste.entrees.len() as i64) < source.nb_entrees / 2 {
+                return Err("Liste ancienne ou incomplète, dernière version conservée".into());
+            }
+        }
+        importer_liste_onu_inner(&mut connexion, &liste)?;
+        Ok(liste.version)
+    }
+
     pub fn watchlist_health(&self) -> Result<Vec<WatchlistHealthView>, String> {
         let connection = self.connection.lock().map_err(lock_error)?;
         watchlist_health_inner(&connection)
@@ -902,6 +920,16 @@ impl IdentityState {
     ) -> Result<Vec<ReconciliationView>, String> {
         let connection = self.connection.lock().map_err(lock_error)?;
         list_reconciliations_inner(&connection, coopec_id)
+    }
+
+    pub fn annuler_fusion(&self, id: &str, auteur: &str, motif: &str) -> Result<(), String> {
+        if motif.trim().is_empty() { return Err("Motif obligatoire".into()); }
+        let connexion = self.connection.lock().map_err(lock_error)?;
+        let n = connexion.execute("UPDATE identity_reconciliations SET decision = 'reporte',
+            decide_par = ?2, decide_le = CURRENT_TIMESTAMP WHERE id = ?1 AND decision = 'fusion'",
+            params![id,auteur]).map_err(db_error)?;
+        if n == 0 { return Err("Aucune fusion active pour ce rapprochement.".into()); }
+        Ok(())
     }
 
     pub fn decide_identity_reconciliation(
@@ -1826,7 +1854,10 @@ fn watchlist_health_inner(connection: &Connection) -> Result<Vec<WatchlistHealth
                         .map(|age| age.max(0.0));
                 // « Sans délai » vaut 24 h dans la loi uniforme. La fraîcheur est
                 // une alerte d'exploitation, jamais une fausse assurance métier.
-                let fraiche = statut == "succes" && age_heures.is_some_and(|age| age <= 24.0);
+                let publication_valide = source != crate::watchlist_onu::SOURCE_ONU ||
+                    chrono::NaiveDate::parse_from_str(version_liste.trim_start_matches("ONU-"), "%Y-%m-%d")
+                        .is_ok_and(|d| (0..=7).contains(&(Utc::now().date_naive() - d).num_days()));
+                let fraiche = statut == "succes" && publication_valide && age_heures.is_some_and(|age| age <= 24.0);
                 WatchlistHealthView {
                     source,
                     autorite,
@@ -2576,6 +2607,19 @@ mod tests {
     }
 
     #[test]
+    fn annulation_fusion_motivee_et_unique() {
+        let state = IdentityState::in_memory().unwrap();
+        state.detect_identity_reconciliations().unwrap();
+        let id = state.list_identity_reconciliations(None).unwrap()[0].id.clone();
+        state.decide_identity_reconciliation(&id, "fusion", "Test").unwrap();
+        assert!(state.annuler_fusion(&id, "Test", " ").is_err());
+        assert_eq!(state.groupes_identite().unwrap().len(),1);
+        state.annuler_fusion(&id,"Test","Homonyme confirmé").unwrap();
+        assert!(state.groupes_identite().unwrap().is_empty());
+        assert!(state.annuler_fusion(&id,"Test","bis").is_err());
+    }
+
+    #[test]
     fn les_fusions_en_chaine_ne_donnent_quun_seul_groupe() {
         let state = IdentityState::in_memory().expect("base identité");
         let connection = state.connection.lock().expect("verrou");
@@ -2714,6 +2758,19 @@ mod tests_import_onu {
     /// Import de l'instantané officiel embarqué. Ce test porte sur les vraies
     /// données de l'ONU, pas sur un extrait : c'est la seule façon de vérifier
     /// que le fichier tel qu'il est publié reste lisible par le module.
+    #[test]
+    fn actualisation_onu_refuse_retour_en_arriere_et_xml_invalide() {
+        let state = IdentityState::in_memory().unwrap();
+        state.importer_liste_onu(LISTE_ONU_EMBARQUEE).unwrap();
+        let version = || state.watchlist_health().unwrap().into_iter()
+            .find(|s| s.source == crate::watchlist_onu::SOURCE_ONU).unwrap().version_liste;
+        let avant = version();
+        assert!(state.charger_onu_recente("<vide/>").is_err());
+        let ancienne = LISTE_ONU_EMBARQUEE.replacen("dateGenerated=\"20", "dateGenerated=\"19", 1);
+        assert!(state.charger_onu_recente(&ancienne).is_err());
+        assert_eq!(version(), avant);
+    }
+
     #[test]
     fn importe_la_liste_onu_embarquee() {
         let state = IdentityState::in_memory().expect("base identité");

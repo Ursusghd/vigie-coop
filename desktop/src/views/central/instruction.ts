@@ -1,3 +1,4 @@
+import { centiemesParDevise } from "../../../../shared/soldes";
 import type { AlerteCentrale, FicheClient } from "../../central-api";
 import { clients, type Client } from "../../data/clients";
 import { alertes, type Alerte } from "../../data/mock";
@@ -9,6 +10,13 @@ import { familleDe } from "../../familles";
 // La fiche d'analyse et la déclaration CENTIF se pré-remplissent depuis une
 // alerte et un client au format des écrans existants. On y traduit l'alerte
 // centrale, en mémoire seulement, plutôt que de dupliquer ces deux formulaires.
+
+let restaurer: (() => void) | undefined;
+
+export function oublierInstruction() {
+  restaurer?.();
+  restaurer = undefined;
+}
 
 export function preparerInstruction(a: AlerteCentrale, c: FicheClient) {
   // Opérations visées : celles des jours cités par les motifs.
@@ -30,6 +38,10 @@ export function preparerInstruction(a: AlerteCentrale, c: FicheClient) {
     recueA: instant(a.recue_le),
     luePar: a.lue_par_nom,
   };
+  const totaux = centiemesParDevise(c.comptes);
+  if (typeof totaux === "string") throw new Error(totaux);
+  const xof = Number(totaux.get("XOF") ?? 0n);
+  if (!Number.isSafeInteger(xof)) throw new Error("Solde trop élevé pour la fiche d’analyse.");
   const client: Client = {
     id: `central-${c.id}`,
     nom: c.nomFamille ?? c.nom,
@@ -50,7 +62,7 @@ export function preparerInstruction(a: AlerteCentrale, c: FicheClient) {
     agenceOuverture: c.ville ?? "",
     agentOuverture: "",
     comptes: c.comptes.map((x) => x.numero),
-    soldeGlobal: c.comptes.filter((x) => x.devise === "XOF").reduce((s, x) => s + Number(x.solde), 0),
+    soldeGlobal: xof / 100,
     mandataires: [],
     ppe: c.ppe,
     societe: c.particulier ? undefined : { formeJuridique: c.formeJuridique ?? "", rccm: c.rccm ?? "" },
@@ -74,12 +86,17 @@ export function preparerInstruction(a: AlerteCentrale, c: FicheClient) {
     reseau: { noeuds: [], liens: [] },
     alerteId: a.reference,
   };
-  const remplacer = <T extends { id: string }>(liste: T[], element: T, meme: (x: T) => boolean) => {
-    const i = liste.findIndex(meme);
-    if (i >= 0) liste[i] = element;
-    else liste.push(element);
+  oublierInstruction();
+  // Les écrans partagés consultent la première entrée correspondante.
+  // Ne jamais écraser une fiche de démonstration ni conserver une fiche
+  // centrale en mémoire après changement de session.
+  alertes.unshift(alerte);
+  clients.unshift(client);
+  restaurer = () => {
+    const i = alertes.indexOf(alerte);
+    const j = clients.indexOf(client);
+    if (i >= 0) alertes.splice(i, 1);
+    if (j >= 0) clients.splice(j, 1);
   };
-  remplacer(alertes, alerte, (x) => x.id === alerte.id);
-  remplacer(clients, client, (x) => x.alerteId === alerte.id);
   selectionnerAlerte(alerte.id);
 }

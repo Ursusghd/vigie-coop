@@ -244,15 +244,9 @@ optimisations:
     - nom: "enumeration_cycles"
       raison: "cout exponentiel, et une tontine rotative est un cycle licite"
 
-  assistant_redaction:
-    mode: "assistant_local_optionnel"
-    modele_de_langage: true
-    moteur: "ollama"
-    modele_par_defaut: "gemma3:4b"
-    processus_externe: true
-    # Ollama est un processus local indépendant. Son indisponibilité ou son
-    # dépassement de budget ne doit jamais affecter les modules réglementaires.
-    # L'application ne charge pas le modèle elle-même et borne le contexte envoyé.
+  aide_locale:
+    modele_de_langage: false
+    processus_externe: false
 
   chargement_donnees: "a_la_demande"
   # Aucun ecran ne charge l'ensemble d'une table. Les listes longues

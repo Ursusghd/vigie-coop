@@ -26,7 +26,7 @@ export async function renderLogin(container: HTMLElement, onSuccess: (session: S
   const modeCourant: Mode = mode ?? (centrale ? "central" : "local");
   const enCentral = centrale && modeCourant === "central";
   // Installation sans données de démo : aucun compte local, on propose de
-  // créer le premier agent de conformité au lieu d'un formulaire sans issue.
+  // créer le premier administrateur local au lieu d'un formulaire sans issue.
   const premierCompte = !enCentral && !(await comptesExistent().catch(() => true));
 
   container.innerHTML = `
@@ -36,7 +36,7 @@ export async function renderLogin(container: HTMLElement, onSuccess: (session: S
         <h1 class="login__titre">VIGIE-Coop</h1>
         <p class="login__soustitre">${
           premierCompte
-            ? "Création du premier compte de conformité"
+            ? "Premier lancement · créer l’administrateur local"
             : enCentral
               ? "Compte personnel · base centrale"
               : centrale
@@ -63,6 +63,9 @@ export async function renderLogin(container: HTMLElement, onSuccess: (session: S
 
         <div class="login__erreur" id="login-erreur" hidden></div>
 
+        ${premierCompte ? `<label class="login__label" for="confirmation">Confirmer le mot de passe</label>
+          <input class="login__input" id="confirmation" name="confirmation" type="password" autocomplete="new-password" required />
+          <small>Créez ensuite un agent de conformité dans Comptes.</small>` : ""}
         <button class="btn btn--primary login__submit" type="submit">${premierCompte ? "Créer le compte" : "Se connecter"}</button>
         ${
           centrale
@@ -93,6 +96,7 @@ export async function renderLogin(container: HTMLElement, onSuccess: (session: S
         renderCode(container, etape, onSuccess);
         return;
       }
+      if (premierCompte && champ("confirmation") !== champ("mot-de-passe")) throw new Error("Les mots de passe diffèrent.");
       const session = premierCompte
         ? await creerPremierCompte(
             champ("identifiant"),

@@ -1,3 +1,5 @@
+import { mettreEnAttente } from "./attente";
+import { suivi } from "./connectivite";
 // Liaison avec la base centrale (Supabase : authentification + API REST sur
 // PostgreSQL). Schéma et règles d'accès : dossier central/ du dépôt.
 //
@@ -79,6 +81,7 @@ async function appel(chemin: string, options: { methode?: string; corps?: unknow
   const config = configCentrale();
   if (!config) throw new ErreurCentrale("La base centrale n'est pas configurée.", "config");
 
+  const signaler = suivi("central");
   const controleur = new AbortController();
   const delai = setTimeout(() => controleur.abort(), DELAI_MS);
   try {
@@ -99,8 +102,10 @@ async function appel(chemin: string, options: { methode?: string; corps?: unknow
     } catch {
       corps = texte;
     }
+    signaler(reponse.status < 500, reponse.ok && chemin.startsWith("/rest/v1/") && !chemin.includes("session_valide"));
     return { ok: reponse.ok, statut: reponse.status, corps };
   } catch {
+    signaler(false);
     throw new ErreurCentrale("Base centrale injoignable. Vérifiez la connexion du téléphone.", "reseau");
   } finally {
     clearTimeout(delai);
@@ -308,6 +313,8 @@ async function requete<T>(chemin: string, options: { methode?: string; corps?: u
         "session",
       );
     }
+    if (r.statut >= 500 || r.statut === 429 || r.statut === 408)
+      throw new ErreurCentrale(message, "reseau");
     throw new ErreurCentrale(message, "refus");
   }
   return r.corps as T;
@@ -350,8 +357,7 @@ export function tracerActe(type: string, objet: string, detail = "") {
   void appel("/rest/v1/rpc/vigie_tracer", { methode: "POST", jeton: session.jeton, corps: parametres }).catch((e) => {
     // Sans réseau, l'acte attend sur le téléphone (attente.ts).
     if (e instanceof ErreurCentrale && e.nature === "reseau") {
-      void import("./attente").then(({ mettreEnAttente }) =>
-        mettreEnAttente({ fonction: "vigie_tracer", parametres, libelle: `Acte « ${type} »` }));
+      mettreEnAttente({ fonction: "vigie_tracer", parametres, libelle: `Acte « ${type} »` }, undefined, session.identifiant);
     }
   });
 }
@@ -485,7 +491,7 @@ export interface FicheClient {
   entree: string | null;
   risque: string | null;
   ppe: boolean;
-  comptes: { numero: string; devise: string; solde: number }[];
+  comptes: { numero: string; devise: string; solde: number; statut: string }[];
   operations: {
     reference: string;
     date: string;
@@ -625,13 +631,8 @@ export async function compterDossiersTransmis(): Promise<number> {
   return l.length;
 }
 
-export async function enregistrerDossier(id: string, champs: ComplementsDossier): Promise<void> {
-  await rpc("vigie_enregistrer_dossier", { p_dossier: id, p_champs: champs });
-}
-
-export async function transmettreDossier(id: string): Promise<void> {
-  await rpc("vigie_transmettre_dossier", { p_dossier: id });
-}
+export const enregistrerDossier = (parametres: Record<string,unknown>) =>
+  rpc("vigie_saisir_dossier",parametres);
 
 export async function deciderDossier(id: string, decision: "valide" | "renvoye", motif: string | null): Promise<void> {
   await rpc("vigie_decider_dossier", { p_dossier: id, p_decision: decision, p_motif: motif });

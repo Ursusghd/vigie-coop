@@ -31,6 +31,9 @@
   -webkit-app-region: no-drag;
 }
 
+#statut-listes { flex: none; }
+#statut-reseau, #statut-sync { overflow: hidden; }
+
 .statusbar__dot {
   width: 7px;
   height: 7px;
@@ -91,6 +94,8 @@
 }
 
 .sidebar__nav {
+  overflow-y: auto;
+  min-height: 0;
   display: flex;
   flex-direction: column;
   gap: var(--space-1);
@@ -244,16 +249,16 @@
   .sidebar__spacer,
   .sidebar__divider,
   .sidebar__user { display: none; }
-  #deconnexion { display: none; }
+  #deconnexion { display: flex; }
   .content { padding: var(--space-5); }
-  .statusbar__item:nth-of-type(3),
-  .statusbar__item:nth-of-type(4) { display: none; }
+  #statut-sync { display: none; }
 }
 
 @media (max-width: 560px) {
   .statusbar { padding: 0 var(--space-3); }
   .statusbar__agence { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .sidebar { grid-template-columns: 1fr; }
+  .sidebar { grid-template-columns: minmax(0, 1fr) auto; }
+  #statut-reseau { display: none; }
   .sidebar__brand { display: none; }
   .content { padding: var(--space-4); }
   .content__header { margin-bottom: var(--space-5); }

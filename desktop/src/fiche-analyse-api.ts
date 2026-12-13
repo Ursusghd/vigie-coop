@@ -1,4 +1,4 @@
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "./operation";
 
 // Fiche d'Analyse de Soupçon LBC/FT — reproduit le formulaire papier
 // FECECAM-BENIN (DGRC / Service Conformité et LBC/FT). Pré-remplie depuis le

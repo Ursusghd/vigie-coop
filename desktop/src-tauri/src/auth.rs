@@ -309,6 +309,10 @@ impl AuthState {
         self.controler(&[Role::Front, Role::Conformite], false)
     }
 
+    pub fn lecture_en_fond(&self) -> Result<Acteur, String> {
+        self.controler(&[Role::Front, Role::Conformite, Role::Superadmin], false)
+    }
+
     fn controler(&self, roles: &[Role], activite: bool) -> Result<Acteur, String> {
         let mut garde = self.session.lock().map_err(lock_error)?;
         expirer_si_inactive(&mut garde);
@@ -356,13 +360,13 @@ impl AuthState {
     pub fn comptes_existent(&self) -> Result<bool, String> {
         let connection = self.connection.lock().map_err(lock_error)?;
         connection
-            .query_row("SELECT EXISTS(SELECT 1 FROM comptes WHERE actif = 1)", [], |row| row.get(0))
+            .query_row("SELECT EXISTS(SELECT 1 FROM comptes)", [], |row| row.get(0))
             .map_err(db_error)
     }
 
     /// Installation sans données de démo : la base de comptes est vide et
-    /// personne ne peut se connecter. Cette commande crée le premier agent
-    /// de conformité, et seulement tant qu'aucun compte n'existe.
+    /// personne ne peut se connecter. Cette commande crée le premier administrateur
+    /// local, et seulement tant qu'aucun compte n'existe.
     pub fn creer_premier_compte(
         &self,
         identifiant: &str,
@@ -383,22 +387,38 @@ impl AuthState {
         if rattachement.reseau.is_empty() || rattachement.coopec.is_empty() || rattachement.agence.is_empty() {
             return Err("Réseau, Coopec et agence sont obligatoires".to_string());
         }
-        if mot_de_passe.chars().count() < LONGUEUR_MIN_MOT_DE_PASSE {
+        if mot_de_passe.trim().chars().count() < LONGUEUR_MIN_MOT_DE_PASSE {
             return Err(format!(
                 "Le mot de passe doit compter au moins {LONGUEUR_MIN_MOT_DE_PASSE} caractères"
             ));
         }
         {
-            let connection = self.connection.lock().map_err(lock_error)?;
+            let mut garde = self.connection.lock().map_err(lock_error)?;
+            let connection = garde.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate).map_err(db_error)?;
             let deja: bool = connection
                 .query_row("SELECT EXISTS(SELECT 1 FROM comptes)", [], |row| row.get(0))
                 .map_err(db_error)?;
             if deja {
                 return Err("Un compte existe déjà sur ce poste".to_string());
             }
-            inserer_compte(&connection, &identifiant, nom, Role::Conformite, rattachement, mot_de_passe)?;
+            inserer_compte(&connection, &identifiant, nom, Role::Superadmin, rattachement, mot_de_passe)?;
+            connection.commit().map_err(db_error)?;
         }
         self.se_connecter(&identifiant, mot_de_passe)
+    }
+
+    pub fn creer_agent_local(&self, identifiant: &str, nom: &str, secret: &str) -> Result<(), String> {
+        let admin = self.exiger_superadmin()?;
+        if self.email_session_centrale()?.is_some() {
+            return Err("Un administrateur local est requis.".into());
+        }
+        let id = identifiant.trim().to_lowercase();
+        if id.is_empty() || nom.trim().is_empty() || secret.trim().chars().count() < LONGUEUR_MIN_MOT_DE_PASSE {
+            return Err("Identifiant, nom et mot de passe de 12 caractères minimum requis.".into());
+        }
+        let connexion = self.connection.lock().map_err(lock_error)?;
+        inserer_compte(&connexion, &id, nom.trim(), Role::Conformite,
+            Rattachement { reseau: &admin.reseau, coopec: &admin.coopec, agence: &admin.agence }, secret)
     }
 
     fn lire_compte(&self, identifiant: &str) -> Result<Option<(SessionView, String)>, String> {
@@ -747,7 +767,10 @@ mod tests {
             .expect("premier compte");
         assert_eq!(session.agence, "Agence test");
         assert_eq!(session.identifiant, "agent");
-        assert_eq!(session.role, Role::Conformite);
+        assert_eq!(session.role, Role::Superadmin);
+        assert!(etat.exiger_conformite().is_err());
+        assert!(etat.creer_agent_local("conf", "Agent", "court").is_err());
+        etat.creer_agent_local("conf", "Agent", "mot de passe long").unwrap();
         assert!(etat.comptes_existent().unwrap());
         assert!(etat
             .creer_premier_compte("autre", "AUTRE", rattachement_test(), "un autre mot de passe")

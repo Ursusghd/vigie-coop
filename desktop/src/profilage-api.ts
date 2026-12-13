@@ -1,4 +1,4 @@
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "./operation";
 
 export interface ProfilClient {
   id: string;
@@ -8,7 +8,7 @@ export interface ProfilClient {
   dateOuvertureCompte: string;
   categorieId: string | null;
   categorieLibelle: string | null;
-  confiance: "etabli" | "en_construction";
+  confiance: "etabli" | "en_construction" | "faible";
   seuilActuel: number | null;
   seuilPrecedent: number | null;
   nbTransactionsBaseline: number | null;

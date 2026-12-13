@@ -1,3 +1,4 @@
+import { soldesParDevise } from "../../../../shared/soldes";
 import { lireClient, lireClients, type ClientResume, type FicheClient } from "../../central-api";
 import { severityBadge } from "../../components/severity";
 import { navigate } from "../../router";
@@ -33,6 +34,7 @@ export function blocsClient(c: FicheClient): string {
       ${champ("Niveau de risque", RISQUE[c.risque ?? ""] ?? c.risque)}${champ("Dossier KYC", KYC[c.kyc ?? ""] ?? c.kyc)}
       ${champ("Personne politiquement exposée", c.ppe ? "Oui, vigilance renforcée (art. 29)" : "Non")}
     </div>`)}
+    ${surface("Solde comptable consolidé · hors comptes clos", e(soldesParDevise(c.comptes).join(" · ") || "Aucun compte non clos"))}
     ${surface("Comptes", tableau(["Numéro", "Libellé", "Solde", "Ouvert le", "Statut"],
       c.comptes.map((x) => [e(x.numero), e(x.libelle), montant(x.solde, x.devise), jour(x.ouvert), COMPTE[x.statut] ?? e(x.statut)]), "Aucun compte."), true)}
     ${surface("30 dernières opérations", tableau(["Date", "Opération", "Compte", "Montant", "Contrepartie"],

@@ -415,3 +415,77 @@ mod tests {
         }
     }
 }
+
+/// Une observation par compte et jour actif. Les opérations du réseau
+/// des 25 et 26 novembre forment un seul cas, contrairement à 22 alertes.
+#[derive(Serialize, Debug)]
+pub struct Observation {
+    cas: String,
+    attendu: bool,
+    comportement: bool,
+    fixe: bool,
+    complet: bool,
+}
+
+pub fn evaluer() -> Result<Vec<Observation>, String> {
+    let lot: Lot = serde_json::from_str(include_str!("../assets/evaluation.json")).map_err(|e| e.to_string())?;
+    let reseaux = chercher_reseaux(&lot);
+    let cle = |compte: &str, jour: &str| {
+        if compte >= "CPT-P010" && matches!(jour, "2026-11-25" | "2026-11-26") {
+            "Réseau P010–P015 · 25–26 novembre".to_string()
+        } else {
+            format!("{compte} · {jour}")
+        }
+    };
+    let mut cas = BTreeMap::new();
+    for o in &lot.operations {
+        if !o.horodatage.starts_with("2026-11-") { continue; }
+        let id = cle(&o.compte, &o.horodatage[..10]);
+        let obs = cas.entry(id.clone()).or_insert(Observation {
+            cas: id, attendu: false, comportement: false, fixe: false, complet: false,
+        });
+        // Les références VIG-CAS-2 sont des cotisations de tontine hors
+        // scénario I02. Elles ne sont pas étiquetées comme anomalie de flux.
+        obs.attendu |= ["3","4","5","6","7","10"].iter().any(|n| o.reference.starts_with(&format!("VIG-CAS-{n}-")));
+        obs.fixe |= o.type_operation == "depot" && o.montant >= 500_000.0;
+    }
+    let moteur = ProfilageState::open(std::path::Path::new(":memory:"), false)?;
+    let (clients, operations) = traduire(lot);
+    let bilan = moteur.ingerer_import(&clients, &operations)?;
+    if bilan.transactions_transmises != operations.len() {
+        return Err("Historique de mesure incomplet".into());
+    }
+    moteur.detecter_tout()?;
+    for a in moteur.alertes()? {
+        if let (Some(compte), Some(jour)) = (a.client_id.strip_prefix(PREFIXE), a.operation_le.as_deref().and_then(|s| s.get(..10))) {
+            if let Some(obs) = cas.get_mut(&cle(compte, jour)) {
+                obs.comportement |= a.etage == "comportemental";
+                obs.complet = true;
+            }
+        }
+    }
+    for reseau in reseaux {
+        for lien in reseau.liens {
+            if let Some(jour) = lien.le.get(..10) {
+                if let Some(obs) = cas.get_mut(&cle(&reseau.compte, jour)) { obs.complet = true; }
+            }
+        }
+    }
+    Ok(cas.into_values().collect())
+}
+
+#[test]
+fn performance_sur_cas_enrichis() {
+    let observations = evaluer().unwrap();
+    assert_eq!(observations.iter().filter(|o| o.attendu).count(), 6);
+    assert!(observations.iter().any(|o| o.cas.contains("P004") && o.attendu && o.comportement && !o.fixe));
+    assert!(observations.iter().any(|o| o.cas.starts_with("Réseau") && o.complet));
+    for methode in 0..3 {
+        let mut compteurs = [0; 4];
+        for o in &observations {
+            let prediction = [o.comportement, o.fixe, o.complet][methode];
+            compteurs[match (o.attendu, prediction) { (true,true)=>0,(false,true)=>1,(false,false)=>2,(true,false)=>3 }] += 1;
+        }
+        assert_eq!(compteurs, [[4,0,70,2], [2,3,67,4], [6,0,70,0]][methode]);
+    }
+}

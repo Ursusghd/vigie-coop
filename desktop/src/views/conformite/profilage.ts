@@ -111,7 +111,7 @@ export function renderProfilage(container: HTMLElement) {
                   ${client.identiteConsolidee ? `<div class="field__hint">Identité consolidée — seuils appréciés sur l'ensemble de ses comptes</div>` : ""}
                 </td>
                 <td>${client.categorieLibelle ? echapper(client.categorieLibelle) : "—"}</td>
-                <td>${client.confiance === "etabli" ? "Établie" : "En construction"}</td>
+                <td>${client.confiance === "etabli" ? "Établie" : client.confiance === "faible" ? "Faible" : "En construction"}</td>
                 <td class="montant">${client.seuilActuel != null ? formaterFCFA(client.seuilActuel) : "—"}</td>
                 <td>${client.frequenceMensuelle != null ? client.frequenceMensuelle.toFixed(1) : "—"}</td>
                 <td><button class="btn btn--sm" data-action="ouvrir" data-client="${client.id}">Profil détaillé</button></td>
@@ -291,7 +291,7 @@ export function renderProfilage(container: HTMLElement) {
         <div class="content__title">
           <span class="content__eyebrow">Conformité · Profilage</span>
           <h1>${echapper(detail.client.nomComplet)}</h1>
-          <p class="content__subtitle">${detail.client.categorieLibelle ? echapper(detail.client.categorieLibelle) : "Sans catégorie"} · confiance ${detail.client.confiance === "etabli" ? "établie" : "en construction"}</p>
+          <p class="content__subtitle">${detail.client.categorieLibelle ? echapper(detail.client.categorieLibelle) : "Sans catégorie"} · confiance ${detail.client.confiance === "etabli" ? "établie" : detail.client.confiance === "faible" ? "faible" : "en construction"}</p>
         </div>
         <button class="btn btn--sm" id="retour-liste">← Retour à la liste</button>
       </div>

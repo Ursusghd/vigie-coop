@@ -6,12 +6,12 @@
 # soi-même si on le souhaite.
 #
 # Usage :
-#   bash scripts/verifier-prerequis.sh            # desktop + mobile + assistant
+#   bash scripts/verifier-prerequis.sh            # desktop + mobile
 #   bash scripts/verifier-prerequis.sh --desktop  # uniquement ce qu'il faut au desktop
 #   bash scripts/verifier-prerequis.sh --mobile   # uniquement ce qu'il faut au mobile
 #
 # Code de sortie : 0 si tous les prérequis OBLIGATOIRES sont présents,
-# 1 sinon. Les éléments optionnels (Ollama, modèles, port 4737...) ne
+# 1 sinon. Les éléments optionnels (port 4737...) ne
 # produisent qu'un avertissement.
 #
 # Compatible bash 3.2 (macOS) : pas de tableaux associatifs ni de ${var,,}.
@@ -35,7 +35,6 @@ case "${1:-}" in
 esac
 
 RACINE="$(cd "$(dirname "$0")/.." && pwd)"
-CONFIG_ASSISTANT="$RACINE/config/assistant.yaml"
 
 PORT_DESKTOP=1420     # desktop/vite.config.ts (strictPort: true)
 PORT_HMR=1421         # desktop/vite.config.ts (HMR, seulement si TAURI_DEV_HOST est défini)
@@ -291,44 +290,6 @@ if [ "$MODE" != "mobile" ]; then
 fi
 if [ "$MODE" != "desktop" ]; then
   verifier_port "$PORT_MOBILE" "serveur Vite du mobile ; si occupé, Vite prendra le port suivant" 0
-fi
-
-# --------------------------------------------------------------------------
-# 5. Assistant IA (optionnel)
-# --------------------------------------------------------------------------
-if [ "$MODE" != "mobile" ]; then
-  titre "5. Assistant IA local (optionnel)"
-  MODELE=""; MODELE_REPLI=""; URL_OLLAMA="http://localhost:11434"
-  if [ -r "$CONFIG_ASSISTANT" ]; then
-    MODELE="$(sed -n 's/^model:[[:space:]]*"\{0,1\}\([^"#]*\)"\{0,1\}.*$/\1/p' "$CONFIG_ASSISTANT" | head -n1 | tr -d ' ')"
-    MODELE_REPLI="$(sed -n 's/^fallback_model:[[:space:]]*"\{0,1\}\([^"#]*\)"\{0,1\}.*$/\1/p' "$CONFIG_ASSISTANT" | head -n1 | tr -d ' ')"
-    U="$(sed -n 's/^ollama_url:[[:space:]]*"\{0,1\}\([^"#]*\)"\{0,1\}.*$/\1/p' "$CONFIG_ASSISTANT" | head -n1 | tr -d ' ')"
-    [ -n "$U" ] && URL_OLLAMA="$U"
-  else
-    attention "config/assistant.yaml introuvable" ""
-  fi
-
-  if existe ollama; then
-    ok "ollama présent ($(ollama --version 2>/dev/null | head -n1))"
-    LISTE=""
-    if existe curl && curl -fsS --max-time 3 "$URL_OLLAMA/api/tags" >/dev/null 2>&1; then
-      ok "API Ollama joignable sur $URL_OLLAMA"
-      LISTE="$(curl -fsS --max-time 3 "$URL_OLLAMA/api/tags" 2>/dev/null)"
-    else
-      attention "API Ollama injoignable sur $URL_OLLAMA (service arrêté ?)" "ollama serve   (ou démarrer l'application Ollama)"
-      LISTE="$(ollama list 2>/dev/null)"
-    fi
-    for M in $MODELE $MODELE_REPLI; do
-      if echo "$LISTE" | grep -q "$M"; then ok "modèle $M"
-      else attention "modèle $M non téléchargé (environ 3 Go)" "ollama pull $M"; fi
-    done
-  else
-    case "$OS" in
-      Darwin) SUGG_OLLAMA="brew install ollama   (ou https://ollama.com/download)" ;;
-      *)      SUGG_OLLAMA="curl -fsSL https://ollama.com/install.sh | sh   (voir https://ollama.com/download)" ;;
-    esac
-    attention "Ollama absent : l'application fonctionne, seul l'écran Assistant est désactivé" "$SUGG_OLLAMA"
-  fi
 fi
 
 # --------------------------------------------------------------------------

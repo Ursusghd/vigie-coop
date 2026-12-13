@@ -18,7 +18,7 @@ Les colonnes sont déjà reconnues : « Vérifier le résultat », puis « Impor
 
  N°  Fichier                          Bouton                     Lignes  Alertes
  1   comptes_des_membres (.xlsx)      Nouveaux comptes               60        0
- 2   historique (.csv)                Opérations de la journée     6508        7
+ 2   historique (.csv)                Opérations de la journée     6508        8
  3   operations_novembre (.xls)       Opérations de la journée      378       28
  4   journee_du_01_decembre (.xlsx)   Opérations de la journée       31        1
  5   agences_du_02_decembre (.json)   Opérations de la journée       26        3
@@ -34,6 +34,8 @@ Les résultats se lisent dans le menu « Profilage ». Tout reste sur le poste.
 
 CE QU'IL FAUT TROUVER
 ---------------------
+L’historique inclut une alerte saisonnière au T3 pour HOUNTONDJI (93 000 FCFA).
+
 En novembre (fichier 3)
  - AGOSSOU Rachidi, tissus : 16 000 000 FCFA en quatre dépôts, le même jour,
    dans trois agences. Le lendemain, 15 500 000 FCFA repartent.

@@ -47,7 +47,7 @@ const JURIDICTIONS: &str = include_str!("../migrations/013_profilage_juridiction
 /// Version du schéma appliquée, stockée dans `PRAGMA user_version`. Sans ce
 /// garde-fou, une migration qui reconstruit une table s'exécuterait à chaque
 /// démarrage et effacerait les alertes déjà conservées.
-const VERSION_SCHEMA: i64 = 4;
+const VERSION_SCHEMA: i64 = 5;
 
 // --- Juridictions à risque (GAFI, listes du 19 juin 2026) ------------------
 //
@@ -207,8 +207,13 @@ struct Baseline {
     nb_transactions_baseline: usize,
 }
 
+// Marge interne pour les historiques constants. Un IQR nul implique Q3 = médiane.
+fn seuil_robuste(q3: f64, iqr: f64) -> f64 {
+    if iqr == 0.0 { q3 * 1.20 } else { q3 + MULTIPLICATEUR_IQR * iqr }
+}
+
 fn seuil_montant(baseline: &Baseline) -> f64 {
-    baseline.q3 + MULTIPLICATEUR_IQR * baseline.iqr
+    seuil_robuste(baseline.q3, baseline.iqr)
 }
 
 /// Calcule la baseline d'un client à partir d'une fenêtre de transactions
@@ -350,7 +355,7 @@ fn fetch_transactions_consolide(
                            AND membre.compte_numero = t.compte_contrepartie
                     ) AS interne,
                     t.pays_contrepartie
-               FROM profil_transactions t
+               FROM profil_operations_actives t
                JOIN profil_clients c ON c.id = t.client_id
               WHERE COALESCE(c.identite_consolidee, c.id) = ?1
                 AND t.mois_relatif BETWEEN ?2 AND ?3
@@ -387,7 +392,7 @@ fn fetch_transactions(
         .prepare(
             "SELECT id, horodatage, canal, type_operation, montant, ville, compte_contrepartie,
                     pays_contrepartie
-               FROM profil_transactions
+               FROM profil_operations_actives
               WHERE client_id = ?1 AND mois_relatif BETWEEN ?2 AND ?3
               ORDER BY horodatage",
         )
@@ -435,8 +440,9 @@ struct AlerteDetectee {
 /// Forest) : parcours séquentiel, cumul journalier glissant, villes/canaux
 /// connus qui s'enrichissent au fil du parcours (pas de fuite d'information
 /// depuis le futur).
-fn evaluer_transactions(transactions: &[TransactionLue], baseline: &Baseline) -> Vec<AlerteDetectee> {
+fn evaluer_transactions(transactions: &[TransactionLue], globale: &Baseline, historique: &[TransactionLue], saisonnier: bool) -> Vec<AlerteDetectee> {
     let mut alertes = Vec::new();
+    let baseline = globale;
     let mut villes_connues: std::collections::HashSet<String> =
         baseline.villes_habituelles.iter().cloned().collect();
     let mut canaux_connus: std::collections::HashSet<String> =
@@ -445,10 +451,24 @@ fn evaluer_transactions(transactions: &[TransactionLue], baseline: &Baseline) ->
         baseline.beneficiaires_habituels.iter().cloned().collect();
     let mut cumuls_jour: std::collections::HashMap<String, f64> = std::collections::HashMap::new();
 
-    let seuil_m = seuil_montant(baseline);
-    let seuil_c = baseline.q3_journalier + MULTIPLICATEUR_IQR * baseline.iqr_journalier;
-
+    // Un trimestre ne remplace la référence globale que si l’historique
+    // antérieur contient suffisamment d’observations de cette saison.
+    let trimestre = |t: &TransactionLue| (t.horodatage[5..7].parse::<u32>().unwrap_or(1) - 1) / 3;
+    let mut saisons = std::collections::HashMap::new();
+    if saisonnier {
+        for q in 0..4 {
+            let lot: Vec<_> = historique.iter().filter(|t| trimestre(t) == q).cloned().collect();
+            if lot.len() >= MIN_TX_BASELINE_CONFIANCE {
+                saisons.insert(q, calculer_baseline(&lot, 3));
+            }
+        }
+    }
     for t in transactions {
+        let q = trimestre(t);
+        let saison = saisons.get(&q);
+        let baseline = saison.unwrap_or(globale);
+        let seuil_m = seuil_montant(baseline);
+        let seuil_c = seuil_robuste(baseline.q3_journalier, baseline.iqr_journalier);
         let jour = t.horodatage[0..10].to_string();
         // Un virement interne ne crée pas d'activité : le même argent passe
         // d'un compte de la personne à un autre. L'inclure dans le cumul
@@ -473,8 +493,8 @@ fn evaluer_transactions(transactions: &[TransactionLue], baseline: &Baseline) ->
             }
         }
 
-        let depasse_montant = baseline.iqr > 0.0 && t.montant > seuil_m;
-        let depasse_cumul = baseline.iqr_journalier > 0.0 && cumul_jour > seuil_c;
+        let depasse_montant = t.montant > seuil_m;
+        let depasse_cumul = cumul_jour > seuil_c;
         let horaire_inhabituel =
             t.canal == "guichet" && (t.heure_decimale() > HEURE_LIMITE_BANQUE || t.est_dimanche());
 
@@ -497,11 +517,7 @@ fn evaluer_transactions(transactions: &[TransactionLue], baseline: &Baseline) ->
             "horaire_inhabituel"
         };
         if depasse_montant {
-            let pct = (t.montant - baseline.q3) / baseline.iqr * 100.0;
-            raisons.push(format!(
-                "montant {:.0} FCFA, {pct:.0} % au dessus de la baseline (seuil {seuil_m:.0} FCFA)",
-                t.montant
-            ));
+            raisons.push(format!("montant supérieur au seuil de {seuil_m:.0} FCFA"));
         }
         if depasse_cumul {
             raisons.push(format!(
@@ -530,6 +546,13 @@ fn evaluer_transactions(transactions: &[TransactionLue], baseline: &Baseline) ->
             ));
         }
 
+        let confiance = if baseline.iqr == 0.0 || baseline.iqr_journalier == 0.0 { "faible" }
+            else if baseline.nb_transactions_baseline >= MIN_TX_BASELINE_CONFIANCE { "établie" } else { "en construction" };
+        let periode = if saison.is_some() { format!("T{}", q+1) } else { "globale".into() };
+        let formule = if baseline.iqr == 0.0 { "plancher +20 %" } else { "Q3 + 3 × IQR" };
+        let fixe = if t.type_operation == "depot" && t.montant >= 500_000.0 { "aurait alerté" } else { "n’aurait pas alerté" };
+        raisons.insert(0, format!("Référence {periode} · médiane {:.0} FCFA · seuil {formule} {:.0} FCFA · {} observé {:.0} FCFA · confiance {confiance} · une règle fixe (dépôt ≥ 500 000 FCFA) {fixe}",
+            baseline.mediane, seuil_m, t.type_operation, t.montant));
         alertes.push(AlerteDetectee {
             transaction_id: Some(t.id.clone()),
             type_alerte: type_retenu,
@@ -783,6 +806,11 @@ impl ProfilageState {
         detecter_tout_inner(&connection)
     }
 
+    pub fn version_base(&self) -> Result<i64,String> {
+        let db = self.connection.lock().map_err(lock_error)?;
+        crate::schema_version::version_courante(&db)
+    }
+
     pub fn categories(&self) -> Result<Vec<CategorieView>, String> {
         let connection = self.connection.lock().map_err(lock_error)?;
         let mut statement = connection
@@ -818,7 +846,10 @@ impl ProfilageState {
     pub fn alertes(&self) -> Result<Vec<AlerteProfilView>, String> {
         let connection = self.connection.lock().map_err(lock_error)?;
         let sql = "SELECT a.id, a.client_id, c.nom, c.prenoms, a.type_alerte, a.etage,
-                          a.motif, a.reference_legale, a.detecte_le, a.statut,
+                          CASE WHEN EXISTS (SELECT 1 FROM profil_transactions t
+                              WHERE t.id = a.transaction_id AND t.hors_profil = 1)
+                              THEN 'Opération retirée du profilage. Motif historique : ' || a.motif
+                              ELSE a.motif END, a.reference_legale, a.detecte_le, a.statut,
                           (SELECT t.montant FROM profil_transactions t WHERE t.id = a.transaction_id),
                           (SELECT t.horodatage FROM profil_transactions t WHERE t.id = a.transaction_id)
                      FROM profil_alertes a
@@ -852,7 +883,7 @@ impl ProfilageState {
 
 fn clients_inner(connection: &Connection) -> Result<Vec<ProfilClientView>, String> {
     let sql = "SELECT c.id, c.nom, c.prenoms, c.date_ouverture_compte, c.categorie_id,
-                          cat.libelle, c.confiance, b.q3, b.iqr, b.seuil_precedent,
+                          cat.libelle, CASE WHEN b.iqr = 0 OR b.iqr_journalier = 0 THEN 'faible' ELSE c.confiance END, b.q3, b.iqr, b.seuil_precedent,
                           b.nb_transactions_baseline, b.frequence_mensuelle,
                           c.compte_numero, c.identite_consolidee
                      FROM profil_clients c
@@ -867,7 +898,7 @@ fn clients_inner(connection: &Connection) -> Result<Vec<ProfilClientView>, Strin
                 let q3: Option<f64> = row.get(7)?;
                 let iqr: Option<f64> = row.get(8)?;
                 let seuil_actuel = match (q3, iqr) {
-                    (Some(q3), Some(iqr)) => Some(q3 + MULTIPLICATEUR_IQR * iqr),
+                    (Some(q3), Some(iqr)) => Some(seuil_robuste(q3, iqr)),
                     _ => None,
                 };
                 Ok(ProfilClientView {
@@ -1012,8 +1043,8 @@ impl ProfilageState {
                         q1: row.get(1)?,
                         q3,
                         iqr,
-                        seuil_operation: q3 + MULTIPLICATEUR_IQR * iqr,
-                        seuil_journalier: q3_j + MULTIPLICATEUR_IQR * iqr_j,
+                        seuil_operation: seuil_robuste(q3, iqr),
+                        seuil_journalier: seuil_robuste(q3_j, iqr_j),
                         frequence_mensuelle: row.get(6)?,
                         heure_mediane: row.get(7)?,
                         nb_transactions_baseline: row.get(8)?,
@@ -1034,7 +1065,10 @@ impl ProfilageState {
         let mut statement = connection
             .prepare(
                 "SELECT a.id, a.client_id, c.nom, c.prenoms, a.type_alerte, a.etage,
-                        a.motif, a.reference_legale, a.detecte_le, a.statut,
+                        CASE WHEN EXISTS (SELECT 1 FROM profil_transactions t
+                              WHERE t.id = a.transaction_id AND t.hors_profil = 1)
+                              THEN 'Opération retirée du profilage. Motif historique : ' || a.motif
+                              ELSE a.motif END, a.reference_legale, a.detecte_le, a.statut,
                           (SELECT t.montant FROM profil_transactions t WHERE t.id = a.transaction_id),
                           (SELECT t.horodatage FROM profil_transactions t WHERE t.id = a.transaction_id)
                    FROM profil_alertes a
@@ -1105,9 +1139,11 @@ impl ProfilageState {
     /// identité : les deux modules restent indépendants, c'est la commande
     /// Tauri qui les relie.
     pub fn appliquer_groupes(&self, groupes: &[(String, Vec<String>)]) -> Result<usize, String> {
-        let connection = self.connection.lock().map_err(lock_error)?;
+        let mut garde = self.connection.lock().map_err(lock_error)?;
+        let connection = garde.transaction().map_err(db_error)?;
         let consolides = appliquer_groupes_inner(&connection, groupes)?;
         detecter_tout_inner(&connection)?;
+        connection.commit().map_err(db_error)?;
         Ok(consolides)
     }
 
@@ -1130,9 +1166,37 @@ impl ProfilageState {
         Ok(bilan)
     }
 
+    /// Import local et recalcul indivisibles. Les opérations retirées restent
+    /// accessibles pour justifier les alertes et décisions historiques.
+    pub fn importer_et_recalculer(
+        &self,
+        clients: &[ClientImporte],
+        operations: &[TransactionImportee],
+        retraits: &[String],
+    ) -> Result<(BilanIngestion, usize, usize), String> {
+        let mut connection = self.connection.lock().map_err(lock_error)?;
+        let tx = connection.transaction().map_err(db_error)?;
+        let compter = || tx.query_row("SELECT COUNT(*) FROM profil_alertes", [], |r| r.get::<_, i64>(0))
+            .map_err(db_error);
+        let avant = compter()?;
+        let bilan = ingerer_import_inner(&tx, clients, operations)?;
+        let mut retirees = 0;
+        for id in retraits {
+            retirees += tx.execute(
+                "UPDATE profil_transactions SET hors_profil = 1 WHERE id = ?1 AND hors_profil = 0",
+                [id],
+            ).map_err(db_error)?;
+        }
+        detecter_tout_inner(&tx)?;
+        let nouvelles = (compter()? - avant).max(0) as usize;
+        tx.commit().map_err(db_error)?;
+        Ok((bilan, retirees, nouvelles))
+    }
+
     /// Nombre d'alertes de profil enregistrées, toutes périodes confondues :
     /// la différence avant/après un import donne les alertes qu'il a fait
     /// naître (`detecter_tout` recompte aussi celles déjà connues).
+    #[cfg(test)]
     pub fn nombre_alertes(&self) -> Result<usize, String> {
         let connection = self.connection.lock().map_err(lock_error)?;
         connection
@@ -1149,7 +1213,7 @@ impl ProfilageState {
     pub fn toutes_transactions(&self) -> Result<Vec<TransactionExport>, String> {
         let connection = self.connection.lock().map_err(lock_error)?;
         let sql = "SELECT t.client_id, c.nom, c.prenoms, t.horodatage, t.montant
-                     FROM profil_transactions t
+                     FROM profil_operations_actives t
                      JOIN profil_clients c ON c.id = t.client_id
                     ORDER BY t.client_id, t.horodatage";
         let mut statement = connection.prepare(sql).map_err(db_error)?;
@@ -1405,6 +1469,7 @@ fn ingerer_import_inner(
                          COALESCE(?7, (SELECT ville_domicile FROM profil_clients WHERE id = ?2), 'Non renseignée'),
                          0, ?8, ?9)
                  ON CONFLICT(id) DO UPDATE SET
+                    hors_profil = 0,
                     client_id = excluded.client_id,
                     horodatage = excluded.horodatage,
                     canal = excluded.canal,
@@ -1556,7 +1621,9 @@ fn enregistrer_alerte(
         .execute(
             "INSERT OR IGNORE INTO profil_alertes
                 (id, client_id, transaction_id, type_alerte, etage, motif, reference_legale, detecte_le)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, CURRENT_TIMESTAMP)",
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, CURRENT_TIMESTAMP)
+             ON CONFLICT(id) DO UPDATE SET motif = excluded.motif
+             WHERE profil_alertes.statut = 'ouverte' AND profil_alertes.motif <> excluded.motif",
             params![
                 id, client_id, alerte.transaction_id, alerte.type_alerte, etage, alerte.motif, reference_legale
             ],
@@ -1659,7 +1726,7 @@ fn detecter_cumul_consolide(connection: &Connection) -> Result<usize, String> {
                               AND membre.compte_numero IS NOT NULL
                               AND membre.compte_numero = t.compte_contrepartie
                        ) AS interne
-                  FROM profil_transactions t
+                  FROM profil_operations_actives t
                   JOIN profil_clients c ON c.id = t.client_id
              )
              SELECT cle, jour, SUM(montant), COUNT(*), COUNT(DISTINCT dossier), MIN(dossier)
@@ -1738,7 +1805,7 @@ fn transactions_detaillees(connection: &Connection, cle: &str) -> Result<Vec<Tra
                            AND membre.compte_numero = t.compte_contrepartie
                     ),
                     t.pays_contrepartie
-               FROM profil_transactions t
+               FROM profil_operations_actives t
                JOIN profil_clients c ON c.id = t.client_id
               WHERE COALESCE(c.identite_consolidee, c.id) = ?1
               ORDER BY t.horodatage DESC",
@@ -1798,7 +1865,7 @@ fn repartition_par_dossier(connection: &Connection, cle: &str, jour: &str) -> Re
     let mut statement = connection
         .prepare(
             "SELECT c.nom, c.prenoms, COALESCE(c.compte_numero, c.id), SUM(t.montant)
-               FROM profil_transactions t
+               FROM profil_operations_actives t
                JOIN profil_clients c ON c.id = t.client_id
               WHERE COALESCE(c.identite_consolidee, c.id) = ?1
                 AND substr(t.horodatage, 1, 10) = ?2
@@ -1908,6 +1975,12 @@ fn detecter_tout_inner(connection: &Connection) -> Result<usize, String> {
         }
 
         if train.is_empty() {
+            // Une annulation peut avoir retiré tout l’historique de référence.
+            connection.execute("DELETE FROM profil_baseline WHERE client_id = ?1", [client_id]).map_err(db_error)?;
+            connection.execute(
+                "UPDATE profil_clients SET confiance = 'en_construction'
+                 WHERE id = ?1 AND confiance <> 'en_construction'", [client_id],
+            ).map_err(db_error)?;
             // Aucune baseline exploitable : client trop récent. Il reste (ou
             // devient) catégorisé sur les seules informations d'inscription.
             if categorie_actuelle.is_none() {
@@ -1945,7 +2018,13 @@ fn detecter_tout_inner(connection: &Connection) -> Result<usize, String> {
                 .unwrap_or_else(|| client_id.clone());
 
             let test = fetch_transactions_consolide(connection, &cle, MOIS_DEBUT_TEST, i64::MAX)?;
-            for alerte in evaluer_transactions(&test, &baseline) {
+            let activite: String = connection.query_row(
+                "SELECT COALESCE(profession,'') || ' ' || COALESCE(activite,'') FROM profil_clients WHERE id=?1",
+                [&referent], |row| row.get(0)).map_err(db_error)?;
+            let texte = activite.to_lowercase();
+            let saisonnier = ["saisonn", "agric", "récolte", "recolte", "élevage", "éleveur", "culture de"]
+                .iter().any(|terme| texte.contains(*terme));
+            for alerte in evaluer_transactions(&test, &baseline, &train, saisonnier) {
                 enregistrer_alerte(connection, &referent, &alerte, "comportemental", None)?;
                 signales += 1;
             }
@@ -1977,7 +2056,7 @@ fn proposer_reevaluations_inner(connection: &Connection) -> Result<usize, String
         .map_err(db_error)?;
 
     for (client_id, q3_origine, iqr_origine, mediane_origine) in clients {
-        let ancien_seuil = q3_origine + MULTIPLICATEUR_IQR * iqr_origine;
+        let ancien_seuil = seuil_robuste(q3_origine, iqr_origine);
 
         let fenetre = fetch_transactions(
             &connection,
@@ -2100,6 +2179,13 @@ fn initialize(connection: &Connection, donnees_demo: bool) -> Result<(), String>
         // proposer deux fois la même colonne.
         ajouter_colonne_si_absente(connection, "profil_clients", "compte_numero", "TEXT")?;
     }
+    if version < 5 {
+        ajouter_colonne_si_absente(connection, "profil_transactions", "hors_profil", "INTEGER NOT NULL DEFAULT 0")?;
+        connection.execute_batch(
+            "CREATE VIEW IF NOT EXISTS profil_operations_actives AS
+             SELECT * FROM profil_transactions WHERE hors_profil = 0;"
+        ).map_err(db_error)?;
+    }
     if version < VERSION_SCHEMA {
         crate::schema_version::definir_version(connection, VERSION_SCHEMA)?;
     }
@@ -2153,6 +2239,25 @@ mod demo;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn historique_constant_conserve_une_marge() {
+        let depot = |j, montant| TransactionLue {
+            id:format!("T{j}"), horodatage:format!("2026-01-{j:02}T10:00:00"),
+            canal:"mobile".into(), type_operation:"depot".into(), montant, ville:"Test".into(),
+            compte_contrepartie:None, interne:false, pays_contrepartie:None,
+        };
+        let train: Vec<_> = (1..=12).map(|i| depot(i,100_000.0)).collect();
+        let b = calculer_baseline(&train, 1);
+        let cas = [depot(13,100_001.0), depot(14,120_000.0), depot(15,120_001.0)];
+        let alertes = evaluer_transactions(&cas,&b,&train,false);
+        assert_eq!(alertes.len(),1);
+        for texte in ["médiane 100000", "120000 FCFA", "observé 120001", "confiance faible", "n’aurait pas alerté"] {
+            assert!(alertes[0].motif.contains(texte), "{}", alertes[0].motif);
+        }
+        assert_eq!(seuil_robuste(100_000.0, 0.0), 120_000.0);
+        assert_eq!(seuil_robuste(100_000.0, 10_000.0), 130_000.0);
+    }
 
     #[test]
     fn ajouter_colonne_si_absente_est_reellement_idempotente() {

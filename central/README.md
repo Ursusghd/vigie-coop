@@ -20,6 +20,7 @@ A01 et A04).
 | `administration.sql` | Une session par compte et par type d'appareil, gestion des comptes et rapport d'activité pour le superadmin, famille de chaque alerte. Rejouable. |
 | `donnees-enrichies.sql` | Données fictives ajoutées : 18 mois d'opérations, 15 membres particuliers, cas à détecter. Rejouable. |
 | `ppe-listes.sql` | Listes officielles de PPE : pays surveillés (UEMOA et institutions régionales d'office), sources, personnes lues chaque jour par le robot (`robot-ppe/`), base libre Wikidata, base ouverte OpenSanctions (activable), comparaison aux membres et bénéficiaires effectifs. À rejouer après `ppe.sql`. Rejouable. |
+| `conflits.sql` | Obligatoire avant la mise à jour des postes et téléphones. La fonction `vigie_saisir_dossier` vérifie la version puis enregistre et transmet dans une transaction. Vider les anciennes files avant la bascule. |
 | `evaluation-ppe.sql` | Mesure de la comparaison des noms (précision, rappel, F1) sur 30 cas fictifs étiquetés, règle exacte contre règle actuelle. Lecture seule. |
 | `donnees-demo.sql` | Remise à zéro avant une séance de test : alertes non lues, 5 dossiers membres, pièces. |
 | `tests-roles.sql` | Vérifie les règles d'accès sous chaque rôle, puis annule tout (`rollback`). |
@@ -201,7 +202,7 @@ vigie_dossiers validé ──(déclencheur)──> companies + accounts (nouveau
 ## Mise en place
 
 1. Exécuter `schema.sql`, `liaison.sql`, `donnees-enrichies.sql`,
-   `administration.sql`, `ppe.sql`, `ppe-listes.sql` puis `donnees-demo.sql` avec le rôle `postgres`
+   `administration.sql`, `ppe.sql`, `ppe-listes.sql`, `conflits.sql` puis `donnees-demo.sql` avec le rôle `postgres`
    (éditeur SQL de Supabase). **Attention** : à partir d'`administration.sql`,
    les applications d'une version antérieure ne peuvent plus lire la base
    (elles ne déclarent pas leur session) ; installez les nouvelles versions.

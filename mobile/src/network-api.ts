@@ -1,3 +1,4 @@
+import { suivi } from "./connectivite";
 // Connexion à l'API du poste de conformité (voir
 // desktop/src-tauri/src/api.rs). Le mobile fonctionne entièrement sans elle
 // (mode dégradé sur ses données locales), mais dès que les deux appareils
@@ -104,6 +105,7 @@ export async function synchroniserAvecLePoste(adresseBase?: string): Promise<{ a
   const jeton = jetonPosteEnregistre();
   if (!base || !jeton) return null;
 
+  const signaler = suivi("demo");
   const controleur = new AbortController();
   const delai = setTimeout(() => controleur.abort(), DELAI_TENTATIVE_MS);
   try {
@@ -111,7 +113,7 @@ export async function synchroniserAvecLePoste(adresseBase?: string): Promise<{ a
       signal: controleur.signal,
       headers: { "x-vigie-token": jeton },
     });
-    if (!reponse.ok) return null;
+    if (!reponse.ok) { signaler(false); return null; }
     const sanctions = (await reponse.json()) as SanctionApi[];
 
     const connues = new Set(alertes.map((a) => a.id));
@@ -138,8 +140,10 @@ export async function synchroniserAvecLePoste(adresseBase?: string): Promise<{ a
       ajoutees += 1;
     }
 
+    signaler(true, true);
     return { ajoutees };
   } catch {
+    signaler(false);
     // Hors ligne, poste injoignable, adresse ou jeton faux : le mode
     // dégradé reprend la main sans que l'agent ait à s'en préoccuper.
     return null;

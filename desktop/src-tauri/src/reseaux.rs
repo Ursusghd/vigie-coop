@@ -192,7 +192,34 @@ pub fn detecter(operations: &[Operation], titulaires: &HashMap<String, Titulaire
             a.le.cmp(&b.le).then_with(|| a.contrepartie.cmp(&b.contrepartie)).then(a.montant.total_cmp(&b.montant))
         });
     }
-    par_compte.iter().filter_map(|(compte, liste)| analyser(compte, liste, &par_compte, titulaires, observe_depuis)).collect()
+    par_compte.iter().filter_map(|(compte, liste)| {
+        let mut signal = analyser(compte, liste, &par_compte, titulaires, observe_depuis);
+        if let Some((montant, motif)) = reactivation(liste, observe_depuis, 6, 1_000_000.0) {
+            let r = signal.get_or_insert_with(|| ReseauDetecte {
+                compte: compte.to_string(), gravite: "elevee".into(), categorie: "Compte dormant réactivé".into(),
+                regles: vec![], motifs: vec![], montant, noeuds: vec![], liens: vec![],
+            });
+            r.regles.push("M09".into());
+            r.motifs.push(motif);
+        }
+        signal
+    }).collect()
+}
+
+// M09 exige deux mouvements réels, jamais une simple date d’ouverture.
+fn reactivation(ops: &[&Operation], depuis: NaiveDateTime, mois: u32, minimum: f64) -> Option<(f64,String)> {
+    for i in (1..ops.len()).rev() {
+        let debut = ops[i].le;
+        if debut < depuis { break; }
+        let precedent = ops[i-1].le;
+        if debut < precedent.checked_add_months(chrono::Months::new(mois))? { continue; }
+        let flux: f64 = ops[i..].iter().take_while(|o| o.le < debut + Duration::days(30)).map(|o| o.montant).sum();
+        if flux >= minimum {
+            return Some((flux, format!("M09 · Après le {}, aucun mouvement pendant au moins {mois} mois. Reprise le {} : {:.0} FCFA de flux cumulés sur les 30 premiers jours observés (seuil {:.0} FCFA). Vérifier une reprise saisonnière.",
+                precedent.format("%d/%m/%Y"), debut.format("%d/%m/%Y"), flux, minimum)));
+        }
+    }
+    None
 }
 
 fn analyser(
@@ -579,6 +606,16 @@ mod tests {
         noms.iter()
             .map(|(c, n, i)| (c.to_string(), Titulaire { nom: n.to_string(), identifiant: Some(i.to_string()) }))
             .collect()
+    }
+
+    #[test]
+    fn reactivation_exige_un_historique_et_un_flux_suffisant() {
+        let mut ops = vec![op("D", "2026-07-01 09:00", Depot, 600_000.0, "")];
+        assert!(detecter(&ops,&HashMap::new()).is_empty());
+        ops.push(op("D", "2026-01-01 09:00", Retrait, 10.0, ""));
+        assert!(detecter(&ops,&HashMap::new()).is_empty());
+        ops.push(op("D", "2026-07-02 09:00", Retrait, 400_000.0, ""));
+        assert_eq!(detecter(&ops,&HashMap::new())[0].regles, vec!["M09"]);
     }
 
     fn circuit() -> Vec<Operation> {

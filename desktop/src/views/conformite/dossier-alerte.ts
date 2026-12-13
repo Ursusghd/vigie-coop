@@ -67,7 +67,7 @@ export function renderDossierAlerte(container: HTMLElement) {
         <div class="content__actions">
           ${severityBadge(alerte!.gravite)}
           <button class="btn btn--primary" id="fiche-analyse">Fiche d'analyse</button>
-          <button class="btn btn--primary" id="question-assistant">Poser une question</button>
+          <button class="btn btn--primary" id="question-assistant">Aide à l’analyse</button>
           <button class="btn" id="exporter-rapport">Exporter PDF</button>
           <button class="btn" id="ouvrir-client">Fiche client</button>
         </div>

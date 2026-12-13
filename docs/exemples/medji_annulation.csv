@@ -1,0 +1,2 @@
+reference;source_account_number;destination_account_number;amount;currency;occurred_at;status;operation_type;channel;city
+VCF-MDJ-0025;CF-914900;CF-914900;230000;XOF;2026-09-18 12:02:00;reversed;depot;guichet;Cotonou

@@ -54,8 +54,7 @@ dépôt, dossier `docs/exemples/`, ou joints à ce fichier par l'équipe) :
 
 ## 4. À savoir
 
-- L'écran **Assistant** (IA locale) affiche un message d'indisponibilité si
-  Ollama n'est pas installé : c'est attendu, le reste fonctionne.
+- L’aide à l’analyse fonctionne sur le poste, sans modèle externe.
 - Au démarrage, l'application ouvre un port réseau local (4737) destiné à
   l'application mobile : Windows peut demander l'autorisation du pare-feu.
   Il est possible de refuser pour ce test.
