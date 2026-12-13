@@ -1244,9 +1244,11 @@ fn exporter_rapport_activite(
 /// alors la session locale) ; l'écran affiche le décompte de 30 secondes.
 /// Ne compte pas comme une activité de l'agent.
 #[tauri::command]
-async fn central_verifier_session(central: State<'_, CentralState>) -> Result<bool, String> {
+async fn central_verifier_session(auth: State<'_, AuthState>, central: State<'_, CentralState>) -> Result<bool, String> {
     if !central.session_ouverte() {
-        return Ok(false);
+        // Session ouverte sans réseau : rien à vérifier tant que le serveur
+        // n'est pas joignable ; pas de décompte de déconnexion.
+        return Ok(auth.email_session_centrale().ok().flatten().is_some());
     }
     match central.fonction("vigie_session_valide", serde_json::json!({})).await {
         Ok(valeur) => Ok(valeur.as_bool().unwrap_or(false)),
@@ -1344,6 +1346,77 @@ async fn suivre_centrale(app: AppHandle) {
         let journal = app.state::<JournalState>();
         let auth = app.state::<AuthState>();
         let en_ligne = if central.disponible() { Some(central.joignable().await) } else { None };
+        let cache = app.state::<CacheCentral>();
+        let etat_hl = app.state::<Mutex<EtatHorsLigne>>();
+        let email_session = auth.email_session_centrale().ok().flatten();
+
+        // Retour du réseau après une connexion ouverte sans réseau : la
+        // session reprend avec le jeton de renouvellement gardé, sans code.
+        if en_ligne == Some(true) && !central.session_ouverte() {
+            if let Some(email) = &email_session {
+                if let Ok(Some(identite)) = cache.identite_par_email(email) {
+                    match identite.rafraichissement.as_deref() {
+                        Some(jeton) => match central.reprendre(jeton).await {
+                            Ok(()) => {
+                                if let Ok(acteur) = auth.exiger_en_fond() {
+                                    let _ = journal.tracer(&acteur, "session_reprise", "session", "retour du réseau");
+                                }
+                            }
+                            Err(erreur) if erreur == central::ERREUR_RESEAU => {}
+                            Err(_) => {
+                                // Jeton refusé (mot de passe changé, session
+                                // fermée ailleurs) : il faut une connexion
+                                // complète ; la file reste sur le poste.
+                                let _ = cache.changer_rafraichissement(email, None);
+                                let _ = auth.se_deconnecter();
+                            }
+                        },
+                        None => {
+                            let _ = auth.se_deconnecter();
+                        }
+                    }
+                }
+            }
+        }
+
+        // Jeton de renouvellement à jour : le serveur le change à chaque
+        // renouvellement, l'ancien ne vaut plus.
+        if central.session_ouverte() {
+            if let (Some(email), Some(jeton)) = (&email_session, central.rafraichissement_courant()) {
+                let _ = cache.changer_rafraichissement(email, Some(&jeton));
+            }
+        }
+
+        if en_ligne == Some(true) && central.session_ouverte() {
+            // 0. La file des actes faits sans réseau part, dans l'ordre.
+            if let Ok(acteur) = auth.exiger_en_fond() {
+                for (id, fonction, parametres, libelle, _le) in cache.file(&acteur.identifiant).unwrap_or_default() {
+                    match central.fonction(&fonction, parametres).await {
+                        Ok(_) => {
+                            let _ = cache.retirer(id);
+                            let _ = journal.tracer(&acteur, "acte_envoye", "base centrale", &libelle);
+                        }
+                        Err(erreur) if erreur_de_reseau(&erreur) => break,
+                        Err(erreur) => {
+                            let _ = cache.retirer(id);
+                            let _ = journal.tracer(&acteur, "acte_refuse", "base centrale", &format!("{libelle} : {erreur}"));
+                            if let Ok(mut e) = etat_hl.lock() {
+                                e.refuses += 1;
+                            }
+                        }
+                    }
+                }
+            }
+            if let Ok(mut e) = etat_hl.lock() {
+                e.hors_ligne = false;
+                e.copie_du = None;
+            }
+        }
+        if en_ligne == Some(false) {
+            if let Ok(mut e) = etat_hl.lock() {
+                e.hors_ligne = true;
+            }
+        }
 
         if en_ligne == Some(true) && central.session_ouverte() {
             let acteur = auth.exiger_en_fond().ok();
