@@ -94,17 +94,25 @@ export function renderPpeCentral(container: HTMLElement) {
             <span class="fiche__aide">${s.dernierSucces ? `Dernière lecture réussie : ${e(instant(s.dernierSucces))}` : "Jamais lue avec succès"}${s.message ? ` · ${e(s.message)}` : ""}</span>
           </div>`).join("") : `<span class="fiche__aide">${p.surveille ? "Pas encore lu : le robot lira ce pays à son prochain passage (chaque matin)." : "—"}</span>`}</td>
       </tr>`).join("");
-    const pays = listes.filter((p) => p.personnes || p.anciens);
     return `${blocOpenSanctions()}
-      <table class="table"><thead><tr><th>Pays ou zone surveillé</th><th>Personnes connues</th><th>Sources</th></tr></thead><tbody>${lignes}</tbody></table>
-      <form data-recherche style="display:flex;gap:var(--space-2);flex-wrap:wrap;align-items:flex-end;padding:var(--space-3);">
-        <label class="field">Chercher un nom ou une fonction<input class="login__input" name="texte" value="${e(recherche.texte)}" placeholder="ex. ADJOVI, ministre, directeur général…" /></label>
+      <table class="table"><thead><tr><th>Pays ou zone surveillé</th><th>Personnes connues</th><th>Sources</th></tr></thead><tbody>${lignes}</tbody></table>`;
+  };
+
+  // Recherche dans les listes officielles, en haut de l'écran. La base
+  // tolère les fautes : un nom mal écrit ressort quand même, marqué
+  // « nom approchant » ; les correspondances exactes passent en premier.
+  const PROXIMITE: Record<string, string> = { approchant: "nom approchant", partiel: "un mot non retrouvé" };
+  const blocRecherche = () => {
+    const pays = (listes ?? []).filter((p) => p.personnes || p.anciens);
+    return `
+      <form data-recherche style="display:flex;gap:var(--space-2);flex-wrap:wrap;align-items:flex-end;">
+        <label class="field" style="flex:1;min-width:260px;">Nom (même mal écrit) ou fonction<input class="login__input" name="texte" value="${e(recherche.texte)}" placeholder="ex. Faure Gnassingbe, ADJOVI, ministre…" /></label>
         <label class="field">Pays<select class="login__input" name="pays"><option value="">Tous</option>${pays.map((p) => `<option value="${e(p.code)}" ${recherche.pays === p.code ? "selected" : ""}>${e(p.nom)}</option>`).join("")}</select></label>
-        <button class="btn">Chercher</button>
+        <button class="btn btn--primary">Chercher</button>
       </form>
-      ${resultats === null ? "" : resultats.length === 0 ? vide("Aucune personne trouvée") : `
-        <table class="table"><thead><tr><th>Nom</th><th>Fonction</th><th>Source</th><th>Sur la liste</th></tr></thead><tbody>${resultats.map((o) => `
-          <tr><td>${e(o.nom)}${o.alias?.length ? `<br/><span class="fiche__aide">Autres noms : ${e(o.alias.join(", "))}</span>` : ""}${o.naissance ? `<br/><span class="fiche__aide">Naissance : ${e(o.naissance.replaceAll(";", ", "))}</span>` : ""}</td>
+      ${resultats === null ? "" : resultats.length === 0 ? vide("Aucune personne trouvée, même en tolérant des fautes") : `
+        <table class="table" style="margin-top:var(--space-3);"><thead><tr><th>Nom</th><th>Fonction</th><th>Source</th><th>Sur la liste</th></tr></thead><tbody>${resultats.map((o) => `
+          <tr><td>${e(o.nom)}${o.proximite && PROXIMITE[o.proximite] ? ` <span class="severity severity--moderee">${e(PROXIMITE[o.proximite])}</span>` : ""}${o.alias?.length ? `<br/><span class="fiche__aide">Autres noms : ${e(o.alias.join(", "))}</span>` : ""}${o.naissance ? `<br/><span class="fiche__aide">Naissance : ${e(o.naissance.replaceAll(";", ", "))}</span>` : ""}</td>
           <td>${e(o.fonction)}</td><td>${lien(o.url, o.source)}</td>
           <td>${o.retireLe ? `N'y figure plus depuis le ${e(jour(o.retireLe))}` : `Depuis le ${e(jour(o.premiereVue))}`}</td></tr>`).join("")}</tbody></table>
         ${resultats.length === 200 ? `<p class="fiche__aide">200 premiers résultats : précisez la recherche.</p>` : ""}`}`;
@@ -156,6 +164,7 @@ export function renderPpeCentral(container: HTMLElement) {
     racine.innerHTML = `${entete("Base centrale · partagée avec les téléphones", "Personnes politiquement exposées",
       "Une PPE n'est jamais bloquée : autorisez la relation en établissant l'origine du patrimoine et des fonds, ou écartez la qualification. Réévaluation à 3 ans.")}
       ${bandeau(info, erreur)}
+      ${listes === null ? "" : surface("Rechercher une personne politiquement exposée", blocRecherche(), true)}
       ${cas === null ? (erreur ? "" : vide("Chargement…")) :
         surface(`À examiner (${aExaminer.length})`, aExaminer.length ? aExaminer.map(carte).join("") : vide("Aucun cas en attente"), true) +
         surface(`Décidés (${decides.length})`, decides.length ? decides.map(carte).join("") : vide("Aucune décision pour l'instant"), true)}

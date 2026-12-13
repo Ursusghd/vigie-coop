@@ -550,25 +550,82 @@ $$;
 
 -- Recherche dans les listes (nom, autre nom connu ou fonction), 200
 -- résultats au plus.
+-- Recherche tolérante dans les listes officielles : un nom mal écrit doit
+-- quand même ressortir (« faure gnassigbe » retrouve « Faure Gnassingbé »).
+-- 1. Rapprochement phonétique léger des deux côtés : lettres doublées,
+--    ph/f, y/i, ou/u, h muet après une consonne (« dh » → « d »).
+create or replace function public.vigie__mot_phonetique(p text)
+returns text
+language sql immutable set search_path = ''
+as $$
+  select regexp_replace(
+           replace(replace(replace(regexp_replace(coalesce(p, ''), '([bcdfgjklmnpqrstvwxz])h', '\1', 'g'),
+                                   'ph', 'f'), 'y', 'i'), 'ou', 'u'),
+           '(.)\1+', '\1', 'g')
+$$;
+
+-- 2. Écart entre un mot tapé et un mot du nom, ou null s'ils ne se
+--    ressemblent pas. Tolérance selon la longueur du mot tapé : aucune
+--    faute jusqu'à 3 lettres, 1 jusqu'à 5, 2 jusqu'à 8, 3 au-delà. Un début
+--    de mot suffit (« gnass » retrouve « gnassingbe »).
+create or replace function public.vigie__ecart_mot(p_saisi text, p_mot text)
+returns integer
+language sql immutable set search_path = ''
+as $$
+  with v as (
+    select public.vigie__mot_phonetique(p_saisi) s, public.vigie__mot_phonetique(p_mot) m,
+           case when length(p_saisi) <= 3 then 0 when length(p_saisi) <= 5 then 1
+                when length(p_saisi) <= 8 then 2 else 3 end tolerance
+  ), d as (
+    select case
+             when p_saisi = p_mot or v.s = v.m then 0
+             when length(p_saisi) >= 3 and (p_mot like p_saisi || '%' or v.m like v.s || '%') then 0
+             else least(extensions.levenshtein(v.s, v.m),
+                        extensions.levenshtein(v.s, left(v.m, length(v.s)))
+                          + case when length(v.m) > length(v.s) then 0 else 1 end)
+           end ecart, v.tolerance
+      from v
+  )
+  select case when ecart <= tolerance then ecart end from d
+$$;
+
 create or replace function public.vigie_ppe_officiels(p_pays text default null, p_recherche text default null)
 returns jsonb
 language plpgsql security definer set search_path = ''
 as $$
 declare
   v_mots text[] := public.vigie__mots_nom(p_recherche);
+  n integer := cardinality(public.vigie__mots_nom(p_recherche));
 begin
   perform public.vigie__exiger_role('conformite');
   return coalesce((
-    select jsonb_agg(x.j order by x.retire, x.nom)
-      from (select (o.retire_le is not null) retire, o.nom,
+    select jsonb_agg(x.j order by x.trouves desc, x.ecart, x.retire, x.nom)
+      from (select (o.retire_le is not null) retire, o.nom, c.trouves, c.ecart,
                    jsonb_build_object('nom', o.nom, 'fonction', o.fonction, 'pays', o.pays, 'source', s.nom,
                      'url', coalesce(o.url, s.url), 'methode', s.methode, 'naissance', o.naissance, 'alias', o.alias,
-                     'premiereVue', o.premiere_vue, 'derniereVue', o.derniere_vue, 'retireLe', o.retire_le) j
-              from public.vigie_ppe_officiels o join public.vigie_ppe_sources s on s.id = o.source_id
+                     'premiereVue', o.premiere_vue, 'derniereVue', o.derniere_vue, 'retireLe', o.retire_le,
+                     -- exact : tous les mots tels quels ; approchant : à
+                     -- quelques lettres près ; partiel : un mot tapé n'a
+                     -- pas été retrouvé.
+                     'proximite', case when n = 0 or (c.trouves = n and c.ecart = 0) then 'exact'
+                                       when c.trouves = n then 'approchant' else 'partiel' end) j
+              from public.vigie_ppe_officiels o
+              join public.vigie_ppe_sources s on s.id = o.source_id
+              cross join lateral (
+                -- Pour chaque mot tapé, le mot du nom le plus proche.
+                select count(m.ecart)::integer trouves, coalesce(sum(m.ecart), 0)::integer ecart
+                  from unnest(v_mots) t(mot)
+                  cross join lateral (
+                    select min(public.vigie__ecart_mot(t.mot, w)) ecart from unnest(o.mots_tous) w
+                  ) m
+              ) c
              where (p_pays is null or o.pays = p_pays)
-               and (cardinality(v_mots) = 0 or o.mots_tous operator(pg_catalog.@>) v_mots
+               and (n = 0
+                    -- Tous les mots retrouvés, ou tous sauf un quand on en
+                    -- a tapé au moins deux (un mot trop déformé).
+                    or c.trouves >= greatest(1, n - 1)
                     or public.vigie__mots(o.fonction) operator(pg_catalog.@>) public.vigie__mots(p_recherche))
-             order by (o.retire_le is not null), o.nom
+             order by c.trouves desc, c.ecart, (o.retire_le is not null), o.nom
              limit 200) x), '[]'::jsonb);
 end
 $$;
@@ -676,6 +733,7 @@ $$;
 -- 5. Droits
 -- ---------------------------------------------------------------------------
 
+revoke all on function public.vigie__mot_phonetique(text), public.vigie__ecart_mot(text, text) from public, anon, authenticated;
 revoke all on function public.vigie__mots_nom(text), public.vigie__noms_concordent(text[], text[]),
   public.vigie__mots_proches(text, text), public.vigie__ecarts_noms(text[], text[]),
   public.vigie__naissances_compatibles(date, text),

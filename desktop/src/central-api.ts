@@ -198,6 +198,8 @@ export interface OfficielPpe {
   premiereVue: string;
   derniereVue: string;
   retireLe: string | null;
+  /** exact, approchant (à quelques lettres près) ou partiel (un mot tapé non retrouvé). */
+  proximite?: "exact" | "approchant" | "partiel";
 }
 
 export interface DossierCentral {
