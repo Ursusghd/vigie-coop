@@ -37,3 +37,20 @@ export function sauvegarderBases(): Promise<string> {
 export function renouvelerCleBases(): Promise<void> {
   return invoke<void>("renouveler_cle_bases");
 }
+
+/** Dossier de dépôt du core banking et derniers fichiers (ou extractions du
+ * connecteur) traités automatiquement. */
+export interface ResultatDepot {
+  fichier: string;
+  nature: string;
+  reussi: boolean;
+  message: string;
+  lignes: number;
+  rejetees: number;
+  alertes: number;
+  le: string;
+}
+
+export function lireEtatDepot(): Promise<{ dossier: string; derniers: ResultatDepot[] }> {
+  return invoke<{ dossier: string; derniers: ResultatDepot[] }>("etat_depot");
+}

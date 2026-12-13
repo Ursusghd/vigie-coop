@@ -294,3 +294,62 @@ Une simple contrepartie (le compte d'un tiers qui reçoit un virement) n'ouvre p
 - **Versant crédit des virements** : non profilé (un client qui reçoit de nombreux virements n'a pas de baseline sur ces entrées).
 - **Performance** : chaque import relance la détection complète et l'évaluation de toutes les règles sur toutes les transactions. Adapté au volume d'une Coopec ; non mesuré au delà de quelques milliers d'opérations.
 - Les mandataires ne sont pas importés (§ 8) : les scénarios « compte mule » qui en dépendent restent hors de portée de l'import.
+
+
+## Import automatique : dossier de dépôt et connecteur direct (14 décembre 2026)
+
+Deux moyens de faire entrer les données du core banking **sans action de
+l'agent**, exécutés par le poste toutes les 30 secondes (`depot.rs`,
+`connecteur.rs`). Les deux suivent exactement le chemin d'un import fait à
+l'écran : mêmes contrôles ligne par ligne, mêmes colonnes, profilage et
+règles relancés, alertes envoyées vers la file commune, aucun doublon.
+
+### Dossier de dépôt
+
+Le core banking, ou une tâche planifiée de la caisse, dépose ses exports dans :
+
+```
+%APPDATA%\com.cif.vigiecoop\Depot core banking\
+    comptes\        exports des comptes (CSV, XLSX), traités en premier
+    transactions\   exports des opérations
+    traites\        fichiers importés, préfixés par la date
+    rejetes\        fichiers illisibles, avec un rapport .txt
+```
+
+Le chemin exact s'affiche dans l'écran Import données, avec les derniers
+fichiers traités. La variable `VIGIE_DOSSIER_DEPOT` permet de choisir un
+autre dossier, par exemple un partage réseau. Un fichier modifié il y a
+moins de 10 secondes attend le passage suivant (écriture en cours).
+
+Si les en-têtes de l'export ne sont pas reconnus, déposer à la racine
+`correspondance-comptes.json` ou `correspondance-transactions.json` : code
+de l'information vers numéro de colonne (à partir de 0), par exemple
+`{ "account_number": 0, "owner_name": 2, "opened_at": 5 }`.
+
+### Connecteur direct (lecture de la base du core banking)
+
+Fichier `connecteur.json`, à côté des bases du poste
+(`%APPDATA%\com.cif.vigiecoop\`) :
+
+```json
+{
+  "pilote": "odbc",
+  "connexion": "Driver={ODBC Driver 18 for SQL Server};Server=srv-cbs;Database=CBS;UID=vigie_lecture;PWD=…;TrustServerCertificate=yes",
+  "intervalleMinutes": 15,
+  "comptes": "SELECT NUM_CPTE AS account_number, NPI AS owner_identifier, NOM AS owner_name, 'personne physique' AS party_type, DATE_OUV AS opened_at, 'actif' AS status FROM CLIENT",
+  "transactions": "SELECT NUM_PIECE AS reference, CPTE AS source_account_number, CPTE AS destination_account_number, MONTANT AS amount, 'XOF' AS currency, DATE_OP AS occurred_at, 'posted' AS status, NATURE AS operation_type FROM MOUVEMENT WHERE DATE_OP >= ':depuis'"
+}
+```
+
+- **Un connecteur par logiciel = ces deux requêtes**, écrites une fois avec
+  l'informaticien de la caisse : les alias SQL donnent aux colonnes les noms
+  du format d'import (§ 4).
+- **`:depuis`** est remplacé par l'heure de la dernière extraction réussie
+  moins un jour : seules les opérations récentes sont relues, et une
+  opération déjà lue ne crée pas de doublon.
+- **Pilotes** : `sqlite` (intégré), `odbc` (installateur Windows : SQL
+  Server, Oracle, MySQL, PostgreSQL… avec le pilote ODBC de l'éditeur).
+- **Lecture seule** : utiliser un compte de base qui n'a que le droit de
+  lecture ; le connecteur n'écrit jamais dans le core banking.
+- Chaque extraction (réussie ou non) est inscrite au journal d'audit et
+  affichée dans l'écran Import données.

@@ -3,10 +3,12 @@
 mod auth;
 mod catalogue;
 mod central;
+mod connecteur;
 mod declaration_soupcon;
 mod base;
 mod cache_central;
 mod demo_mode;
+mod depot;
 mod fiche_analyse;
 mod identity;
 mod import_fichier;
@@ -1398,6 +1400,93 @@ pub struct SuiviCentrale {
 const INTERVALLE_ANALYSE_AUTO: std::time::Duration = std::time::Duration::from_secs(15 * 60);
 const INTERVALLE_SUIVI: std::time::Duration = std::time::Duration::from_secs(30);
 
+/// Dossier de dépôt du core banking et derniers fichiers traités.
+pub struct SuiviDepot {
+    pub dossier: std::path::PathBuf,
+    pub derniers: Mutex<Vec<depot::ResultatDepot>>,
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct VueDepot {
+    dossier: String,
+    derniers: Vec<depot::ResultatDepot>,
+}
+
+#[tauri::command]
+fn etat_depot(auth: State<'_, AuthState>, suivi: State<'_, SuiviDepot>) -> Result<VueDepot, String> {
+    auth.exiger_conformite()?;
+    Ok(VueDepot {
+        dossier: suivi.dossier.display().to_string(),
+        derniers: suivi.derniers.lock().map(|d| d.clone()).unwrap_or_default(),
+    })
+}
+
+/// Toutes les 30 secondes : importe les fichiers déposés par le core
+/// banking et, à son intervalle, lit directement la base du core banking
+/// (connecteur.json), puis met en file les alertes vers la base centrale.
+async fn surveiller_depot(app: AppHandle) {
+    let mut dernier_connecteur: Option<std::time::Instant> = None;
+    loop {
+        tokio::time::sleep(std::time::Duration::from_secs(30)).await;
+        let a = app.clone();
+        let repertoire = match a.path().app_data_dir() {
+            Ok(r) => r,
+            Err(_) => continue,
+        };
+        let config = match connecteur::charger(&repertoire) {
+            Ok(c) => c,
+            Err(erreur) => {
+                eprintln!("{erreur}");
+                None
+            }
+        };
+        let lancer_connecteur = config.as_ref().is_some_and(|c| {
+            dernier_connecteur.is_none_or(|d| d.elapsed() >= std::time::Duration::from_secs(c.intervalle_minutes.max(1) * 60))
+        });
+        if lancer_connecteur {
+            dernier_connecteur = Some(std::time::Instant::now());
+        }
+        let _ = tauri::async_runtime::spawn_blocking(move || {
+            let suivi = a.state::<SuiviDepot>();
+            let journal = a.state::<JournalState>();
+            let tracer = |action: &str, objet: &str, detail: &str| {
+                let _ = journal.tracer_api("depot", action, objet, detail);
+            };
+            let mut resultats = depot::traiter(
+                &suivi.dossier,
+                &a.state::<NetworkState>(),
+                &a.state::<Arc<ProfilageState>>(),
+                &a.state::<Arc<ReglesState>>(),
+                &tracer,
+            );
+            if let (true, Some(config)) = (lancer_connecteur, config.as_ref()) {
+                resultats.extend(connecteur::extraire(
+                    config,
+                    &repertoire,
+                    &a.state::<NetworkState>(),
+                    &a.state::<Arc<ProfilageState>>(),
+                    &a.state::<Arc<ReglesState>>(),
+                    &tracer,
+                ));
+            }
+            if resultats.is_empty() {
+                return;
+            }
+            if resultats.iter().any(|r| r.reussi) {
+                let _ = deposer_alertes_import(&a.state::<CacheCentral>(), &a.state::<Arc<ProfilageState>>());
+            }
+            if let Ok(mut derniers) = suivi.derniers.lock() {
+                for r in resultats {
+                    derniers.insert(0, r);
+                }
+                derniers.truncate(20);
+            };
+        })
+        .await;
+    }
+}
+
 async fn suivre_centrale(app: AppHandle) {
     let mut hors_ligne_avant = false;
     let mut derniere_analyse: Option<std::time::Instant> = None;
@@ -1804,6 +1893,14 @@ pub fn run() {
             });
             app.manage(SuiviCentrale::default());
             tauri::async_runtime::spawn(suivre_centrale(app.handle().clone()));
+            // Dossier de dépôt du core banking : importé tout seul (depot.rs).
+            let dossier_depot = depot::dossier(&app_data_dir);
+            if let Err(erreur) = depot::preparer(&dossier_depot) {
+                eprintln!("{erreur}");
+            }
+            eprintln!("Dossier de dépôt du core banking : {}", dossier_depot.display());
+            app.manage(SuiviDepot { dossier: dossier_depot, derniers: Mutex::new(Vec::new()) });
+            tauri::async_runtime::spawn(surveiller_depot(app.handle().clone()));
             app.manage(journal_state);
 
             let database_path = app_data_dir.join("vigie-coop-network.sqlite");
@@ -1887,6 +1984,7 @@ pub fn run() {
             etat_application,
             etat_hors_ligne,
             etat_api,
+            etat_depot,
             sauvegarder_bases,
             renouveler_cle_bases,
             renouveler_jeton_integration,

@@ -10,7 +10,7 @@ import {
   type CoreImportResult,
   type FichierLu,
 } from "../../import-api";
-import { lireEtatApi, renouvelerJetonApi, renouvelerJetonIntegration, type EtatApi } from "../../appairage-api";
+import { lireEtatApi, lireEtatDepot, renouvelerJetonApi, renouvelerJetonIntegration, type EtatApi, type ResultatDepot } from "../../appairage-api";
 import { openUrl } from "@tauri-apps/plugin-opener";
 
 // Import en trois temps : choisir le fichier, dire quelle colonne contient
@@ -217,6 +217,7 @@ export function renderImports(container: HTMLElement) {
   // fichier (jamais la valeur du jeton), ou l'erreur.
   let etatJeton = "";
   let etatApi: EtatApi | null = null;
+  let depot: { dossier: string; derniers: ResultatDepot[] } | null = null;
   let preparation: Preparation | null = null;
   const states: Record<CoreImportKind, string> = {
     accounts: `<div class="empty empty--compact"><div class="empty__title">Aucun fichier de comptes importé</div></div>`,
@@ -257,6 +258,19 @@ export function renderImports(container: HTMLElement) {
             <div><strong>Profilage</strong><span>Un dossier par compte. Dépôt rattaché au compte crédité, retrait et virement au compte débité ; sans type_operation, l'opération est lue comme un virement. Les alertes apparaissent dans Profilage et Alertes.</span></div>
             <div><strong>Temps réel</strong><span>Sans API core banking, les traitements démarrent dès que le fichier est reçu.</span></div>
           </div>
+        </div>
+      </section>
+
+      <section class="surface import-guide">
+        <div class="surface__header">
+          <div>
+            <div class="surface__title">Import automatique depuis le core banking</div>
+            <div class="surface__meta">Les fichiers déposés dans ce dossier sont importés tout seuls (toutes les 30 secondes) ; la lecture directe de la base du core banking se règle dans connecteur.json.</div>
+          </div>
+        </div>
+        <div class="surface__body">
+          ${depot ? `<p>Dossier de dépôt : <code style="word-break:break-all;">${echapper(depot.dossier)}</code><br><span class="surface__meta">Sous-dossiers <code>comptes</code> et <code>transactions</code> ; les fichiers traités passent dans <code>traites</code>, les illisibles dans <code>rejetes</code> avec un rapport.</span></p>
+          ${depot.derniers.length ? `<table class="table"><thead><tr><th>Fichier</th><th>Nature</th><th>Résultat</th><th>Reçu</th></tr></thead><tbody>${depot.derniers.map((r) => `<tr><td>${echapper(r.fichier)}</td><td>${echapper(r.nature)}</td><td>${r.reussi ? "" : "❌ "}${echapper(r.message)}</td><td>${echapper(new Date(r.le).toLocaleString("fr-FR"))}</td></tr>`).join("")}</tbody></table>` : `<p class="surface__meta">Aucun fichier reçu depuis le démarrage.</p>`}` : "Lecture de l'état…"}
         </div>
       </section>
 
@@ -388,4 +402,17 @@ export function renderImports(container: HTMLElement) {
       if (container.isConnected) repeindre();
     })
     .catch(() => undefined);
+  const suivreDepot = () =>
+    void lireEtatDepot()
+      .then((etat) => {
+        const change = JSON.stringify(etat) !== JSON.stringify(depot);
+        depot = etat;
+        if (container.isConnected && change && !preparation) repeindre();
+      })
+      .catch(() => undefined);
+  suivreDepot();
+  const minuterieDepot = window.setInterval(() => {
+    if (!container.isConnected) return window.clearInterval(minuterieDepot);
+    suivreDepot();
+  }, 15_000);
 }

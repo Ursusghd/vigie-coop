@@ -70,7 +70,7 @@ jobs:
           VIGIE_CENTRAL_CLE: ${{ vars.VIGIE_CENTRAL_CLE }}
           # Production : démarre sans comptes ni données fictifs (demo_mode.rs).
           VIGIE_PRODUCTION: ${{ inputs.production && '1' || '' }}
-        run: npm run tauri build -- --bundles nsis --features chiffrement
+        run: npm run tauri build -- --bundles nsis --features "chiffrement odbc"
 
       - name: Publier l'installateur comme artefact
         uses: actions/upload-artifact@v4
