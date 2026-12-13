@@ -12,7 +12,11 @@
 
 const COMPTE = { motDePasse: "demo", nom: "KOSSOU A." };
 
+import { effacerSecret, ecrireSecret, lireSecret } from "./coffre";
+
 const CLE = "vigiecoop.mobile.session";
+/** Clé de la session, ouverte dans le coffre au démarrage (main.ts). */
+export const CLE_SESSION = CLE;
 
 export type Role = "front" | "conformite" | "superadmin";
 
@@ -35,11 +39,8 @@ export interface Session {
 /** Enregistre la session pour la durée de vie de l'onglet ou de
  * l'application : elle disparaît à la fermeture. */
 export function ouvrirSession(session: Session): Session {
-  try {
-    sessionStorage.setItem(CLE, JSON.stringify(session));
-  } catch {
-    /* stockage indisponible : la session vaut pour l'écran en cours */
-  }
+  // Chiffrée (coffre.ts) : elle porte les jetons d'accès à la base centrale.
+  ecrireSecret(CLE, JSON.stringify(session));
   return session;
 }
 
@@ -51,7 +52,7 @@ export function seConnecterDemo(): Session {
 
 export function sessionActive(): Session | null {
   try {
-    const brut = sessionStorage.getItem(CLE);
+    const brut = lireSecret(CLE);
     if (!brut) return null;
     const s = JSON.parse(brut) as Partial<Session>;
     if (!s.nom) return null;
@@ -63,11 +64,7 @@ export function sessionActive(): Session | null {
 }
 
 export function seDeconnecter() {
-  try {
-    sessionStorage.removeItem(CLE);
-  } catch {
-    /* rien à effacer */
-  }
+  effacerSecret(CLE);
 }
 
 /** Vérifie le code de démonstration sans ouvrir de session. */

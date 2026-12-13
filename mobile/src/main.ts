@@ -3,7 +3,7 @@ import { nombreEnAttente, arreterEnvoiAutomatique, demarrerEnvoiAutomatique, CLE
 import "./styles/app.css";
 import { installerProtections } from "./protections";
 import { ecrireSecret, lireSecret, ouvrirCoffre } from "./coffre";
-import { ouvrirSession, sessionActive, seConnecterDemo, seDeconnecter, verifierCode, type Session } from "./auth";
+import { CLE_SESSION, ouvrirSession, sessionActive, seConnecterDemo, seDeconnecter, verifierCode, type Session } from "./auth";
 import {
   alertes,
   ACTIONS,
@@ -1075,11 +1075,10 @@ document.addEventListener("visibilitychange", () => {
 
 // Le jeton du poste est lu dans le coffre (Keystore Android) avant le
 // premier écran : les écrans le lisent ensuite sans attendre.
-void ouvrirCoffre([CLE_JETON_POSTE, CLE_ATTENTE]).finally(() => {
-  // Dans l'APK, la file d'attente vit dans le coffre chiffré.
-  if (estNatif()) {
-    utiliserStockage({ getItem: (cle) => lireSecret(cle) || null, setItem: (cle, valeur) => ecrireSecret(cle, valeur) });
-  }
+void ouvrirCoffre([CLE_JETON_POSTE, CLE_ATTENTE], [CLE_SESSION]).finally(() => {
+  // File d'attente dans le coffre chiffré (Keystore dans l'APK, WebCrypto
+  // dans un navigateur).
+  utiliserStockage({ getItem: (cle) => lireSecret(cle) || null, setItem: (cle, valeur) => ecrireSecret(cle, valeur) });
   const session = sessionActive();
   if (session && session.mode === "demo" && !demoPermise()) {
     seDeconnecter();
