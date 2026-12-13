@@ -1,3 +1,4 @@
+import type { BeneficiaireEffectif } from "../../central-api";
 import {
   deciderDossier, enregistrerDossier, lireDossiers, lirePieces, renouvelerPiece, REPONSES_PPE, transmettreDossier,
   type DossierCentral, type ReponsePpe, type PieceClient, type StatutDossier,
@@ -71,6 +72,64 @@ const CASES: [keyof DossierCentral, string][] = [
   ["sans_mandataire", "Le membre ne désigne aucun mandataire"],
 ];
 
+// Personne morale : identité de l'entité et de son représentant, à la place
+// de la pièce d'identité d'une personne physique.
+const TEXTES_MORALE: [keyof DossierCentral, string][] = [
+  ["raison_sociale", "Raison sociale"], ["forme_juridique", "Forme juridique (association, GIE, SARL…)"],
+  ["rccm", "N° RCCM ou de récépissé"], ["ifu", "IFU (facultatif)"], ["siege_social", "Siège social"],
+  ["representant_nom", "Représentant légal : nom et prénoms"], ["representant_fonction", "Représentant légal : fonction"],
+  ["telephone", "Téléphone"], ["adresse", "Adresse de contact"], ["profession", "Activité"],
+  ["revenu_mensuel_declare", "Chiffre d'affaires mensuel déclaré (FCFA)"],
+  ["mandataire_nom", "Mandataire : nom et prénoms"], ["mandataire_npi", "Mandataire : NPI"], ["mandataire_lien", "Mandataire : lien avec l'entité"],
+];
+const CASES_MORALE: [keyof DossierCentral, string][] = [
+  ["statuts_vus", "J'ai vu les statuts et la pièce d'immatriculation"],
+  ["sans_mandataire", "L'entité ne désigne aucun mandataire"],
+];
+
+const estMorale = (d: DossierCentral) => d.type_membre === "morale";
+const textesDe = (d: DossierCentral) => (estMorale(d) ? TEXTES_MORALE : TEXTES);
+const casesDe = (d: DossierCentral) => (estMorale(d) ? CASES_MORALE : CASES);
+
+function ligneBeneficiaire(b: Partial<BeneficiaireEffectif>, i: number): string {
+  const entree = (cle: keyof BeneficiaireEffectif, libelle: string, attributs = "") =>
+    `<label class="field">${libelle}<input class="login__input" data-benef="${i}" data-cle="${cle}" value="${e(b[cle] === null || b[cle] === undefined ? "" : String(b[cle]))}" autocomplete="off" ${attributs} /></label>`;
+  return `<div class="field-grid beneficiaire" data-ligne="${i}" style="margin-bottom:var(--space-3);">
+    ${entree("nom", "Nom et prénoms")}${entree("npi", "NPI")}${entree("nationalite", "Nationalité")}
+    ${entree("part", "Part détenue (%)", 'inputmode="decimal"')}${entree("controle", "Contrôle exercé (si pas de part)")}
+    <label style="display:flex;gap:var(--space-2);align-items:center;"><input type="checkbox" data-benef="${i}" data-cle="ppe" ${b.ppe ? "checked" : ""} /> Personne politiquement exposée</label>
+    <div><button class="btn" type="button" data-retirer="${i}">Retirer</button></div>
+  </div>`;
+}
+
+function blocBeneficiaires(d: DossierCentral): string {
+  const liste = d.beneficiaires ?? [];
+  return surface("Bénéficiaires effectifs", `
+    <p class="fiche__aide">Toute personne physique qui détient plus de 25 % du capital ou des droits de vote, ou qui contrôle l'entité (loi 2024-01, art. 2). Chacun est comparé aux listes PPE et de sanctions après la validation.</p>
+    <div id="liste-beneficiaires">${liste.map(ligneBeneficiaire).join("")}</div>
+    <button class="btn" type="button" id="ajouter-beneficiaire">+ Ajouter un bénéficiaire effectif</button>`);
+}
+
+function lectureBeneficiaires(d: DossierCentral): string {
+  const liste = d.beneficiaires ?? [];
+  if (!liste.length) return champ("Bénéficiaires effectifs", "Aucun déclaré");
+  return champ("Bénéficiaires effectifs", liste.map((b) =>
+    `${b.nom}${b.part !== null && b.part !== undefined ? ` (${b.part} %)` : b.controle ? ` (${b.controle})` : ""}${b.ppe ? " · PPE" : ""}`).join(" ; "));
+}
+
+function lireBeneficiaires(racine: HTMLElement): BeneficiaireEffectif[] {
+  return [...racine.querySelectorAll<HTMLElement>(".beneficiaire")].map((ligne) => {
+    const v = (cle: string) => ligne.querySelector<HTMLInputElement>(`[data-cle="${cle}"]`)?.value.trim() ?? "";
+    const part = v("part").replace(",", ".");
+    if (part && !/^\d+(\.\d+)?$/.test(part)) throw new Error("La part d'un bénéficiaire effectif doit être un nombre (par exemple 40).");
+    return {
+      nom: v("nom"), npi: v("npi"), nationalite: v("nationalite"),
+      part: part ? Number(part) : null, controle: v("controle"),
+      ppe: ligne.querySelector<HTMLInputElement>('[data-cle="ppe"]')?.checked ?? false,
+    };
+  });
+}
+
 const CHAMPS_PPE: [keyof DossierCentral, string][] = [
   ["ppe_fonction", "Fonction exercée (ministre, député, directeur général…)"],
   ["ppe_organisme", "Organisme (ministère, entreprise publique, parti…)"],
@@ -120,20 +179,22 @@ export function renderDossierCentral(container: HTMLElement) {
     const modifiable = estFront() && (d.statut === "a_completer" || d.statut === "renvoye");
     const aDecider = !estFront() && d.statut === "transmis";
     racine.innerHTML = `
-      ${entete(`${d.reference} · ${d.agence}`, `${d.nom} ${d.prenoms}`, `Né(e) le ${jour(d.date_naissance)} · ${d.npi ?? ""}`, `${badge(d.statut)} <button class="btn" id="retour">← Dossiers</button>`)}
+      ${entete(`${d.reference} · ${d.agence}`, estMorale(d) ? (d.raison_sociale || d.nom) : `${d.nom} ${d.prenoms}`, estMorale(d) ? `Personne morale${d.forme_juridique ? ` · ${d.forme_juridique}` : ""}${d.rccm ? ` · ${d.rccm}` : ""}` : `Né(e) le ${jour(d.date_naissance)} · ${d.npi ?? ""}`, `${badge(d.statut)} <button class="btn" id="retour">← Dossiers</button>`)}
       ${bandeau(info, erreur)}
       ${d.statut === "renvoye" ? bandeau("", `Renvoyé par ${d.decide_par_nom} : ${d.motif_renvoi}`) : ""}
       ${modifiable
         ? `<form id="saisie">${surface("Compléments", `<div class="field-grid">
-              ${TEXTES.map(([c, l]) => `<label class="field">${e(l)}<input class="login__input" data-champ="${c}" value="${e(d[c])}" autocomplete="off" ${c === "revenu_mensuel_declare" ? 'inputmode="numeric"' : ""} /></label>`).join("")}
-            </div>${CASES.map(([c, l]) => `<label style="display:flex;gap:var(--space-2);margin-top:var(--space-3);"><input type="checkbox" data-case="${c}" ${d[c] ? "checked" : ""} /> ${e(l)}</label>`).join("")}`)}
+              ${textesDe(d).map(([c, l]) => `<label class="field">${e(l)}<input class="login__input" data-champ="${c}" value="${e(d[c] as string | null)}" autocomplete="off" ${c === "revenu_mensuel_declare" ? 'inputmode="numeric"' : ""} /></label>`).join("")}
+            </div>${casesDe(d).map(([c, l]) => `<label style="display:flex;gap:var(--space-2);margin-top:var(--space-3);"><input type="checkbox" data-case="${c}" ${d[c] ? "checked" : ""} /> ${e(l)}</label>`).join("")}`)}
+           ${estMorale(d) ? blocBeneficiaires(d) : ""}
            ${blocPpe(d)}
            ${surface("Reste à fournir", d.vigie_manquants.length ? `<ul style="margin:0;padding-left:1.2em;">${d.vigie_manquants.map((m) => `<li>${e(m)}</li>`).join("")}</ul>` : "Dossier complet, prêt à transmettre.")}
            <button class="btn btn--primary" type="submit" data-suite="enregistrer">Enregistrer</button>
            <button class="btn" type="submit" data-suite="transmettre">Enregistrer et transmettre à la conformité</button></form>`
         : surface("Dossier", `<div class="field-grid">
-            ${TEXTES.map(([c, l]) => champ(l.replace(/ \(.*/, ""), c === "revenu_mensuel_declare" && d[c] !== null ? montant(Number(d[c])) : d[c])).join("")}
-            ${CASES.map(([c, l]) => champ(l.replace("J'ai vu", "Vu :"), d[c] ? "Oui" : "Non")).join("")}
+            ${textesDe(d).map(([c, l]) => champ(l.replace(/ \(.*/, ""), c === "revenu_mensuel_declare" && d[c] !== null && d[c] !== undefined ? montant(Number(d[c])) : (d[c] as string | null))).join("")}
+            ${casesDe(d).map(([c, l]) => champ(l.replace("J'ai vu", "Vu :"), d[c] ? "Oui" : "Non")).join("")}
+            ${estMorale(d) ? lectureBeneficiaires(d) : ""}
             ${lecturePpe(d)}
             ${champ("Transmis", d.transmis_par_nom ? `${d.transmis_par_nom}, ${instant(d.transmis_le)}` : "")}${champ("Décision", d.decide_par_nom ? `${STATUT[d.statut]} par ${d.decide_par_nom}, ${instant(d.decide_le)}` : "")}
           </div>`)}
@@ -154,6 +215,17 @@ export function renderDossierCentral(container: HTMLElement) {
       }
     };
 
+    let prochaineLigne = (d.beneficiaires ?? []).length;
+    const brancherRetraits = () =>
+      racine.querySelectorAll<HTMLButtonElement>("[data-retirer]").forEach((b) => {
+        b.onclick = () => racine.querySelector(`[data-ligne="${b.dataset.retirer}"]`)?.remove();
+      });
+    racine.querySelector("#ajouter-beneficiaire")?.addEventListener("click", () => {
+      racine.querySelector("#liste-beneficiaires")!.insertAdjacentHTML("beforeend", ligneBeneficiaire({}, prochaineLigne++));
+      brancherRetraits();
+    });
+    brancherRetraits();
+
     racine.querySelector<HTMLSelectElement>("#ppe_reponse")?.addEventListener("change", (ev) => {
       const r = (ev.target as HTMLSelectElement).value;
       racine.querySelector<HTMLElement>("#zone-ppe")!.hidden = !r || r === "non";
@@ -166,6 +238,13 @@ export function renderDossierCentral(container: HTMLElement) {
       racine.querySelectorAll<HTMLInputElement>("[data-champ]").forEach((i) => (champs[i.dataset.champ!] = i.value.trim() || null));
       racine.querySelectorAll<HTMLInputElement>("[data-case]").forEach((i) => (champs[i.dataset.case!] = i.checked));
       const revenu = String(champs.revenu_mensuel_declare ?? "").replace(/[\s.]/g, "");
+      if (estMorale(d)) {
+        try {
+          champs.beneficiaires = lireBeneficiaires(racine);
+        } catch (x) {
+          return dessiner("", texteErreur(x));
+        }
+      }
       if (champs.sans_mandataire) champs.mandataire_nom = champs.mandataire_npi = champs.mandataire_lien = null;
       if (champs.ppe_reponse === "non") champs.ppe_fonction = champs.ppe_organisme = champs.ppe_personne = champs.ppe_lien = null;
       if (champs.ppe_reponse === "lui_meme") champs.ppe_personne = champs.ppe_lien = null;

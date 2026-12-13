@@ -10,6 +10,24 @@
 > `fichier:ligne` (chemins relatifs à la racine du dépôt). Les points non
 > vérifiables par simple lecture du code sont marqués **À vérifier**.
 
+## Mise à jour du 13 décembre 2026 : ce qui est maintenant en place
+
+Cette section prime sur la synthèse historique qui suit.
+
+| Flux / stockage | État | Où |
+|---|---|---|
+| 4 bases SQLite (et auth, journal) | **Chiffrées par SQLCipher (AES-256)** dans l'installateur Windows et le paquet Linux (`--features chiffrement`). Clé de 32 octets aléatoires, protégée par **DPAPI** sous Windows (seul le compte Windows qui l'a créée la relit), fichier 0600 ailleurs. Base en clair d'une installation antérieure convertie au premier démarrage. Construction de développement : bases en clair, signalé à l'écran « Poste ». | `desktop/src-tauri/src/base.rs`, `Cargo.toml` (`[features]`) |
+| Sauvegarde | Copie de toutes les bases (`VACUUM INTO`), **chiffrée avec la même clé** ; restauration : application fermée, recopier les fichiers. Réservée au superadmin. | écran « Poste : sauvegarde », `base::sauvegarder_tout` |
+| Rotation de la clé | Demandée par le superadmin, appliquée au démarrage suivant avant toute ouverture (`PRAGMA rekey` de chaque base, puis remplacement de la clé). | `base::demander_rotation`, `cle::tourner` |
+| Téléphone ↔ API 4737 | **HTTPS obligatoire dès que l'API est ouverte au réseau** (`VIGIE_API_RESEAU=1`) : certificat auto-signé créé au premier lancement, empreinte SHA-256 affichée sur le poste (écran Import données) et à vérifier sur le téléphone. Le téléphone refuse une adresse `http://` hors boucle locale. Boucle locale seule : HTTP. | `api.rs` (`certificat_tls`, `demarrer`), `mobile/src/main.ts` |
+| Jetons d'accès à l'API | Deux jetons, deux périmètres (appairage du téléphone en lecture ; intégration du SI). Renouvelables sans redémarrage. | `api.rs` |
+| Jeton du téléphone | Dans l'APK : **chiffré par le Keystore Android** (AES-256-GCM, clé non exportable). Navigateur : stockage local (démonstration). | `CoffrePlugin.java`, `mobile/src/coffre.ts` |
+| PDF exportés | Enregistrés dans le dossier **privé** de l'application (`<données>/Exports/`), plus dans Documents (souvent synchronisé vers OneDrive). Chaque page porte la mention « CONFIDENTIEL - art. 25 », l'auteur, la date et le numéro de page. Chaque export est inscrit au journal. | `reports.rs` (`dossier_exports`, `apposer_mention`) |
+
+Reste ouvert : séquestre de la clé (perte du compte Windows = perte des
+bases ; d'où la sauvegarde régulière et une procédure de séquestre à écrire
+avec l'institution), signature des PDF.
+
 ## Synthèse
 
 | Flux / stockage | Données personnelles | Chiffré aujourd'hui ? | Sort du poste ? | Verdict |

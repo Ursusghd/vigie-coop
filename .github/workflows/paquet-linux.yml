@@ -57,7 +57,7 @@ jobs:
         env:
           VIGIE_CENTRAL_URL: ${{ vars.VIGIE_CENTRAL_URL }}
           VIGIE_CENTRAL_CLE: ${{ vars.VIGIE_CENTRAL_CLE }}
-        run: npm run tauri build -- --bundles deb
+        run: npm run tauri build -- --bundles deb --features chiffrement
 
       # L'application doit encore tourner au bout de 15 s (124 : arrêtée par timeout).
       - name: Installer et lancer le paquet

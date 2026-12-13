@@ -13,6 +13,7 @@
 
 import { mettreEnAttente, nombreEnAttente } from "./attente";
 import type { Session } from "./auth";
+import type { BeneficiaireEffectif } from "./central";
 import {
   chargerDossier,
   chargerDossiers,
@@ -179,6 +180,17 @@ function blocIdentite(d: Dossier): string {
 
 function blocLecture(d: Dossier): string {
   return `
+    ${d.type_membre === "morale" ? `<div class="bloc">
+      <div class="bloc__titre">Personne morale</div>
+      ${ligne("Raison sociale", d.raison_sociale ?? null)}
+      ${ligne("Forme juridique", d.forme_juridique ?? null)}
+      ${ligne("RCCM / récépissé", d.rccm ?? null)}
+      ${ligne("IFU", d.ifu ?? null)}
+      ${ligne("Siège social", d.siege_social ?? null)}
+      ${ligne("Représentant légal", [d.representant_nom, d.representant_fonction].filter(Boolean).join(" · ") || null)}
+      ${ligne("Statuts vus", d.statuts_vus ? "Oui" : "Non")}
+      ${ligne("Bénéficiaires effectifs", (d.beneficiaires ?? []).map((b) => `${b.nom}${b.part !== null ? ` (${b.part} %)` : b.controle ? ` (${b.controle})` : ""}${b.ppe ? " · PPE" : ""}`).join(" ; ") || "Aucun déclaré")}
+    </div>` : ""}
     <div class="bloc">
       <div class="bloc__titre">Compléments</div>
       ${ligne("Pièce d'identité", [d.type_piece, d.numero_piece].filter(Boolean).join(" ") || null)}
@@ -216,9 +228,59 @@ function caseACocher(id: keyof ComplementsDossier, libelle: string, coche: boole
   return `<label class="case"><input type="checkbox" id="${id}" ${coche ? "checked" : ""} /><span>${echapper(libelle)}</span></label>`;
 }
 
-function formulaire(d: Dossier): string {
+/** Une ligne par bénéficiaire effectif : Nom ; NPI ; nationalité ; part % ou contrôle ; PPE (oui/non). */
+function beneficiairesEnTexte(liste: BeneficiaireEffectif[] | undefined): string {
+  return (liste ?? [])
+    .map((b) => [b.nom, b.npi, b.nationalite, b.part !== null ? String(b.part) : b.controle, b.ppe ? "oui" : "non"].join(" ; "))
+    .join("\n");
+}
+
+function beneficiairesDepuisTexte(texte: string): BeneficiaireEffectif[] | string {
+  const liste: BeneficiaireEffectif[] = [];
+  for (const [i, brut] of texte.split("\n").map((l) => l.trim()).filter(Boolean).entries()) {
+    const [nom = "", npi = "", nationalite = "", partOuControle = "", ppe = ""] = brut.split(";").map((x) => x.trim());
+    const nombre = partOuControle.replace(",", ".").replace("%", "").trim();
+    const estPart = /^\d+(\.\d+)?$/.test(nombre);
+    if (estPart && Number(nombre) > 100) return `Bénéficiaire ${i + 1} : la part doit être comprise entre 0 et 100.`;
+    liste.push({
+      nom, npi, nationalite,
+      part: estPart ? Number(nombre) : null,
+      controle: estPart ? "" : partOuControle,
+      ppe: /^(oui|o|yes|1)$/i.test(ppe),
+    });
+  }
+  return liste;
+}
+
+function blocMorale(d: Dossier): string {
   return `
     <div class="bloc">
+      <div class="bloc__titre">Personne morale</div>
+      ${champTexte("raison_sociale", "Raison sociale", d.raison_sociale ?? null)}
+      ${champTexte("forme_juridique", "Forme juridique (association, GIE, SARL…)", d.forme_juridique ?? null)}
+      ${champTexte("rccm", "N° RCCM ou de récépissé", d.rccm ?? null, 'autocapitalize="characters"')}
+      ${champTexte("ifu", "IFU (facultatif)", d.ifu ?? null)}
+      ${champTexte("siege_social", "Siège social", d.siege_social ?? null)}
+      ${champTexte("representant_nom", "Représentant légal : nom et prénoms", d.representant_nom ?? null)}
+      ${champTexte("representant_fonction", "Représentant légal : fonction", d.representant_fonction ?? null)}
+      ${caseACocher("statuts_vus", "J'ai vu les statuts et la pièce d'immatriculation", d.statuts_vus ?? false)}
+    </div>
+    <div class="bloc">
+      <div class="bloc__titre">Bénéficiaires effectifs</div>
+      <label class="champ" for="beneficiaires">Un par ligne : Nom ; NPI ; nationalité ; part en % (ou contrôle exercé) ; PPE oui/non</label>
+      <textarea class="saisie" id="beneficiaires" rows="4" placeholder="HOUNKPATIN Afiavi ; 1234567890 ; Béninoise ; 40 ; non">${echapper(beneficiairesEnTexte(d.beneficiaires))}</textarea>
+      <div class="client__meta" style="margin-top:8px;">Toute personne qui détient plus de 25 % ou contrôle l'entité (loi 2024-01, art. 2).</div>
+    </div>`;
+}
+
+function formulaire(d: Dossier): string {
+  if (d.type_membre === "morale") return blocMorale(d) + formulaireCommun(d, false);
+  return formulaireCommun(d, true);
+}
+
+function formulaireCommun(d: Dossier, physique: boolean): string {
+  return `
+    ${physique ? `<div class="bloc">
       <div class="bloc__titre">Pièce d'identité</div>
       <label class="champ" for="type_piece">Type de pièce</label>
       <select class="saisie" id="type_piece">
@@ -229,14 +291,14 @@ function formulaire(d: Dossier): string {
       ${champTexte("numero_piece", "Numéro de la pièce", d.numero_piece, 'autocapitalize="characters"')}
       ${caseACocher("piece_identite_vue", "J'ai vu l'original de la pièce d'identité", d.piece_identite_vue)}
       ${caseACocher("justificatif_domicile_vu", "J'ai vu un justificatif de domicile", d.justificatif_domicile_vu)}
-    </div>
+    </div>` : ""}
     <div class="bloc">
       <div class="bloc__titre">Coordonnées et activité</div>
       ${champTexte("telephone", "Téléphone", d.telephone, 'inputmode="tel"')}
       ${champTexte("adresse", "Adresse", d.adresse)}
-      ${champTexte("profession", "Profession", d.profession)}
-      ${champTexte("employeur", "Employeur (facultatif)", d.employeur)}
-      ${champTexte("revenu_mensuel_declare", "Revenu mensuel déclaré (FCFA)", d.revenu_mensuel_declare, 'inputmode="numeric"')}
+      ${champTexte("profession", physique ? "Profession" : "Activité", d.profession)}
+      ${physique ? champTexte("employeur", "Employeur (facultatif)", d.employeur) : ""}
+      ${champTexte("revenu_mensuel_declare", physique ? "Revenu mensuel déclaré (FCFA)" : "Chiffre d'affaires mensuel déclaré (FCFA)", d.revenu_mensuel_declare, 'inputmode="numeric"')}
     </div>
     <div class="bloc">
       <div class="bloc__titre">Mandataire</div>
@@ -268,10 +330,22 @@ function formulaire(d: Dossier): string {
 
 function lireFormulaire(): ComplementsDossier | string {
   const texte = (id: string) => {
-    const v = (app.querySelector(`#${id}`) as HTMLInputElement | HTMLSelectElement).value.trim();
+    const champ = app.querySelector(`#${id}`) as HTMLInputElement | HTMLSelectElement | null;
+    const v = champ?.value.trim() ?? "";
     return v === "" ? null : v;
   };
-  const coche = (id: string) => (app.querySelector(`#${id}`) as HTMLInputElement).checked;
+  const coche = (id: string) => (app.querySelector(`#${id}`) as HTMLInputElement | null)?.checked ?? false;
+  const zoneBenef = app.querySelector<HTMLTextAreaElement>("#beneficiaires");
+  let morale: Partial<ComplementsDossier> = {};
+  if (zoneBenef) {
+    const beneficiaires = beneficiairesDepuisTexte(zoneBenef.value);
+    if (typeof beneficiaires === "string") return beneficiaires;
+    morale = {
+      raison_sociale: texte("raison_sociale"), forme_juridique: texte("forme_juridique"), rccm: texte("rccm"),
+      ifu: texte("ifu"), siege_social: texte("siege_social"), representant_nom: texte("representant_nom"),
+      representant_fonction: texte("representant_fonction"), statuts_vus: coche("statuts_vus"), beneficiaires,
+    };
+  }
   const revenuBrut = (texte("revenu_mensuel_declare") ?? "").replace(/[\s  .]/g, "");
   if (revenuBrut && !/^\d+$/.test(revenuBrut)) return "Le revenu mensuel doit être un nombre entier de FCFA.";
   const sansMandataire = coche("sans_mandataire");
@@ -295,6 +369,7 @@ function lireFormulaire(): ComplementsDossier | string {
     ppe_organisme: ppe && ppe !== "non" ? texte("ppe_organisme") : null,
     ppe_personne: ppe === "famille" || ppe === "proche" ? texte("ppe_personne") : null,
     ppe_lien: ppe === "famille" || ppe === "proche" ? texte("ppe_lien") : null,
+    ...morale,
   };
 }
 

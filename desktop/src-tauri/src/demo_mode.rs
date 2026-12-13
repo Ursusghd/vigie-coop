@@ -9,16 +9,32 @@
 /// Variable d'environnement qui pilote l'amorçage de démonstration.
 pub const VARIABLE_DONNEES_DEMO: &str = "VIGIE_DONNEES_DEMO";
 
+/// Valeur par défaut fixée à la construction du paquet : un installateur de
+/// production est construit avec `VIGIE_PRODUCTION=1` (workflow
+/// `installateur-windows.yml`, entrée « production ») et démarre alors SANS
+/// comptes ni données de démonstration, même si la variable d'exécution est
+/// absente. Les constructions de démonstration gardent l'ancien
+/// comportement.
+pub const CONSTRUCTION_PRODUCTION: bool = match option_env!("VIGIE_PRODUCTION") {
+    Some(valeur) => valeur.len() == 1 && valeur.as_bytes()[0] == b'1',
+    None => false,
+};
+
 /// `false` si `VIGIE_DONNEES_DEMO` vaut "0", "false" ou "non" (casse et
-/// espaces ignorés). Absente ou toute autre valeur : `true`, pour que la
-/// démonstration existante continue de démarrer sans configuration.
+/// espaces ignorés). Absente : la valeur de la construction (démo active,
+/// sauf installateur de production). Toute autre valeur : `true`.
 pub fn donnees_demo_actives() -> bool {
-    interpreter(std::env::var(VARIABLE_DONNEES_DEMO).ok().as_deref())
+    interpreter_avec_defaut(std::env::var(VARIABLE_DONNEES_DEMO).ok().as_deref(), !CONSTRUCTION_PRODUCTION)
 }
 
+#[cfg(test)]
 fn interpreter(valeur: Option<&str>) -> bool {
+    interpreter_avec_defaut(valeur, true)
+}
+
+fn interpreter_avec_defaut(valeur: Option<&str>, defaut: bool) -> bool {
     match valeur {
-        None => true,
+        None => defaut,
         Some(valeur) => !matches!(normaliser(valeur).as_str(), "0" | "false" | "non"),
     }
 }

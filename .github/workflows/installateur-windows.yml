@@ -11,6 +11,11 @@ on:
     tags:
       - "v*"
   workflow_dispatch:
+    inputs:
+      production:
+        description: "Installateur de production : aucun compte ni donnée de démonstration"
+        type: boolean
+        default: false
 
 concurrency:
   group: installateur-${{ github.ref }}
@@ -63,7 +68,9 @@ jobs:
         env:
           VIGIE_CENTRAL_URL: ${{ vars.VIGIE_CENTRAL_URL }}
           VIGIE_CENTRAL_CLE: ${{ vars.VIGIE_CENTRAL_CLE }}
-        run: npm run tauri build -- --bundles nsis
+          # Production : démarre sans comptes ni données fictifs (demo_mode.rs).
+          VIGIE_PRODUCTION: ${{ inputs.production && '1' || '' }}
+        run: npm run tauri build -- --bundles nsis --features chiffrement
 
       - name: Publier l'installateur comme artefact
         uses: actions/upload-artifact@v4

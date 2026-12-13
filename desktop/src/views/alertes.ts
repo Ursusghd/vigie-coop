@@ -1,4 +1,5 @@
 import { alertes, type Gravite } from "../data/mock";
+import { exemplesAutorises } from "../mode";
 import { clientParAlerteId, clientParProfilageId } from "../data/clients";
 import { severityBadge } from "../components/severity";
 import { selectionnerAlerte, selectionnerClient } from "../selection";
@@ -67,6 +68,8 @@ function libelleCategorie(alerte: AlerteFile): string {
 }
 
 function depuisDemo(): AlerteFile[] {
+  // Exemples écrits dans le code : jamais montrés hors démonstration.
+  if (!exemplesAutorises()) return [];
   return alertes.map((alerte) => ({
     id: alerte.id,
     source: "demo",
@@ -133,10 +136,14 @@ function depuisRegles(alertesRegles: AlerteRegle[]): AlerteFile[] {
 
 function ouvrirAlerte(alerte: AlerteFile) {
   if (alerte.source !== "demo") {
-    if (alerte.clientLocalId) {
+    if (alerte.clientLocalId && exemplesAutorises()) {
       selectionnerClient(alerte.clientLocalId, false, "profil");
       navigate("/client");
+      return;
     }
+    // Sans fiche d'exemple : l'écran du moteur qui a produit l'alerte,
+    // où se lisent la baseline, le seuil et le motif calculés.
+    navigate(alerte.source === "regle" ? "/regles" : "/profilage");
     return;
   }
   const alerteDemo = alertes.find((item) => item.id === alerte.id);

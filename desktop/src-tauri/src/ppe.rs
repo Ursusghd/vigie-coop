@@ -558,7 +558,7 @@ impl PpeState {
     /// référentiel des fonctions PPE est toujours chargé. Voir
     /// `crate::demo_mode::donnees_demo_actives`.
     pub fn open(path: &Path, donnees_demo: bool) -> Result<Self, String> {
-        let connection = Connection::open(path).map_err(db_error)?;
+        let connection = crate::base::ouvrir(path).map_err(db_error)?;
         initialize(&connection, donnees_demo)?;
         Ok(Self {
             connection: Mutex::new(connection),

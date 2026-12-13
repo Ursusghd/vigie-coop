@@ -575,8 +575,29 @@ export interface Dossier {
   decide_par_nom: string | null;
   decide_le: string | null;
   motif_renvoi: string | null;
+  /** Personne physique (par défaut) ou morale (association, GIE, société). */
+  type_membre?: "physique" | "morale";
+  raison_sociale?: string | null;
+  forme_juridique?: string | null;
+  rccm?: string | null;
+  ifu?: string | null;
+  siege_social?: string | null;
+  representant_nom?: string | null;
+  representant_fonction?: string | null;
+  statuts_vus?: boolean;
+  beneficiaires?: BeneficiaireEffectif[];
   /** Éléments encore manquants, calculés par le serveur. */
   vigie_manquants: string[];
+}
+
+/** Bénéficiaire effectif d'une personne morale (loi 2024-01, art. 2). */
+export interface BeneficiaireEffectif {
+  nom: string;
+  npi: string;
+  nationalite: string;
+  part: number | null;
+  controle: string;
+  ppe: boolean;
 }
 
 /** Champs que le front officer peut compléter. */
@@ -600,7 +621,10 @@ export type ComplementsDossier = Pick<
   | "ppe_organisme"
   | "ppe_personne"
   | "ppe_lien"
->;
+> & Partial<Pick<Dossier,
+  | "raison_sociale" | "forme_juridique" | "rccm" | "ifu" | "siege_social"
+  | "representant_nom" | "representant_fonction" | "statuts_vus" | "beneficiaires"
+>>;
 
 export type ReponsePpe = "non" | "lui_meme" | "famille" | "proche";
 export const REPONSES_PPE: Record<ReponsePpe, string> = {

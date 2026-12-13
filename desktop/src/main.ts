@@ -53,6 +53,9 @@ import { seDeconnecter, sessionActive, synchroniserSession, type Role, type Sess
 import { surveillerInactivite, arreterSurveillance } from "./verrouillage";
 import logoUrl from "./assets/icon-source.svg";
 import { etatSources } from "./identity-api";
+import { chargerEtatApplication, etatApplication, exemplesAutorises } from "./mode";
+import { installerProtections } from "./erreurs";
+import { renderPoste } from "./views/poste";
 
 interface NavItem {
   path: string;
@@ -82,6 +85,7 @@ const NAV_PAR_ROLE: Record<Role, NavItem[]> = {
     { path: "/journal", label: "Journal des actions" },
     { path: "/comptes", label: "Comptes" },
     { path: "/rapport-activite", label: "Rapport d'activité" },
+    { path: "/poste", label: "Poste : sauvegarde" },
   ],
 };
 
@@ -108,8 +112,48 @@ const NAV_CENTRALE: Record<Role, NavItem[]> = {
     { path: "/journal", label: "Journal des actions" },
     { path: "/comptes", label: "Comptes" },
     { path: "/rapport-activite", label: "Rapport d'activité" },
+    { path: "/poste", label: "Poste : sauvegarde" },
   ],
 };
+
+// Écrans du compte local qui ne montrent que des exemples écrits dans le
+// code (data/mock.ts) : proposés en démonstration seulement. Hors
+// démonstration, le compte local (secours hors ligne) ne garde que les
+// écrans branchés sur les moteurs du poste.
+const ECRANS_EXEMPLES = new Set([
+  "/conformite/tableau-bord",
+  "/validation",
+  "/clients",
+  "/rapports",
+  "/front/tableau-bord",
+  "/front/membres",
+  "/front/historique",
+]);
+
+function navigationLocale(role: Role): NavItem[] {
+  const items = NAV_PAR_ROLE[role];
+  if (exemplesAutorises()) return items;
+  const reels = items.filter((item) => !ECRANS_EXEMPLES.has(item.path));
+  return reels.map((item) => (item.path === "/alertes" ? { path: item.path, label: item.label } : item));
+}
+
+function accueil(session: Session): string {
+  if (session.centrale || exemplesAutorises()) return ACCUEIL_PAR_ROLE[session.role];
+  if (session.role === "conformite") return "/alertes";
+  if (session.role === "front") return "/front/sans-base";
+  return ACCUEIL_PAR_ROLE[session.role];
+}
+
+/** Front officer sur un compte local hors démonstration : les dossiers
+ * membres vivent dans la base centrale, pas sur le poste. */
+function renderFrontSansBase(container: HTMLElement) {
+  container.innerHTML = `
+    <div class="content__header"><div><h1>Dossiers membres</h1></div></div>
+    <section class="surface"><div class="surface__body">
+      <p>Les dossiers d'ouverture se saisissent avec votre <strong>compte personnel de la base centrale</strong>, le même que sur le téléphone.</p>
+      <p>Ce compte local sert de secours hors ligne pour la conformité ; il ne contient aucun dossier membre.</p>
+    </div></section>`;
+}
 
 const ACCUEIL_PAR_ROLE: Record<Role, string> = {
   front: "/front/tableau-bord",
@@ -188,6 +232,7 @@ function buildShell(session: Session): HTMLElement {
     <div class="shell shell--${session.role}">
       <div class="statusbar">
         <span class="statusbar__item statusbar__agence">VIGIE-Coop${session.agence ? ` · ${echapperHtml(session.agence)}` : ""}</span>
+        ${etatApplication().donneesDemo ? `<span class="statusbar__item statusbar__item--alerte" title="Comptes et données fictifs : ne pas utiliser avec de vraies données">Mode démonstration</span>` : ""}
         <span class="statusbar__spacer"></span>
         <span class="statusbar__item" id="statut-reseau"></span>
         <span class="statusbar__item" id="statut-listes"></span>
@@ -290,7 +335,7 @@ function renderNav({ role, centrale }: Session, activePath: string) {
   const navEl = document.getElementById("nav");
   if (!navEl) return;
 
-  navEl.innerHTML = (centrale ? NAV_CENTRALE : NAV_PAR_ROLE)[role]
+  navEl.innerHTML = (centrale ? NAV_CENTRALE[role] : navigationLocale(role))
     .map(
       (item) => `
     <button class="sidebar__link${estNavigationActive(item.path, activePath) ? " is-active" : ""}" data-path="${item.path}">
@@ -338,12 +383,20 @@ function afficherApplication(session: Session) {
   registerRoute("/journal", renderJournal);
   registerRoute("/comptes", renderAdministrationLocale);
   registerRoute("/rapport-activite", renderAdministrationLocale);
+  registerRoute("/poste", renderPoste);
 
   // Routes front officer
   registerRoute("/front/tableau-bord", renderTableauBord);
   registerRoute("/front/membres", renderListeMembres);
   registerRoute("/front/membre", renderFicheMembre);
   registerRoute("/front/historique", renderHistorique);
+
+  if (!session.centrale && !exemplesAutorises()) {
+    registerRoute("/front/sans-base", renderFrontSansBase);
+    for (const chemin of ECRANS_EXEMPLES) registerRoute(chemin, renderFrontSansBase);
+    registerRoute("/front/membre", renderFrontSansBase);
+    registerRoute("/validation/dossier", renderFrontSansBase);
+  }
 
   if (session.centrale) {
     oublierAnalyse();
@@ -365,7 +418,7 @@ function afficherApplication(session: Session) {
   onRouteChange((path) => renderNav(session, path));
 
   const content = document.getElementById("content")!;
-  navigate(ACCUEIL_PAR_ROLE[session.role]);
+  navigate(accueil(session));
   startRouter(content);
   surveillerInactivite();
   if (session.avertissement) afficherAvertissement(session.avertissement);
@@ -384,6 +437,8 @@ function afficherAvertissement(texte: string) {
 }
 
 async function bootstrap() {
+  installerProtections();
+  await chargerEtatApplication();
   const session = await synchroniserSession();
   if (session) {
     afficherApplication(session);

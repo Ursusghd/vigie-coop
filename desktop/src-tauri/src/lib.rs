@@ -4,6 +4,7 @@ mod auth;
 mod catalogue;
 mod central;
 mod declaration_soupcon;
+mod base;
 mod demo_mode;
 mod fiche_analyse;
 mod identity;
@@ -1110,6 +1111,32 @@ fn comptes_existent(auth: State<'_, AuthState>) -> Result<bool, String> {
     auth.comptes_existent()
 }
 
+/// Mode de fonctionnement lu une fois au démarrage : sert à l'écran pour
+/// signaler la démonstration et masquer les exemples écrits dans le code
+/// quand les données de démonstration sont coupées.
+pub struct ModeApplication {
+    pub donnees_demo: bool,
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct EtatApplication {
+    version: &'static str,
+    donnees_demo: bool,
+    construction_production: bool,
+    bases_chiffrees: bool,
+}
+
+#[tauri::command]
+fn etat_application(mode: State<'_, ModeApplication>) -> EtatApplication {
+    EtatApplication {
+        version: env!("CARGO_PKG_VERSION"),
+        donnees_demo: mode.donnees_demo,
+        construction_production: demo_mode::CONSTRUCTION_PRODUCTION,
+        bases_chiffrees: base::chiffrement_actif(),
+    }
+}
+
 #[tauri::command(rename_all = "camelCase")]
 fn creer_premier_compte(
     auth: State<'_, AuthState>,
@@ -1274,6 +1301,52 @@ fn renouveler_jeton_api(
     Ok(chemin.display().to_string())
 }
 
+/// État de l'API du poste pour l'écran « À propos » : port, HTTPS,
+/// empreinte du certificat à comparer sur le téléphone, emplacement des
+/// jetons (jamais leur valeur).
+#[tauri::command]
+fn etat_api(auth: State<'_, AuthState>, jeton: State<'_, api::ApiJetonState>) -> Result<api::EtatApi, String> {
+    auth.exiger_conformite()?;
+    Ok(jeton.etat())
+}
+
+/// Sauvegarde de toutes les bases du poste (copies chiffrées comme les
+/// originaux). Réservée au superadmin, qui administre le poste sans lire les
+/// données.
+#[tauri::command]
+fn sauvegarder_bases(app: AppHandle, auth: State<'_, AuthState>, journal: State<'_, JournalState>) -> Result<String, String> {
+    let acteur = auth.exiger_superadmin()?;
+    let repertoire = app.path().app_data_dir().map_err(|e| format!("Répertoire de données indisponible : {e}"))?;
+    let dossier = base::sauvegarder_tout(&repertoire)?;
+    journal.tracer(&acteur, "sauvegarde_bases", "postes", &dossier.display().to_string())?;
+    Ok(dossier.display().to_string())
+}
+
+/// Renouvellement de la clé de chiffrement des bases, effectué au prochain
+/// démarrage du poste. Réservé au superadmin.
+#[tauri::command]
+fn renouveler_cle_bases(app: AppHandle, auth: State<'_, AuthState>, journal: State<'_, JournalState>) -> Result<(), String> {
+    let acteur = auth.exiger_superadmin()?;
+    let repertoire = app.path().app_data_dir().map_err(|e| format!("Répertoire de données indisponible : {e}"))?;
+    base::demander_rotation(&repertoire)?;
+    journal.tracer(&acteur, "rotation_cle_bases_demandee", "poste", "appliquée au prochain démarrage")?;
+    Ok(())
+}
+
+/// Renouvelle le jeton d'intégration du système d'information (par exemple
+/// après un changement de prestataire). Même règle que le jeton d'appairage.
+#[tauri::command]
+fn renouveler_jeton_integration(
+    auth: State<'_, AuthState>,
+    journal: State<'_, JournalState>,
+    jeton: State<'_, api::ApiJetonState>,
+) -> Result<String, String> {
+    let acteur = auth.exiger_conformite()?;
+    let chemin = jeton.renouveler_integration()?;
+    journal.tracer(&acteur, "renouvellement_jeton_integration", "api", "")?;
+    Ok(chemin.display().to_string())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -1290,9 +1363,14 @@ pub fn run() {
             if !donnees_demo {
                 eprintln!("Données de démonstration désactivées (VIGIE_DONNEES_DEMO)");
             }
+            // Clé des bases chiffrées (construction « chiffrement ») : lue
+            // ou créée avant la première ouverture de base.
+            base::preparer_cle(&app_data_dir)
+                .map_err(|error| format!("Clé des bases indisponible : {error}"))?;
             let auth_state = AuthState::open(&app_data_dir.join("vigie-coop-auth.sqlite"), donnees_demo)
                 .map_err(|error| format!("Initialisation des comptes impossible : {error}"))?;
             app.manage(auth_state);
+            app.manage(ModeApplication { donnees_demo });
             let config_centrale = ConfigCentrale::charger(&app_data_dir);
             if let Some(config) = &config_centrale {
                 eprintln!("Connexion par la base centrale disponible : {}", config.url);
@@ -1381,9 +1459,10 @@ pub fn run() {
             let api_jeton = api::ApiJetonState::open(&app_data_dir)
                 .map_err(|error| format!("Initialisation du jeton d'appairage impossible : {error}"))?;
             app.manage(api_jeton.clone());
+            let api_app = app.handle().clone();
             tauri::async_runtime::spawn(async move {
                 if let Err(error) =
-                    api::demarrer(api_identity, api_profilage, api_regles, api_jeton).await
+                    api::demarrer(Some(api_app), api_identity, api_profilage, api_regles, api_jeton).await
                 {
                     eprintln!("API réseau locale indisponible : {error}");
                 }
@@ -1410,6 +1489,11 @@ pub fn run() {
             verrouiller_session,
             deverrouiller_session,
             comptes_existent,
+            etat_application,
+            etat_api,
+            sauvegarder_bases,
+            renouveler_cle_bases,
+            renouveler_jeton_integration,
             creer_premier_compte,
             connexion_centrale_disponible,
             se_connecter_central,

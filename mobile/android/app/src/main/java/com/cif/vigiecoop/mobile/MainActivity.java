@@ -10,6 +10,7 @@ public class MainActivity extends BridgeActivity {
     public void onCreate(Bundle savedInstanceState) {
         // Les plugins propres à l'application se déclarent avant super.onCreate.
         registerPlugin(ImpressionPlugin.class);
+        registerPlugin(CoffrePlugin.class);
         super.onCreate(savedInstanceState);
     }
 }

@@ -37,6 +37,21 @@ tokio = { version = "1", features = ["rt", "net", "macros", "time", "sync"] }
 tower-http = { version = "0.5", features = ["cors"] }
 roxmltree = "0.20"
 ring = "0.17"
+# API du poste en HTTPS quand elle est ouverte au réseau (api.rs) :
+# certificat auto-signé créé au premier lancement, chiffrement par rustls
+# avec le fournisseur `ring` (pas de compilateur NASM/CMake nécessaire).
+axum-server = { version = "0.7", default-features = false, features = ["tls-rustls-no-provider"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "logging", "tls12"] }
+rcgen = { version = "0.13", default-features = false, features = ["crypto", "pem", "ring"] }
+
+# Bases chiffrées (SQLCipher, AES-256) : activé pour l'installateur
+# (`--features chiffrement`), voir src/base.rs. Exige Perl et un compilateur C
+# pour construire OpenSSL : présents sur les machines GitHub Actions.
+[features]
+chiffrement = ["rusqlite/bundled-sqlcipher-vendored-openssl", "dep:windows-sys"]
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59", optional = true, features = ["Win32_Foundation", "Win32_Security_Cryptography"] }
 
 
 # Hachage des mots de passe (auth.rs) : 600 000 itérations PBKDF2 prennent

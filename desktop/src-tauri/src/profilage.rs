@@ -761,7 +761,7 @@ impl ProfilageState {
     /// une base vide. Les catégories de référence sont toujours chargées.
     /// Voir `crate::demo_mode::donnees_demo_actives`.
     pub fn open(path: &Path, donnees_demo: bool) -> Result<Self, String> {
-        let connection = Connection::open(path).map_err(db_error)?;
+        let connection = crate::base::ouvrir(path).map_err(db_error)?;
         initialize(&connection, donnees_demo)?;
         Ok(Self { connection: Mutex::new(connection) })
     }
@@ -1133,6 +1133,37 @@ impl ProfilageState {
     /// Nombre d'alertes de profil enregistrées, toutes périodes confondues :
     /// la différence avant/après un import donne les alertes qu'il a fait
     /// naître (`detecter_tout` recompte aussi celles déjà connues).
+    /// Opérations annulées APRÈS avoir été profilées (réimport où leur
+    /// statut passe à « annulée ») : elles sortent du profil, et les alertes
+    /// ouvertes qu'elles portaient sont closes. La baseline étant recalculée
+    /// à chaque détection à partir des opérations présentes, la détection
+    /// suivante travaille sur le profil corrigé. Renvoie le nombre
+    /// d'opérations retirées.
+    pub fn retirer_operations_annulees(&self, identifiants: &[String]) -> Result<usize, String> {
+        if identifiants.is_empty() {
+            return Ok(0);
+        }
+        let mut connection = self.connection.lock().map_err(lock_error)?;
+        let transaction = connection.transaction().map_err(db_error)?;
+        let mut retirees = 0;
+        for id in identifiants {
+            transaction
+                .execute(
+                    "UPDATE profil_alertes
+                        SET statut = 'traitee', transaction_id = NULL,
+                            motif = motif || ' (opération annulée par la Coopec : alerte close)'
+                      WHERE transaction_id = ?1",
+                    [id],
+                )
+                .map_err(db_error)?;
+            retirees += transaction
+                .execute("DELETE FROM profil_transactions WHERE id = ?1", [id])
+                .map_err(db_error)?;
+        }
+        transaction.commit().map_err(db_error)?;
+        Ok(retirees)
+    }
+
     pub fn nombre_alertes(&self) -> Result<usize, String> {
         let connection = self.connection.lock().map_err(lock_error)?;
         connection

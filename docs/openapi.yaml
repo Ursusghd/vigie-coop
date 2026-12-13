@@ -5,53 +5,68 @@
 # Toutes les données des exemples sont FICTIVES.
 openapi: 3.1.0
 info:
-  title: API réseau VIGIE-Coop (poste de conformité)
-  version: 0.1.0
-  summary: Lecture seule des correspondances de sanctions en attente de décision.
+  title: API du poste VIGIE-Coop
+  version: 1.0.0
+  summary: Filtrage, alertes, risque et dépôt d'opérations pour le téléphone de la conformité et le système d'information de la Coopec.
   description: |
-    Serveur HTTP (Axum) démarré automatiquement en tâche de fond par
-    l'application desktop VIGIE-Coop (desktop/src-tauri/src/lib.rs:910-933).
-    Il sert à l'application mobile de l'agent de conformité les
-    correspondances de **sanctions** encore en attente de décision.
+    Serveur Axum démarré par l'application desktop VIGIE-Coop
+    (desktop/src-tauri/src/api.rs). Page interactive : `/api/docs`.
+    Contrat brut : `/api/openapi.yaml` (ce fichier, embarqué dans le poste).
 
-    Portée volontairement limitée : ni profilage comportemental, ni règles
-    locales, ni statuts PPE, ni écriture (desktop/src-tauri/src/api.rs:25-30,
-    65-66, 312-316).
+    **Deux jetons, deux périmètres** (en-tête `x-vigie-token`) :
+    - jeton d'**appairage** (`api-token.txt`) : téléphone de l'agent de
+      conformité, lecture seule (sanctions, alertes, risque) ;
+    - jeton d'**intégration** (`api-integration-token.txt`) : système
+      d'information de la Coopec ; il peut en plus filtrer une identité et
+      déposer des opérations. Un jeton d'appairage reçoit `403` sur ces routes.
+    Les deux se renouvellent depuis le poste sans redémarrage ; l'ancien est
+    refusé aussitôt. Comparaison en temps constant (HMAC-SHA-256).
 
-    Authentification : jeton d'appairage transmis dans l'en-tête
-    `x-vigie-token`, obligatoire sur `/api/sanctions`, absent sur
-    `/api/sante` (api.rs:276-286). Le jeton est conservé dans
-    `<répertoire de données>/api-token.txt` sur le poste (api.rs:49-54, 69),
-    en mode 0600 sous Unix, et renouvelable sans redémarrage depuis le
-    desktop (commande Tauri `renouveler_jeton_api`).
+    **Transport** : `http://127.0.0.1:4737` par défaut (rien ne quitte le
+    poste). Démarré avec `VIGIE_API_RESEAU=1`, le poste écoute sur toutes ses
+    interfaces **en HTTPS uniquement**, avec un certificat auto-signé créé au
+    premier lancement ; son empreinte SHA-256 s'affiche sur le poste (écran
+    Import données) pour être vérifiée par le client.
 
-    Écoute : `127.0.0.1:4737` par défaut, donc injoignable depuis le
-    mobile ; `0.0.0.0:4737` (toutes les interfaces) seulement si le desktop
-    est démarré avec `VIGIE_API_RESEAU=1` (ou `true`, `oui`)
-    (api.rs:209-222, 288-301).
+    **Erreurs** : toujours `{ "erreur": { "code", "message" } }` avec le code
+    HTTP adapté (400, 401, 403, 404, 413, 422, 429, 500).
 
-    CORS : méthode `GET` et en-tête `x-vigie-token` seulement ; origine
-    ouverte, la PWA n'ayant pas d'adresse fixe (api.rs:262-274).
+    **Limites** : 300 requêtes par minute et par adresse (`429` au-delà,
+    en-tête `Retry-After`) ; corps de 8 Mio au plus ; 5 000 opérations par
+    dépôt. Listes paginées par `page` (à partir de 1) et `taille` (1 à 500,
+    50 par défaut).
 
-    Limites de sécurité : transport HTTP non chiffré, origine CORS ouverte.
-    Voir docs/API.md.
+    **Audit** : chaque lecture ou écriture de données de conformité, et
+    chaque refus de jeton, est inscrit au journal d'audit du poste au nom du
+    jeton utilisé.
+
+    **Aucune décision automatique** : une correspondance ou une alerte est une
+    présomption ; la décision appartient à l'agent de conformité.
+
+    Toutes les données des exemples sont FICTIVES.
 servers:
-  - url: http://{adresseDuPoste}:4737
-    description: Poste de conformité (port fixe, api.rs:68 et 219-222).
+  - url: http://127.0.0.1:4737
+    description: Depuis le poste lui-même (boucle locale, HTTP).
+  - url: https://{adresseDuPoste}:4737
+    description: Depuis le réseau de l'agence (VIGIE_API_RESEAU=1, HTTPS).
     variables:
       adresseDuPoste:
-        default: localhost
-        description: |
-          `localhost` (ou 127.0.0.1) depuis le poste lui-même, seul cas
-          joignable par défaut. Avec `VIGIE_API_RESEAU=1` : adresse IP ou
-          nom du poste desktop joignable par le mobile
-          (adresse locale sur le Wi-Fi de l'agence, ou adresse exposée par
-          l'institution via tunnel, VPN ou reverse proxy).
+        default: 192.168.1.10
+        description: Adresse IP ou nom du poste de conformité.
+security:
+  - jetonIntegration: []
+  - jetonAppairage: []
 tags:
   - name: Disponibilité
     description: Vérification que le poste répond, sans authentification.
   - name: Sanctions
     description: Correspondances de sanctions en attente de décision.
+  - name: Alertes
+    description: Alertes du profilage comportemental, des seuils légaux et des règles locales.
+  - name: Clients
+    description: Niveau de risque et profil comportemental d'un client.
+  - name: Intégration
+    description: Routes du système d'information de la Coopec (jeton d'intégration).
 paths:
   /api/sante:
     get:
@@ -162,12 +177,11 @@ paths:
               examples:
                 jetonInvalide:
                   value:
-                    erreur: Jeton d'appairage manquant ou invalide.
+                    erreur: { code: jeton_invalide, message: Jeton manquant ou invalide. }
         '500':
           description: |
-            Échec de lecture de la base identité (verrou, SQL, ou champs_json
-            illisible) ; le message d'erreur interne est renvoyé tel quel
-            (api.rs:246-248, 326).
+            Échec de lecture de la base identité. Le détail technique reste
+            dans la console du poste ; la réponse donne un message générique.
           content:
             application/json:
               schema:
@@ -176,9 +190,192 @@ paths:
                 erreurBase:
                   summary: Exemple fictif, le texte exact dépend de l'erreur
                   value:
-                    erreur: database is locked
+                    erreur: { code: erreur_interne, message: "Erreur interne du poste : réessayez ; si elle persiste, prévenez l'administrateur." }
+  /api/v1/sante:
+    get:
+      tags: [Disponibilité]
+      operationId: santeV1
+      summary: Vérifier que le poste répond (version et API)
+      security: []
+      responses:
+        '200':
+          description: Le serveur est démarré.
+          content:
+            application/json:
+              example: { statut: ok, application: VIGIE-Coop, version: 0.1.0, api: v1 }
+  /api/v1/sanctions:
+    get:
+      tags: [Sanctions]
+      operationId: listerSanctionsV1
+      summary: Correspondances de sanctions en attente, paginées
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Taille'
+      responses:
+        '200':
+          description: Page de correspondances.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Page'
+                  - type: object
+                    properties:
+                      donnees:
+                        type: array
+                        items:
+                          $ref: '#/components/schemas/SanctionsMatchView'
+        '400': { $ref: '#/components/responses/Erreur' }
+        '401': { $ref: '#/components/responses/Erreur' }
+        '429': { $ref: '#/components/responses/Erreur' }
+  /api/v1/alertes:
+    get:
+      tags: [Alertes]
+      operationId: listerAlertes
+      summary: Alertes calculées par les moteurs du poste, les plus récentes d'abord
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Taille'
+        - name: statut
+          in: query
+          required: false
+          schema: { type: string, enum: [ouverte, traitee] }
+          description: Ne garder que les alertes de ce statut.
+      responses:
+        '200':
+          description: Page d'alertes.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Page'
+                  - type: object
+                    properties:
+                      donnees:
+                        type: array
+                        items:
+                          $ref: '#/components/schemas/Alerte'
+        '400': { $ref: '#/components/responses/Erreur' }
+        '401': { $ref: '#/components/responses/Erreur' }
+  /api/v1/clients/{id}/risque:
+    get:
+      tags: [Clients]
+      operationId: risqueClient
+      summary: Niveau de risque d'un client, avec son profil et les motifs
+      description: |
+        `eleve` si une alerte réglementaire (seuil légal) est ouverte,
+        `moyen` si une alerte comportementale est ouverte, sinon `faible`.
+        Indicateur d'aide à la décision ; le profil complet (baseline,
+        seuil, confiance, comptes consolidés, opérations) est joint.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, maxLength: 200 }
+          description: Identifiant du dossier de profilage (« imp-<numéro de compte> » pour un client importé).
+      responses:
+        '200':
+          description: Risque du client.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Risque'
+        '404': { $ref: '#/components/responses/Erreur' }
+        '401': { $ref: '#/components/responses/Erreur' }
+  /api/v1/screening:
+    post:
+      tags: [Intégration]
+      operationId: filtrerIdentite
+      summary: Filtrer une identité contre les listes de sanctions et de PPE
+      security:
+        - jetonIntegration: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/IdentiteSaisie'
+            example: { nom: HOUNKPATIN-FICTIF, prenoms: Codjo Aristide, dateNaissance: '1979-03-14', nationalite: Béninoise }
+      responses:
+        '200':
+          description: Résultat du filtrage.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [conclusion, correspondances, avertissement]
+                properties:
+                  conclusion: { type: string, enum: [aucune_correspondance, ppe_a_verifier, sanction_a_verifier] }
+                  correspondances:
+                    type: array
+                    items: { $ref: '#/components/schemas/SanctionsMatchView' }
+                  avertissement: { type: string }
+        '400': { $ref: '#/components/responses/Erreur' }
+        '403': { $ref: '#/components/responses/Erreur' }
+        '422': { $ref: '#/components/responses/Erreur' }
+  /api/v1/transactions:
+    post:
+      tags: [Intégration]
+      operationId: deposerTransactions
+      summary: Déposer des clients et des opérations du core banking
+      description: |
+        Même traitement qu'un import de fichier : profilage, détection,
+        règles locales. Une référence déjà reçue est mise à jour (pas de
+        doublon). Une opération de statut `annulee` sort du profil du client
+        si elle y était, et ses alertes sont closes.
+      security:
+        - jetonIntegration: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Lot'
+            example:
+              clients:
+                - { compte: CPT-0001, nom: KOUASSI-FICTIF, prenoms: Bernard, dateOuverture: '2024-01-15', ville: Cotonou, profession: Commerçant, revenuMensuel: 250000, identifiant: '1234567890' }
+              operations:
+                - { reference: OP-2026-000123, compte: CPT-0001, date: '2026-12-01 10:15:00', type: depot, montant: 450000, canal: guichet }
+                - { reference: OP-2026-000099, compte: CPT-0001, date: '2026-11-28 09:00:00', type: depot, montant: 900000, statut: annulee }
+      responses:
+        '200':
+          description: Bilan du dépôt.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BilanDepot'
+        '400': { $ref: '#/components/responses/Erreur' }
+        '403': { $ref: '#/components/responses/Erreur' }
+        '413': { $ref: '#/components/responses/Erreur' }
+        '422': { $ref: '#/components/responses/Erreur' }
 components:
+  parameters:
+    Page:
+      name: page
+      in: query
+      required: false
+      schema: { type: integer, minimum: 1, default: 1 }
+    Taille:
+      name: taille
+      in: query
+      required: false
+      schema: { type: integer, minimum: 1, maximum: 500, default: 50 }
+  responses:
+    Erreur:
+      description: Erreur au format uniforme.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErreurApi'
   securitySchemes:
+    jetonIntegration:
+      type: apiKey
+      in: header
+      name: x-vigie-token
+      description: |
+        Jeton d'intégration du système d'information de la Coopec
+        (`api-integration-token.txt` du répertoire de données du poste).
+        Donne accès à toutes les routes.
     jetonAppairage:
       type: apiKey
       in: header
@@ -196,7 +393,6 @@ components:
       type: object
       description: Corps construit par serde_json::json! (api.rs:309).
       required: [statut, application]
-      additionalProperties: false
       properties:
         statut:
           type: string
@@ -204,15 +400,125 @@ components:
         application:
           type: string
           const: VIGIE-Coop
+        version:
+          type: string
+        api:
+          type: string
+          const: v1
     ErreurApi:
       type: object
-      description: Struct ErreurApi (api.rs:241-244), sans renommage serde.
       required: [erreur]
       additionalProperties: false
       properties:
         erreur:
-          type: string
-          description: Message d'erreur lisible, en français pour le 401.
+          type: object
+          required: [code, message]
+          properties:
+            code:
+              type: string
+              description: Code stable, pour les programmes.
+              enum: [jeton_invalide, portee_insuffisante, pagination_invalide, route_inconnue, client_inconnu, identifiant_invalide, corps_invalide, nom_invalide, identite_invalide, client_invalide, lot_trop_grand, trop_de_requetes, erreur_interne]
+            message:
+              type: string
+              description: Phrase en français, pour les personnes.
+    Page:
+      type: object
+      required: [donnees, page, taille, total]
+      properties:
+        donnees: { type: array, items: {} }
+        page: { type: integer, minimum: 1 }
+        taille: { type: integer, minimum: 1 }
+        total: { type: integer, minimum: 0 }
+    Alerte:
+      type: object
+      required: [id, source, clientId, clientNom, typeAlerte, motif, detecteLe, statut]
+      properties:
+        id: { type: string }
+        source: { type: string, enum: [profilage, regle_locale] }
+        clientId: { type: string }
+        clientNom: { type: string }
+        typeAlerte: { type: string, description: Type d'alerte du profilage, ou libellé de la règle locale. }
+        motif: { type: string, description: Phrase qui explique l'alerte avec les valeurs calculées. }
+        referenceLegale: { type: [string, 'null'] }
+        montant: { type: [number, 'null'] }
+        detecteLe: { type: string }
+        statut: { type: string, enum: [ouverte, traitee] }
+    Risque:
+      type: object
+      required: [clientId, niveau, motifs, alertesOuvertes, profil]
+      properties:
+        clientId: { type: string }
+        niveau: { type: string, enum: [faible, moyen, eleve] }
+        motifs: { type: array, items: { type: string } }
+        alertesOuvertes: { type: integer }
+        profil:
+          type: object
+          description: Profil complet (client, comptes consolidés, baseline, virements, opérations, alertes, réévaluation) ; struct ProfilDetail de profilage.rs.
+    IdentiteSaisie:
+      type: object
+      required: [nom, prenoms]
+      properties:
+        nom: { type: string, maxLength: 200 }
+        prenoms: { type: string, maxLength: 200 }
+        dateNaissance: { type: [string, 'null'], examples: ['1979-03-14'] }
+        lieuNaissance: { type: [string, 'null'] }
+        nationalite: { type: [string, 'null'] }
+        npi: { type: [string, 'null'] }
+        numeroPiece: { type: [string, 'null'] }
+        telephone: { type: [string, 'null'] }
+    Lot:
+      type: object
+      properties:
+        clients:
+          type: array
+          maxItems: 5000
+          items:
+            type: object
+            required: [compte, nom, dateOuverture]
+            properties:
+              compte: { type: string, description: Numéro de compte du core banking. }
+              nom: { type: string }
+              prenoms: { type: string }
+              dateOuverture: { type: string, examples: ['2024-01-15'] }
+              ville: { type: string }
+              profession: { type: string }
+              activite: { type: string }
+              revenuMensuel: { type: number }
+              identifiant: { type: string, description: NPI, numéro de pièce ou RCCM. }
+              personneMorale: { type: boolean, default: false }
+        operations:
+          type: array
+          maxItems: 5000
+          items:
+            type: object
+            required: [reference, compte, date, type, montant]
+            properties:
+              reference: { type: string, description: Référence unique de l'opération dans le core banking. }
+              compte: { type: string }
+              date: { type: string, examples: ['2026-12-01 10:15:00'] }
+              type: { type: string, enum: [depot, retrait, virement] }
+              montant: { type: number, exclusiveMinimum: 0, description: En FCFA. }
+              canal: { type: string, enum: [guichet, mobile, agent], default: guichet }
+              ville: { type: string }
+              compteContrepartie: { type: string }
+              paysContrepartie: { type: string }
+              statut: { type: string, enum: [validee, annulee] }
+    BilanDepot:
+      type: object
+      properties:
+        clientsCrees: { type: integer }
+        clientsMisAJour: { type: integer }
+        operationsTransmises: { type: integer }
+        operationsAnnuleesRetirees: { type: integer }
+        operationsEcartees:
+          type: array
+          items:
+            type: object
+            properties:
+              reference: { type: string }
+              motif: { type: string }
+        alertesProfilageNouvelles: { type: integer }
+        alertesReglesLocales: { type: integer }
     Verdict:
       type: string
       description: |

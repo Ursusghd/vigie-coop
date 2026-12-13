@@ -28,7 +28,7 @@ sont communiqués avec ce fichier par l'équipe ; ils sont aussi listés dans
 2. Ouvrir l'alerte **MEDJI Constant** (cas **scénarisé** pour la
    démonstration), puis **Fiche d'Analyse de Soupçon**, retenir l'avis
    « Déclaration à la CENTIF », établir la **Déclaration de Soupçon** et
-   l'exporter en PDF (enregistré dans `Documents\Vigie Coop\`).
+   l'exporter en PDF (enregistré dans le dossier privé de l'application, `%APPDATA%\com.cif.vigiecoop\Exports\` : le chemin exact s'affiche après l'export).
 3. Onglet **Profilage** : ouvrir **KOUASSI Bernard**, cas réellement calculé
    par le moteur (baseline, cumul consolidé sur deux comptes).
 4. Onglets **Sanctions**, **Rapprochements**, **Règles Coopec**,

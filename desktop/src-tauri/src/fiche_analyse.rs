@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use std::fs::File;
 use std::io::BufWriter;
 use std::path::{Path, PathBuf};
-use tauri::{AppHandle, Manager};
+use tauri::AppHandle;
 use uuid::Uuid;
 
 // Fiche d'Analyse de Soupçon LBC/FT — reproduction fidèle du formulaire papier
@@ -94,12 +94,7 @@ pub fn export_fiche_analyse_pdf(
 }
 
 fn fiches_directory(app: &AppHandle) -> Result<PathBuf, String> {
-    let base = app
-        .path()
-        .document_dir()
-        .or_else(|_| app.path().app_data_dir())
-        .map_err(|error| format!("Répertoire local indisponible : {error}"))?;
-    Ok(base.join("Vigie Coop").join("Fiches d'analyse"))
+    crate::reports::dossier_exports(app, "Fiches d'analyse")
 }
 
 fn render_fiche_pdf(path: &Path, actor: &ReportActor, fiche: &FicheAnalyseInput) -> Result<(), String> {
@@ -210,6 +205,7 @@ fn render_fiche_pdf(path: &Path, actor: &ReportActor, fiche: &FicheAnalyseInput)
         "Une fiche d'analyse formalise l'examen d'un soupçon. Elle ne constitue pas, à elle seule, une déclaration à la CENTIF.",
     );
     cursor.write(&font, 8.0, &format!("Alerte source : {}  ·  Identifiant export : {}", fiche.alerte_id, Uuid::new_v4()));
+    crate::reports::apposer_mention(&cursor.calques, &font, &actor.nom);
 
     doc.save(&mut BufWriter::new(
         File::create(path).map_err(|error| format!("Impossible d'écrire le PDF : {error}"))?,
@@ -227,6 +223,7 @@ fn render_fiche_pdf(path: &Path, actor: &ReportActor, fiche: &FicheAnalyseInput)
 struct FicheCursor<'a> {
     doc: &'a PdfDocumentReference,
     layer: PdfLayerReference,
+    calques: Vec<PdfLayerReference>,
     y: f64,
     page_height: f64,
     margin_left: f64,
@@ -235,9 +232,11 @@ struct FicheCursor<'a> {
 
 impl<'a> FicheCursor<'a> {
     fn new(doc: &'a PdfDocumentReference, page: printpdf::PdfPageIndex, layer: printpdf::PdfLayerIndex) -> Self {
+        let premier = doc.get_page(page).get_layer(layer);
         Self {
             doc,
-            layer: doc.get_page(page).get_layer(layer),
+            calques: vec![premier.clone()],
+            layer: premier,
             y: 279.0,
             page_height: 297.0,
             margin_left: 18.0,
@@ -249,6 +248,7 @@ impl<'a> FicheCursor<'a> {
         if self.y - hauteur_ligne < self.margin_bottom {
             let (page, layer) = self.doc.add_page(Mm(210.0), Mm(297.0), "Fiche (suite)");
             self.layer = self.doc.get_page(page).get_layer(layer);
+            self.calques.push(self.layer.clone());
             self.y = self.page_height - 18.0;
         }
     }

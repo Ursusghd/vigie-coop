@@ -5,6 +5,37 @@ qui fait foi pour les formats. Il répond à l'exigence CIF S05 (« API
 documentée »). Chaque affirmation renvoie au code (`fichier:ligne`, chemins
 relatifs à la racine du dépôt). Les données d'exemple sont fictives.
 
+## 0. Version 1 (13 décembre 2026)
+
+Cette section prime sur la suite du document, qui décrit la version 0.
+
+- **Page interactive** : `http://127.0.0.1:4737/api/docs` (Swagger UI,
+  bouton « Documentation (Swagger) » de l'écran Import données). Contrat
+  brut embarqué : `/api/openapi.yaml`. Collection Postman :
+  [`postman/VIGIE-Coop-API.postman_collection.json`](postman/VIGIE-Coop-API.postman_collection.json).
+- **Routes** :
+
+  | Méthode | Route | Jeton | Rôle |
+  |---|---|---|---|
+  | GET | `/api/v1/sante` | aucun | Le poste répond, version |
+  | GET | `/api/v1/sanctions` | appairage ou intégration | Correspondances de sanctions en attente, paginées |
+  | GET | `/api/v1/alertes` | appairage ou intégration | Alertes du profilage, des seuils légaux et des règles locales |
+  | GET | `/api/v1/clients/{id}/risque` | appairage ou intégration | Niveau de risque, motifs et profil complet d'un client |
+  | POST | `/api/v1/screening` | intégration | Filtrer une identité (sanctions et PPE) avant l'ouverture d'un compte |
+  | POST | `/api/v1/transactions` | intégration | Déposer clients et opérations du core banking (profilage, détection, règles) |
+
+  `/api/sante` et `/api/sanctions` restent servies à l'identique.
+- **Deux jetons** : `api-token.txt` (téléphone, lecture seule) et
+  `api-integration-token.txt` (système d'information). Un jeton du
+  téléphone reçoit `403 portee_insuffisante` sur les routes d'intégration.
+- **HTTPS** dès que l'API est ouverte au réseau, certificat auto-signé dont
+  l'empreinte s'affiche sur le poste.
+- **Erreurs** : `{ "erreur": { "code": "...", "message": "..." } }`.
+- **Limites** : 300 requêtes/minute/adresse (`429`), corps de 8 Mio,
+  5 000 opérations par dépôt, pages de 1 à 500 éléments.
+- **Audit** : chaque appel qui lit ou écrit des données de conformité, et
+  chaque jeton refusé, est inscrit au journal d'audit du poste.
+
 ## 1. Rôle
 
 Le poste desktop (Tauri 2) démarre en tâche de fond un petit serveur HTTP

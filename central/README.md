@@ -20,9 +20,18 @@ A01 et A04).
 | `administration.sql` | Une session par compte et par type d'appareil, gestion des comptes et rapport d'activité pour le superadmin, famille de chaque alerte. Rejouable. |
 | `donnees-enrichies.sql` | Données fictives ajoutées : 18 mois d'opérations, 15 membres particuliers, cas à détecter. Rejouable. |
 | `ppe-listes.sql` | Listes officielles de PPE : pays surveillés (UEMOA et institutions régionales d'office), sources, personnes lues chaque jour par le robot (`robot-ppe/`), base libre Wikidata, base ouverte OpenSanctions (activable), comparaison aux membres et bénéficiaires effectifs. À rejouer après `ppe.sql`. Rejouable. |
+| `personnes-morales.sql` | Dossier d'ouverture d'une personne morale (raison sociale, forme juridique, RCCM, représentant légal, statuts vus) et de ses bénéficiaires effectifs (loi 2024-01, art. 2) ; à la validation, le client est créé avec ses bénéficiaires, comparés ensuite aux listes PPE. À jouer après `ppe.sql`. Rejouable. |
+| `reseaux.sql` | Séparation des données entre réseaux : chaque client, alerte et dossier est rattaché à un réseau ; règles d'accès restrictives, garde-fous d'écriture par déclencheur, fonctions de lecture filtrées, réglages (seuils, délais) par réseau. **À jouer en dernier**, et à rejouer après tout nouveau passage de `liaison.sql`, `ppe.sql` ou `ppe-listes.sql`. Rejouable. |
 | `evaluation-ppe.sql` | Mesure de la comparaison des noms (précision, rappel, F1) sur 30 cas fictifs étiquetés, règle exacte contre règle actuelle. Lecture seule. |
 | `donnees-demo.sql` | Remise à zéro avant une séance de test : alertes non lues, 5 dossiers membres, pièces. |
 | `tests-roles.sql` | Vérifie les règles d'accès sous chaque rôle, puis annule tout (`rollback`). |
+
+## Ordre de passage
+
+`schema.sql` → `liaison.sql` → `ppe.sql` → `administration.sql` →
+`ppe-listes.sql` → `personnes-morales.sql` → `reseaux.sql` (toujours en
+dernier), puis au besoin `donnees-enrichies.sql` et `donnees-demo.sql`.
+Chaque script est rejouable ; `tests-roles.sql` se joue à part.
 
 ## D'où viennent les données
 

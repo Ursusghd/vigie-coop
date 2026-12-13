@@ -774,7 +774,7 @@ impl IdentityState {
     /// dans une base vide. La liste ONU embarquée et les sources de listes,
     /// elles, sont toujours chargées. Voir `crate::demo_mode::donnees_demo_actives`.
     pub fn open(path: &Path, donnees_demo: bool) -> Result<Self, String> {
-        let mut connection = Connection::open(path).map_err(db_error)?;
+        let mut connection = crate::base::ouvrir(path).map_err(db_error)?;
         initialize(&connection, donnees_demo)?;
         if let Err(erreur) = amorcer_liste_onu(&mut connection) {
             eprintln!("Liste ONU embarquée non chargée : {erreur}");

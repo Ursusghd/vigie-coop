@@ -97,13 +97,7 @@ pub struct RapportActivite {
 /// Le contenu est mis en forme par l'écran (chiffres déjà lus dans la base
 /// centrale) ; ici, seulement la mise en page PDF.
 pub fn export_rapport_activite_pdf(app: &AppHandle, auteur: &str, rapport: &RapportActivite) -> Result<AlertReportExport, String> {
-    let base = app
-        .path()
-        .document_dir()
-        .or_else(|_| app.path().app_data_dir())
-        .map_err(|error| format!("Répertoire local indisponible : {error}"))?;
-    let dossier = base.join("Vigie Coop").join("Rapports d'activité");
-    std::fs::create_dir_all(&dossier).map_err(|error| format!("Impossible de créer le dossier rapports : {error}"))?;
+    let dossier = dossier_exports(app, "Rapports d'activité")?;
     let file_name = format!("rapport-activite-{}.pdf", Utc::now().format("%Y%m%d-%H%M%S"));
     let path = dossier.join(&file_name);
     render_rapport_activite(&path, auteur, rapport)?;
@@ -127,17 +121,45 @@ fn render_rapport_activite(path: &Path, auteur: &str, rapport: &RapportActivite)
             cursor.space(0.8);
         }
     }
+    apposer_mention(&cursor.calques, &font, auteur);
     let file = File::create(path).map_err(|error| format!("Impossible de créer le PDF : {error}"))?;
     doc.save(&mut BufWriter::new(file)).map_err(|error| format!("Impossible d'écrire le PDF : {error}"))
 }
 
 fn reports_directory(app: &AppHandle) -> Result<PathBuf, String> {
+    dossier_exports(app, "Rapports alertes")
+}
+
+/// Dossier des documents exportés : celui, privé, des données de
+/// l'application, et non « Documents », souvent synchronisé vers un nuage
+/// (OneDrive) ou partagé. Une déclaration de soupçon ne doit pas quitter le
+/// poste sans décision de l'agent (art. 25 : interdiction de divulgation).
+pub(crate) fn dossier_exports(app: &AppHandle, sous_dossier: &str) -> Result<PathBuf, String> {
     let base = app
         .path()
-        .document_dir()
-        .or_else(|_| app.path().app_data_dir())
+        .app_data_dir()
         .map_err(|error| format!("Répertoire local indisponible : {error}"))?;
-    Ok(base.join("Vigie Coop").join("Rapports alertes"))
+    let dossier = base.join("Exports").join(sous_dossier);
+    std::fs::create_dir_all(&dossier).map_err(|error| format!("Impossible de créer le dossier d'export : {error}"))?;
+    Ok(dossier)
+}
+
+/// Pied de page de chaque page d'un document de conformité : mention de
+/// confidentialité, auteur et date d'édition, numéro de page. Un document
+/// imprimé ou transféré garde ainsi la trace de qui l'a produit.
+pub(crate) fn apposer_mention(calques: &[printpdf::PdfLayerReference], font: &printpdf::IndirectFontRef, agent: &str) {
+    let total = calques.len();
+    let quand = Utc::now().format("%d/%m/%Y %H:%M");
+    for (i, calque) in calques.iter().enumerate() {
+        let texte = format!(
+            "CONFIDENTIEL - art. 25 loi 2024-01 : ne pas communiquer au client ni a un tiers - edite par {} le {} - page {}/{}",
+            clean_pdf_text(agent),
+            quand,
+            i + 1,
+            total
+        );
+        calque.use_text(texte, 6.5, Mm(18.0), Mm(7.0), font);
+    }
 }
 
 fn render_alert_pdf(
@@ -255,6 +277,7 @@ fn render_alert_pdf(
 
     cursor.space(5.0);
     cursor.write(&font, 8.5, &format!("Identifiant export : {}", Uuid::new_v4()));
+    apposer_mention(&cursor.calques, &font, &actor.nom);
 
     doc.save(&mut BufWriter::new(File::create(path).map_err(
         |error| format!("Impossible d'écrire le PDF : {error}"),
@@ -270,6 +293,8 @@ fn render_alert_pdf(
 struct PdfCursor<'a> {
     doc: &'a printpdf::PdfDocumentReference,
     layer: printpdf::PdfLayerReference,
+    /// Toutes les pages, pour le pied de page (`apposer_mention`).
+    calques: Vec<printpdf::PdfLayerReference>,
     y: f64,
     page_height: f64,
     margin_left: f64,
@@ -282,9 +307,11 @@ impl<'a> PdfCursor<'a> {
         page: printpdf::PdfPageIndex,
         layer: printpdf::PdfLayerIndex,
     ) -> Self {
+        let premier = doc.get_page(page).get_layer(layer);
         Self {
             doc,
-            layer: doc.get_page(page).get_layer(layer),
+            calques: vec![premier.clone()],
+            layer: premier,
             y: 278.0,
             page_height: 297.0,
             margin_left: 18.0,
@@ -296,6 +323,7 @@ impl<'a> PdfCursor<'a> {
         if self.y - hauteur_ligne < self.margin_bottom {
             let (page, layer) = self.doc.add_page(Mm(210.0), Mm(297.0), "Rapport (suite)");
             self.layer = self.doc.get_page(page).get_layer(layer);
+            self.calques.push(self.layer.clone());
             self.y = self.page_height - 18.0;
         }
     }

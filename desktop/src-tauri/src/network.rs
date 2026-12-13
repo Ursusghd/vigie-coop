@@ -207,7 +207,7 @@ impl NetworkState {
     /// `donnees_demo` : amorce le jeu fictif (002_demo_seed.sql) dans une
     /// base vide. Voir `crate::demo_mode::donnees_demo_actives`.
     pub fn open(path: &Path, donnees_demo: bool) -> Result<Self, String> {
-        let mut connection = Connection::open(path).map_err(db_error)?;
+        let mut connection = crate::base::ouvrir(path).map_err(db_error)?;
         initialize(&mut connection, donnees_demo)?;
         Ok(Self {
             connection: Mutex::new(connection),

@@ -1,5 +1,7 @@
 import { arreterEnvoiAutomatique, demarrerEnvoiAutomatique } from "./attente";
 import "./styles/app.css";
+import { installerProtections } from "./protections";
+import { ouvrirCoffre } from "./coffre";
 import { ouvrirSession, sessionActive, seConnecterDemo, seDeconnecter, verifierCode, type Session } from "./auth";
 import {
   alertes,
@@ -20,6 +22,7 @@ import {
   enregistrerAdressePoste,
   enregistrerJetonPoste,
   jetonPosteEnregistre,
+  CLE_JETON_POSTE,
 } from "./network-api";
 import {
   agirCentrale,
@@ -171,8 +174,17 @@ function accueil(session: Session) {
   }
 }
 
-function ecranConnexion(message = "", mode: "central" | "demo" = configCentrale() ? "central" : "demo") {
+// Construction de production (VITE_PRODUCTION=1) : aucun mode démonstration.
+// Base centrale configurée : la démonstration n'est plus proposée, pour qu'un
+// agent ne confonde jamais exemples fictifs et vraies alertes.
+const PRODUCTION = import.meta.env.VITE_PRODUCTION === "1";
+function demoPermise(): boolean {
+  return !PRODUCTION && !configCentrale();
+}
+
+function ecranConnexion(message = "", mode: "central" | "demo" = demoPermise() ? "demo" : "central") {
   nouvelEcran();
+  if (mode === "demo" && !demoPermise()) mode = "central";
   const central = mode === "central";
   app.innerHTML = `
     <form class="centre" id="form">
@@ -194,7 +206,7 @@ function ecranConnexion(message = "", mode: "central" | "demo" = configCentrale(
       <button class="btn btn--primaire" type="submit" id="entrer">Continuer</button>
       ${
         central
-          ? `<button class="lien" type="button" id="vers-demo">Mode démonstration (sans base centrale)</button>`
+          ? ""
           : configCentrale()
             ? `<button class="lien" type="button" id="vers-central">Se connecter à la base centrale</button>`
             : ""
@@ -217,6 +229,7 @@ function ecranConnexion(message = "", mode: "central" | "demo" = configCentrale(
     const mdp = (app.querySelector("#mdp") as HTMLInputElement).value;
 
     if (!central) {
+      if (!demoPermise()) return ecranConnexion("", "central");
       if (verifierCode(mdp)) accueil(seConnecterDemo());
       else afficherErreur("Mot de passe incorrect.");
       return;
@@ -601,8 +614,12 @@ function ecranReglagesPoste(session: Session) {
       <p class="feuille__texte">
         Reçoit en direct les correspondances de sanctions détectées sur le poste, tant que l'adresse saisie reste joignable (Wi-Fi de l'agence, ou toute exposition mise en place par l'institution). Le jeton se trouve dans le fichier api-token.txt du répertoire de données du desktop, dont le chemin est indiqué dans les journaux au démarrage.
       </p>
+      <p class="feuille__texte">
+        Sur le réseau, le poste répond en <strong>HTTPS</strong> avec son propre certificat. Avant d'enregistrer, ouvrez une fois l'adresse du poste suivie de <code>/api/sante</code> dans le navigateur du téléphone, vérifiez que l'empreinte du certificat est celle affichée sur le poste (écran « À propos »), puis acceptez-le.
+      </p>
       <label class="champ" for="adresse">Adresse du poste</label>
-      <input class="saisie" id="adresse" placeholder="http://192.168.1.x:4737" value="${echapper(adressePosteEnregistree())}" />
+      <input class="saisie" id="adresse" placeholder="https://192.168.1.x:4737" value="${echapper(adressePosteEnregistree())}" />
+      <div class="erreur" id="err-poste" hidden></div>
       <label class="champ" for="jeton">Jeton d'appairage</label>
       <input class="saisie" id="jeton" value="${echapper(jetonPosteEnregistre())}" />
       <div class="feuille__boutons">
@@ -616,7 +633,16 @@ function ecranReglagesPoste(session: Session) {
   voile.querySelector("#annuler")!.addEventListener("click", () => voile.remove());
   voile.querySelector<HTMLFormElement>("#f")!.addEventListener("submit", (e) => {
     e.preventDefault();
-    enregistrerAdressePoste((voile.querySelector("#adresse") as HTMLInputElement).value);
+    const adresse = (voile.querySelector("#adresse") as HTMLInputElement).value.trim();
+    // En clair, le jeton et les noms sous sanction traverseraient le Wi-Fi :
+    // seule la boucle locale (démonstration sur le même appareil) l'accepte.
+    if (adresse && !/^https:\/\//i.test(adresse) && !/^http:\/\/(localhost|127\.0\.0\.1)(:|\/|$)/i.test(adresse)) {
+      const err = voile.querySelector<HTMLElement>("#err-poste")!;
+      err.textContent = "L'adresse du poste doit commencer par https:// (le poste chiffre ses réponses sur le réseau).";
+      err.hidden = false;
+      return;
+    }
+    enregistrerAdressePoste(adresse);
     enregistrerJetonPoste((voile.querySelector("#jeton") as HTMLInputElement).value);
     voile.remove();
     ecranFile(session);
@@ -1021,10 +1047,41 @@ definirRetourConnexion((message) => {
 });
 
 brancherBoutonRetour();
+installerProtections();
 
-const session = sessionActive();
-if (session) accueil(session);
-else ecranConnexion();
+// Inactivité : même délai que le verrouillage du poste (verrouillage.ts du
+// desktop, 5 minutes). Sur un téléphone, qui se perd et se prête, la session
+// est fermée : il faut retaper le mot de passe et le code à 6 chiffres.
+const DELAI_INACTIVITE_MS = 5 * 60 * 1000;
+let derniereActivite = Date.now();
+for (const evenement of ["pointerdown", "keydown", "touchstart", "scroll"]) {
+  window.addEventListener(evenement, () => (derniereActivite = Date.now()), { passive: true, capture: true });
+}
+function verifierInactivite() {
+  if (!sessionActive() || decompteEnCours) return;
+  if (Date.now() - derniereActivite < DELAI_INACTIVITE_MS) return;
+  arreterSynchronisationContinue();
+  tracerActe("deconnexion", "session", "inactivité de 5 minutes");
+  fermerSessionCentrale();
+  seDeconnecter();
+  ecranConnexion("Session fermée après 5 minutes sans activité. Reconnectez-vous.");
+}
+window.setInterval(verifierInactivite, 15_000);
+// Retour sur l'application après l'avoir quittée : contrôle immédiat.
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden) verifierInactivite();
+});
+
+// Le jeton du poste est lu dans le coffre (Keystore Android) avant le
+// premier écran : les écrans le lisent ensuite sans attendre.
+void ouvrirCoffre([CLE_JETON_POSTE]).finally(() => {
+  const session = sessionActive();
+  if (session && session.mode === "demo" && !demoPermise()) {
+    seDeconnecter();
+    ecranConnexion();
+  } else if (session) accueil(session);
+  else ecranConnexion();
+});
 
 // Dans l'APK Android, les fichiers de l'application sont déjà dans le paquet :
 // elle s'ouvre hors ligne sans Service Worker, et la WebView ne lui laisserait

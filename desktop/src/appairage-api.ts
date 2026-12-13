@@ -8,3 +8,32 @@ import { invoke } from "@tauri-apps/api/core";
 export function renouvelerJetonApi(): Promise<string> {
   return invoke<string>("renouveler_jeton_api");
 }
+
+/** État de l'API du poste : HTTPS, empreinte du certificat, fichiers des
+ * jetons (jamais leur valeur). Réservé à la conformité. */
+export interface EtatApi {
+  port: number;
+  https: boolean;
+  empreinteCertificat: string | null;
+  fichierJetonAppairage: string;
+  fichierJetonIntegration: string;
+}
+
+export function lireEtatApi(): Promise<EtatApi> {
+  return invoke<EtatApi>("etat_api");
+}
+
+/** Jeton du système d'information de la Coopec (filtrage, dépôt d'opérations). */
+export function renouvelerJetonIntegration(): Promise<string> {
+  return invoke<string>("renouveler_jeton_integration");
+}
+
+/** Superadmin : copie chiffrée de toutes les bases ; renvoie le dossier. */
+export function sauvegarderBases(): Promise<string> {
+  return invoke<string>("sauvegarder_bases");
+}
+
+/** Superadmin : nouvelle clé des bases, appliquée au prochain démarrage. */
+export function renouvelerCleBases(): Promise<void> {
+  return invoke<void>("renouveler_cle_bases");
+}

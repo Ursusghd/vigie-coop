@@ -242,7 +242,7 @@ pub struct ReglesState {
 
 impl ReglesState {
     pub fn open(path: &Path) -> Result<Self, String> {
-        let connection = Connection::open(path).map_err(db_error)?;
+        let connection = crate::base::ouvrir(path).map_err(db_error)?;
         connection.execute_batch(SCHEMA).map_err(db_error)?;
         Ok(Self { connection: Mutex::new(connection) })
     }

@@ -95,7 +95,7 @@ pub struct JournalState {
 
 impl JournalState {
     pub fn open(path: &Path) -> Result<Self, String> {
-        Self::preparer(Connection::open(path).map_err(db_error)?)
+        Self::preparer(crate::base::ouvrir(path).map_err(db_error)?)
     }
 
     #[cfg(test)]
@@ -199,6 +199,15 @@ impl JournalState {
 
     /// Pour les événements sans session valide (connexion refusée) :
     /// l'auteur n'est pas authentifié, son rattachement est inconnu.
+    /// Appel reçu par l'API du poste (api.rs) : l'auteur est le jeton
+    /// utilisé (« api:appairage » pour le téléphone, « api:integration » pour
+    /// le système d'information de la Coopec), pas une personne.
+    pub fn tracer_api(&self, portee: &str, action: &str, objet: &str, details: &str) -> Result<(), String> {
+        let identifiant = format!("api:{portee}");
+        let auteur = Auteur { identifiant: &identifiant, nom: "API du poste", role: "api", reseau: "", coopec: "", agence: "" };
+        self.inscrire(auteur, action, objet, details)
+    }
+
     pub fn tracer_sans_session(&self, identifiant: &str, action: &str, details: &str) -> Result<(), String> {
         let auteur = Auteur { identifiant, nom: "", role: ROLE_NON_AUTHENTIFIE, reseau: "", coopec: "", agence: "" };
         self.inscrire(auteur, action, "session", details)

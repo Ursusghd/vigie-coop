@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use std::fs::File;
 use std::io::BufWriter;
 use std::path::{Path, PathBuf};
-use tauri::{AppHandle, Manager};
+use tauri::AppHandle;
 use uuid::Uuid;
 
 // Déclaration de Soupçon — reproduction fidèle du formulaire CENTIF-BENIN
@@ -442,12 +442,7 @@ pub fn export_declaration_soupcon_pdf(
 }
 
 fn declarations_directory(app: &AppHandle) -> Result<PathBuf, String> {
-    let base = app
-        .path()
-        .document_dir()
-        .or_else(|_| app.path().app_data_dir())
-        .map_err(|error| format!("Répertoire local indisponible : {error}"))?;
-    Ok(base.join("Vigie Coop").join("Déclarations CENTIF"))
+    crate::reports::dossier_exports(app, "Déclarations CENTIF")
 }
 
 fn render_declaration_pdf(
@@ -838,6 +833,10 @@ fn render_declaration_pdf(
     c.fermer_bloc();
 
     pieds_de_page(&doc, &c.pages, &font, &italic);
+    // Auteur et date sur chaque page, en plus de la mention de
+    // confidentialité du formulaire.
+    let calques: Vec<_> = c.pages.iter().map(|(page, layer)| doc.get_page(*page).get_layer(*layer)).collect();
+    crate::reports::apposer_mention(&calques, &font, &actor.nom);
 
     doc.save(&mut BufWriter::new(
         File::create(path).map_err(|error| format!("Impossible d'écrire le PDF : {error}"))?,

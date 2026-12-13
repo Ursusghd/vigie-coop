@@ -1,18 +1,22 @@
-use crate::identity::IdentityState;
-use crate::profilage::ProfilageState;
+use crate::identity::{IdentiteSaisie, IdentityState};
+use crate::journal::JournalState;
+use crate::profilage::{ClientImporte, ProfilageState, TransactionImportee};
 use crate::regles::ReglesState;
-use axum::extract::{Request, State};
+use axum::extract::{ConnectInfo, DefaultBodyLimit, Path as CheminUrl, Query, Request, State};
 use axum::http::{header, HeaderValue, Method, StatusCode};
 use axum::middleware::{self, Next};
-use axum::response::{IntoResponse, Json, Response};
-use axum::routing::get;
-use axum::Router;
+use axum::response::{Html, IntoResponse, Json, Response};
+use axum::routing::{get, post};
+use axum::{Extension, Router};
 use ring::hmac;
 use ring::rand::{SecureRandom, SystemRandom};
-use serde::Serialize;
-use std::net::{Ipv4Addr, SocketAddr};
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, RwLock};
+use std::sync::{Arc, Mutex, RwLock};
+use std::time::Instant;
+use tauri::{AppHandle, Manager};
 use tower_http::cors::{AllowOrigin, CorsLayer};
 
 // API réseau : donne à l'application mobile de l'agent de conformité, où
@@ -62,8 +66,27 @@ use tower_http::cors::{AllowOrigin, CorsLayer};
 // `ring`, voir `VerificateurJeton`) : le temps de réponse ne révèle pas
 // combien de caractères du jeton proposé sont corrects.
 //
-// Lecture seule : les décisions sur une correspondance de sanction restent
-// des commandes Tauri, prises depuis le desktop.
+// Lecture seule pour le téléphone : les décisions sur une correspondance de
+// sanction restent des commandes Tauri, prises depuis le desktop.
+//
+// Version 1 (`/api/v1/...`, contrat dans docs/openapi.yaml, page Swagger sur
+// `/api/docs`) :
+//   - deux jetons, deux périmètres. Le jeton d'APPAIRAGE (téléphone de
+//     l'agent de conformité) lit les sanctions, les alertes et le risque
+//     d'un client. Le jeton d'INTÉGRATION (`api-integration-token.txt`,
+//     système d'information de la Coopec) peut en plus filtrer une identité
+//     et déposer des opérations. Chaque route vérifie le périmètre ;
+//   - HTTPS dès que l'API est ouverte au réseau (`VIGIE_API_RESEAU=1`) :
+//     certificat auto-signé créé au premier lancement, dont l'empreinte
+//     SHA-256 s'affiche sur le poste pour être vérifiée à l'appairage. Sur la
+//     boucle locale seule, HTTP suffit : rien ne quitte le poste ;
+//   - réponses d'erreur uniformes `{ "erreur": { "code", "message" } }` ;
+//   - pagination (`?page=1&taille=50`) des listes ;
+//   - 300 requêtes par minute et par adresse au plus ;
+//   - chaque appel qui lit ou écrit des données de conformité est inscrit
+//     au journal d'audit, au nom du jeton utilisé.
+// Les anciennes routes (`/api/sante`, `/api/sanctions`) restent servies à
+// l'identique pour les téléphones déjà appairés.
 
 pub const PORT: u16 = 4737;
 const NOM_FICHIER_JETON: &str = "api-token.txt";
@@ -71,14 +94,54 @@ const EN_TETE_JETON: &str = "x-vigie-token";
 /// Variable d'environnement qui autorise l'écoute sur le réseau local.
 pub const VARIABLE_API_RESEAU: &str = "VIGIE_API_RESEAU";
 
+const NOM_FICHIER_JETON_INTEGRATION: &str = "api-integration-token.txt";
+const NOM_CERTIFICAT: &str = "api-certificat.pem";
+const NOM_CLE_TLS: &str = "api-cle-tls.pem";
+const REQUETES_PAR_MINUTE: u32 = 300;
+const TAILLE_PAGE_DEFAUT: usize = 50;
+const TAILLE_PAGE_MAX: usize = 500;
+const OPERATIONS_MAX_PAR_LOT: usize = 5000;
+
 #[derive(Clone)]
 struct ApiState {
     identity: Arc<IdentityState>,
-    #[allow(dead_code)] // réservé aux futures routes de profilage/règles, voir le commentaire de module
     profilage: Arc<ProfilageState>,
-    #[allow(dead_code)]
     regles: Arc<ReglesState>,
     jeton: Arc<RwLock<VerificateurJeton>>,
+    integration: Arc<RwLock<VerificateurJeton>>,
+    app: Option<AppHandle>,
+    compteurs: Arc<Mutex<HashMap<IpAddr, (Instant, u32)>>>,
+}
+
+impl ApiState {
+    /// Inscrit l'appel au journal d'audit. Un échec d'écriture n'empêche pas
+    /// la réponse, mais il est signalé dans la console du poste.
+    fn tracer(&self, portee: Portee, action: &str, objet: &str, details: &str) {
+        let Some(app) = &self.app else { return };
+        if let Some(journal) = app.try_state::<JournalState>() {
+            if let Err(erreur) = journal.tracer_api(portee.code(), action, objet, details) {
+                eprintln!("API : trace au journal impossible ({erreur})");
+            }
+        }
+    }
+}
+
+/// Périmètre du jeton présenté.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Portee {
+    /// Téléphone de l'agent de conformité : lecture seule.
+    Appairage,
+    /// Système d'information de la Coopec : lecture, filtrage et dépôt.
+    Integration,
+}
+
+impl Portee {
+    fn code(self) -> &'static str {
+        match self {
+            Portee::Appairage => "appairage",
+            Portee::Integration => "integration",
+        }
+    }
 }
 
 /// Ce que le serveur garde du jeton pour le vérifier : une clé HMAC tirée au
@@ -106,45 +169,119 @@ impl VerificateurJeton {
     }
 }
 
-/// État Tauri partagé entre le serveur HTTP et la commande
-/// `renouveler_jeton_api` : remplacer le vérificateur ici suffit pour que le
-/// serveur déjà démarré refuse l'ancien jeton dès la requête suivante. Un
-/// clone partage le même vérificateur (même `Arc`).
+/// État Tauri partagé entre le serveur HTTP et les commandes du poste :
+/// remplacer un vérificateur ici suffit pour que le serveur déjà démarré
+/// refuse l'ancien jeton dès la requête suivante. Un clone partage les mêmes
+/// vérificateurs (même `Arc`).
 #[derive(Clone)]
 pub struct ApiJetonState {
     chemin: PathBuf,
     verificateur: Arc<RwLock<VerificateurJeton>>,
+    chemin_integration: PathBuf,
+    integration: Arc<RwLock<VerificateurJeton>>,
+    /// Empreinte SHA-256 du certificat, connue une fois le serveur HTTPS
+    /// démarré ; `None` en HTTP sur la boucle locale.
+    empreinte_tls: Arc<RwLock<Option<String>>>,
+}
+
+/// Ce que l'écran du poste affiche de l'API (jamais la valeur des jetons).
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EtatApi {
+    pub port: u16,
+    pub https: bool,
+    pub empreinte_certificat: Option<String>,
+    pub fichier_jeton_appairage: String,
+    pub fichier_jeton_integration: String,
 }
 
 impl ApiJetonState {
-    /// Lit (ou crée au premier démarrage) le jeton d'appairage du
-    /// répertoire de données.
+    /// Lit (ou crée au premier démarrage) les jetons du répertoire de
+    /// données.
     pub fn open(repertoire_donnees: &Path) -> Result<Self, String> {
         let chemin = repertoire_donnees.join(NOM_FICHIER_JETON);
         let jeton = jeton_appairage(&chemin)?;
-        Ok(Self { verificateur: Arc::new(RwLock::new(VerificateurJeton::nouveau(&jeton)?)), chemin })
+        let chemin_integration = repertoire_donnees.join(NOM_FICHIER_JETON_INTEGRATION);
+        let jeton_integration = jeton_appairage(&chemin_integration)?;
+        Ok(Self {
+            verificateur: Arc::new(RwLock::new(VerificateurJeton::nouveau(&jeton)?)),
+            chemin,
+            integration: Arc::new(RwLock::new(VerificateurJeton::nouveau(&jeton_integration)?)),
+            chemin_integration,
+            empreinte_tls: Arc::new(RwLock::new(None)),
+        })
     }
 
     pub fn chemin(&self) -> &Path {
         &self.chemin
     }
 
-    /// Génère un nouveau jeton, l'écrit à la place de l'ancien et le fait
-    /// adopter par le serveur en cours d'exécution. Ne renvoie jamais la
-    /// valeur : elle ne quitte le poste que par le fichier, lu par l'agent.
+    pub fn etat(&self) -> EtatApi {
+        let empreinte = self.empreinte_tls.read().ok().and_then(|e| e.clone());
+        EtatApi {
+            port: PORT,
+            https: empreinte.is_some(),
+            empreinte_certificat: empreinte,
+            fichier_jeton_appairage: self.chemin.display().to_string(),
+            fichier_jeton_integration: self.chemin_integration.display().to_string(),
+        }
+    }
+
+    /// Génère un nouveau jeton d'appairage, l'écrit à la place de l'ancien et
+    /// le fait adopter par le serveur en cours d'exécution. Ne renvoie jamais
+    /// la valeur : elle ne quitte le poste que par le fichier, lu par l'agent.
     pub fn renouveler(&self) -> Result<PathBuf, String> {
+        Self::renouveler_fichier(&self.chemin, &self.verificateur)
+    }
+
+    /// Même chose pour le jeton d'intégration du système d'information.
+    pub fn renouveler_integration(&self) -> Result<PathBuf, String> {
+        Self::renouveler_fichier(&self.chemin_integration, &self.integration)
+    }
+
+    fn renouveler_fichier(chemin: &Path, verrou: &RwLock<VerificateurJeton>) -> Result<PathBuf, String> {
         let jeton = generer_jeton()?;
         let verificateur = VerificateurJeton::nouveau(&jeton)?;
         // Fichier d'abord : si l'écriture échoue, l'ancien jeton reste
         // valable partout plutôt que d'avoir un serveur qui attend un jeton
         // que personne ne peut lire.
-        ecrire_jeton(&self.chemin, &jeton)?;
-        *self
-            .verificateur
-            .write()
-            .map_err(|_| "état du jeton d'appairage indisponible".to_string())? = verificateur;
-        Ok(self.chemin.clone())
+        ecrire_jeton(chemin, &jeton)?;
+        *verrou.write().map_err(|_| "état du jeton indisponible".to_string())? = verificateur;
+        Ok(chemin.to_path_buf())
     }
+}
+
+/// Certificat auto-signé de l'API, créé au premier lancement et conservé :
+/// son empreinte ne change pas d'un démarrage à l'autre, le téléphone n'a
+/// donc à la vérifier qu'une fois. Renvoie (certificat PEM, clé PEM,
+/// empreinte SHA-256 du certificat).
+fn certificat_tls(repertoire: &Path) -> Result<(Vec<u8>, Vec<u8>, String), String> {
+    let chemin_cert = repertoire.join(NOM_CERTIFICAT);
+    let chemin_cle = repertoire.join(NOM_CLE_TLS);
+    if !(chemin_cert.exists() && chemin_cle.exists()) {
+        let noms = vec!["localhost".to_string(), "127.0.0.1".to_string(), "vigie-coop.local".to_string()];
+        let certifie = rcgen::generate_simple_self_signed(noms)
+            .map_err(|e| format!("certificat TLS impossible à créer : {e}"))?;
+        std::fs::write(&chemin_cert, certifie.cert.pem()).map_err(|e| format!("certificat TLS : {e}"))?;
+        ecrire_jeton(&chemin_cle, &certifie.key_pair.serialize_pem())?;
+    }
+    let cert = std::fs::read(&chemin_cert).map_err(|e| format!("certificat TLS illisible : {e}"))?;
+    let cle = std::fs::read(&chemin_cle).map_err(|e| format!("clé TLS illisible : {e}"))?;
+    let der = pem_vers_der(&cert).ok_or("certificat TLS illisible")?;
+    let empreinte = ring::digest::digest(&ring::digest::SHA256, &der)
+        .as_ref()
+        .iter()
+        .map(|o| format!("{o:02X}"))
+        .collect::<Vec<_>>()
+        .join(":");
+    Ok((cert, cle, empreinte))
+}
+
+fn pem_vers_der(pem: &[u8]) -> Option<Vec<u8>> {
+    use base64::Engine;
+    let texte = std::str::from_utf8(pem).ok()?;
+    let corps: String = texte.lines().filter(|l| !l.starts_with("-----")).collect();
+    base64::engine::general_purpose::STANDARD.decode(corps.trim()).ok()
 }
 
 /// 32 octets tirés du générateur aléatoire du système, en hexadécimal
@@ -221,20 +358,128 @@ fn adresse_ecoute(reseau: bool) -> SocketAddr {
     SocketAddr::from((ip, PORT))
 }
 
-async fn exiger_jeton(State(etat): State<ApiState>, request: Request, next: Next) -> Response {
+// --- Erreurs uniformes ------------------------------------------------------
+
+#[derive(Debug, Serialize)]
+struct ErreurApi {
+    erreur: DetailErreur,
+}
+
+#[derive(Debug, Serialize)]
+struct DetailErreur {
+    code: &'static str,
+    message: String,
+}
+
+fn erreur(statut: StatusCode, code: &'static str, message: impl Into<String>) -> Response {
+    (statut, Json(ErreurApi { erreur: DetailErreur { code, message: message.into() } })).into_response()
+}
+
+fn erreur_interne(message: String) -> Response {
+    eprintln!("API : erreur interne : {message}");
+    erreur(StatusCode::INTERNAL_SERVER_ERROR, "erreur_interne", "Erreur interne du poste : réessayez ; si elle persiste, prévenez l'administrateur.")
+}
+
+fn exiger(portee: Portee, attendue: Portee) -> Result<(), Response> {
+    if portee == Portee::Integration || portee == attendue {
+        Ok(())
+    } else {
+        Err(erreur(
+            StatusCode::FORBIDDEN,
+            "portee_insuffisante",
+            "Ce jeton ne permet pas cette opération : utilisez le jeton d'intégration du système d'information.",
+        ))
+    }
+}
+
+// --- Pagination -------------------------------------------------------------
+
+#[derive(Debug, Deserialize)]
+struct Pagination {
+    page: Option<usize>,
+    taille: Option<usize>,
+}
+
+#[derive(Debug, Serialize)]
+struct Page<T: Serialize> {
+    donnees: Vec<T>,
+    page: usize,
+    taille: usize,
+    total: usize,
+}
+
+fn paginer<T: Serialize>(liste: Vec<T>, pagination: &Pagination) -> Result<Page<T>, Response> {
+    let page = pagination.page.unwrap_or(1);
+    let taille = pagination.taille.unwrap_or(TAILLE_PAGE_DEFAUT);
+    if page == 0 || taille == 0 || taille > TAILLE_PAGE_MAX {
+        return Err(erreur(
+            StatusCode::BAD_REQUEST,
+            "pagination_invalide",
+            format!("page commence à 1 ; taille entre 1 et {TAILLE_PAGE_MAX}"),
+        ));
+    }
+    let total = liste.len();
+    let donnees = liste.into_iter().skip((page - 1) * taille).take(taille).collect();
+    Ok(Page { donnees, page, taille, total })
+}
+
+// --- Contrôles communs : débit, jeton --------------------------------------
+
+/// Au plus `REQUETES_PAR_MINUTE` requêtes par minute et par adresse : un
+/// appareil qui boucle, ou un essai de jetons en rafale, est freiné.
+async fn limiter_debit(State(etat): State<ApiState>, ConnectInfo(client): ConnectInfo<SocketAddr>, request: Request, next: Next) -> Response {
+    let refuse = match etat.compteurs.lock() {
+        Ok(mut compteurs) => {
+            let maintenant = Instant::now();
+            if compteurs.len() > 10_000 {
+                compteurs.retain(|_, (debut, _)| maintenant.duration_since(*debut).as_secs() < 60);
+            }
+            let entree = compteurs.entry(client.ip()).or_insert((maintenant, 0));
+            if maintenant.duration_since(entree.0).as_secs() >= 60 {
+                *entree = (maintenant, 0);
+            }
+            entree.1 += 1;
+            entree.1 > REQUETES_PAR_MINUTE
+        }
+        Err(_) => false,
+    };
+    if refuse {
+        let mut reponse = erreur(StatusCode::TOO_MANY_REQUESTS, "trop_de_requetes", "Trop de requêtes : réessayez dans une minute.");
+        reponse.headers_mut().insert(header::RETRY_AFTER, HeaderValue::from_static("60"));
+        return reponse;
+    }
+    next.run(request).await
+}
+
+async fn exiger_jeton(State(etat): State<ApiState>, mut request: Request, next: Next) -> Response {
     let fourni = request
         .headers()
         .get(EN_TETE_JETON)
         .and_then(|valeur| valeur.to_str().ok())
-        .unwrap_or_default();
-    // Verrou relâché avant `next.run(...).await` : le garde ne traverse
-    // jamais un point d'attente.
-    let accepte = etat.jeton.read().map(|verificateur| verificateur.accepte(fourni)).unwrap_or(false);
-    let mut reponse = if accepte {
-        next.run(request).await
+        .unwrap_or_default()
+        .to_string();
+    // Verrous relâchés avant `next.run(...).await` : aucun garde ne
+    // traverse un point d'attente.
+    let portee = if etat.integration.read().map(|v| v.accepte(&fourni)).unwrap_or(false) {
+        Some(Portee::Integration)
+    } else if etat.jeton.read().map(|v| v.accepte(&fourni)).unwrap_or(false) {
+        Some(Portee::Appairage)
     } else {
-        (StatusCode::UNAUTHORIZED, Json(ErreurApi { erreur: "Jeton d'appairage manquant ou invalide.".to_string() }))
-            .into_response()
+        None
+    };
+    let mut reponse = match portee {
+        Some(portee) => {
+            request.extensions_mut().insert(portee);
+            next.run(request).await
+        }
+        None => {
+            if let Some(app) = &etat.app {
+                if let Some(journal) = app.try_state::<JournalState>() {
+                    let _ = journal.tracer_api("inconnu", "api_acces_refuse", request.uri().path(), "jeton absent ou invalide");
+                }
+            }
+            erreur(StatusCode::UNAUTHORIZED, "jeton_invalide", "Jeton manquant ou invalide.")
+        }
     };
     // Les réponses nomment des clients sous soupçon : aucun cache (navigateur,
     // proxy) ne doit les conserver.
@@ -242,92 +487,466 @@ async fn exiger_jeton(State(etat): State<ApiState>, request: Request, next: Next
     reponse
 }
 
-#[derive(Debug, Serialize)]
-struct ErreurApi {
-    erreur: String,
-}
-
-fn en_erreur(message: String) -> (StatusCode, Json<ErreurApi>) {
-    (StatusCode::INTERNAL_SERVER_ERROR, Json(ErreurApi { erreur: message }))
-}
-
-/// Démarre le serveur HTTP et ne rend la main qu'en cas d'échec (port déjà
+/// Démarre le serveur et ne rend la main qu'en cas d'échec (port déjà
 /// utilisé, par exemple). Un échec ici ne doit jamais empêcher l'application
 /// desktop de fonctionner : l'appelant se contente de journaliser l'erreur.
 pub async fn demarrer(
+    app: Option<AppHandle>,
     identity: Arc<IdentityState>,
     profilage: Arc<ProfilageState>,
     regles: Arc<ReglesState>,
     jeton: ApiJetonState,
 ) -> Result<(), String> {
     eprintln!("API réseau : jeton d'appairage dans {}", jeton.chemin().display());
-    let etat = ApiState { identity, profilage, regles, jeton: Arc::clone(&jeton.verificateur) };
+    eprintln!("API réseau : jeton d'intégration dans {}", jeton.chemin_integration.display());
+    let etat = ApiState {
+        identity,
+        profilage,
+        regles,
+        jeton: Arc::clone(&jeton.verificateur),
+        integration: Arc::clone(&jeton.integration),
+        app,
+        compteurs: Arc::new(Mutex::new(HashMap::new())),
+    };
 
-    // CORS : méthode GET et en-tête du jeton uniquement, rien d'autre n'est
-    // nécessaire au mobile (`mobile/src/network-api.ts` n'envoie qu'un GET
-    // avec `x-vigie-token`, sans corps ni Content-Type). L'origine, elle,
-    // reste ouverte : la PWA mobile est servie depuis une adresse que le
-    // poste ne connaît pas à l'avance (serveur de dev, hébergement statique
-    // de l'institution, adresse IP variable sur le Wi-Fi), et aucun cookie
-    // n'est utilisé (pas de `allow_credentials`) : un site tiers ouvert dans
-    // le navigateur du téléphone ne peut rien lire sans connaître le jeton.
-    // La protection repose donc sur le jeton, pas sur l'origine.
+    // CORS : l'origine reste ouverte (la PWA mobile est servie depuis une
+    // adresse que le poste ne connaît pas à l'avance) et aucun cookie n'est
+    // utilisé : un site tiers ouvert dans le navigateur du téléphone ne peut
+    // rien lire sans connaître un jeton. La protection repose sur le jeton.
     let cors = CorsLayer::new()
         .allow_origin(AllowOrigin::any())
-        .allow_methods([Method::GET])
-        .allow_headers([axum::http::HeaderName::from_static(EN_TETE_JETON)]);
+        .allow_methods([Method::GET, Method::POST])
+        .allow_headers([axum::http::HeaderName::from_static(EN_TETE_JETON), header::CONTENT_TYPE]);
 
     let routes_protegees = Router::new()
-        .route("/api/sanctions", get(lister_sanctions))
+        .route("/api/sanctions", get(lister_sanctions_v0))
+        .route("/api/v1/sanctions", get(lister_sanctions))
+        .route("/api/v1/alertes", get(lister_alertes))
+        .route("/api/v1/clients/:id/risque", get(risque_client))
+        .route("/api/v1/screening", post(filtrer_identite))
+        .route("/api/v1/transactions", post(deposer_transactions))
         .route_layer(middleware::from_fn_with_state(etat.clone(), exiger_jeton));
 
-    // /api/sante reste public : le mobile doit pouvoir vérifier que le poste
-    // répond avant même de connaître le jeton (première prise de contact).
+    // Publiques : la santé (le téléphone vérifie que le poste répond avant
+    // de connaître le jeton) et la documentation du contrat, qui ne contient
+    // aucune donnée.
     let app = Router::new()
         .route("/api/sante", get(sante))
+        .route("/api/v1/sante", get(sante))
+        .route("/api/docs", get(documentation))
+        .route("/api/openapi.yaml", get(contrat_openapi))
         .merge(routes_protegees)
+        .fallback(route_inconnue)
+        .layer(middleware::from_fn_with_state(etat.clone(), limiter_debit))
+        .layer(DefaultBodyLimit::max(8 * 1024 * 1024))
         .layer(cors)
         .with_state(etat);
+    let service = app.into_make_service_with_connect_info::<SocketAddr>();
 
     let reseau = exposition_reseau_demandee(std::env::var(VARIABLE_API_RESEAU).ok().as_deref());
     let adresse = adresse_ecoute(reseau);
-    let ecouteur = tokio::net::TcpListener::bind(adresse)
-        .await
-        .map_err(|erreur| format!("impossible d'écouter sur {adresse} : {erreur}"))?;
-    if reseau {
+    if !reseau {
         eprintln!(
-            "API réseau : écoute sur {adresse} (toutes les interfaces, {VARIABLE_API_RESEAU} activé) : joignable depuis le réseau local avec le jeton d'appairage"
+            "API réseau : écoute sur http://{adresse} (boucle locale seulement) : démarrer avec {VARIABLE_API_RESEAU}=1 pour l'ouvrir au réseau local, en HTTPS"
         );
-    } else {
-        eprintln!(
-            "API réseau : écoute sur {adresse} (boucle locale seulement) : démarrer avec {VARIABLE_API_RESEAU}=1 pour l'ouvrir au mobile sur le réseau local"
-        );
+        let ecouteur = tokio::net::TcpListener::bind(adresse)
+            .await
+            .map_err(|erreur| format!("impossible d'écouter sur {adresse} : {erreur}"))?;
+        return axum::serve(ecouteur, service)
+            .await
+            .map_err(|erreur| format!("serveur arrêté : {erreur}"));
     }
 
-    axum::serve(ecouteur, app)
+    // Ouverte au réseau : HTTPS obligatoire. Fournisseur cryptographique
+    // `ring`, déjà utilisé par le reste du poste.
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    let repertoire = jeton.chemin.parent().map(Path::to_path_buf).unwrap_or_default();
+    let (cert, cle, empreinte) = certificat_tls(&repertoire)?;
+    let config = axum_server::tls_rustls::RustlsConfig::from_pem(cert, cle)
+        .await
+        .map_err(|erreur| format!("configuration TLS impossible : {erreur}"))?;
+    if let Ok(mut place) = jeton.empreinte_tls.write() {
+        *place = Some(empreinte.clone());
+    }
+    eprintln!("API réseau : écoute sur https://{adresse} ({VARIABLE_API_RESEAU} activé), empreinte du certificat SHA-256 {empreinte}");
+    axum_server::bind_rustls(adresse, config)
+        .serve(service)
         .await
         .map_err(|erreur| format!("serveur arrêté : {erreur}"))
 }
 
-async fn sante() -> impl IntoResponse {
-    Json(serde_json::json!({ "statut": "ok", "application": "VIGIE-Coop" }))
+async fn route_inconnue() -> Response {
+    erreur(StatusCode::NOT_FOUND, "route_inconnue", "Route inconnue : voir /api/docs.")
 }
 
+async fn sante() -> impl IntoResponse {
+    Json(serde_json::json!({ "statut": "ok", "application": "VIGIE-Coop", "version": env!("CARGO_PKG_VERSION"), "api": "v1" }))
+}
+
+/// Contrat OpenAPI du dépôt, embarqué à la compilation : la page Swagger et
+/// le code ne peuvent pas diverger d'une version à l'autre.
+async fn contrat_openapi() -> Response {
+    (
+        [(header::CONTENT_TYPE, HeaderValue::from_static("application/yaml; charset=utf-8"))],
+        include_str!("../../../docs/openapi.yaml"),
+    )
+        .into_response()
+}
+
+/// Page Swagger UI interactive. Ses fichiers viennent d'un CDN : sans
+/// Internet, le contrat brut reste lisible sur /api/openapi.yaml.
+async fn documentation() -> Html<&'static str> {
+    Html(
+        r##"<!DOCTYPE html>
+<html lang="fr"><head><meta charset="utf-8"><title>VIGIE-Coop · API du poste</title>
+<link rel="stylesheet" href="https://unpkg.com/swagger-ui-dist@5/swagger-ui.css"></head>
+<body><div id="swagger"><p style="font-family:sans-serif;padding:16px">Chargement de la documentation… Sans Internet, le contrat est lisible sur <a href="/api/openapi.yaml">/api/openapi.yaml</a>.</p></div>
+<script src="https://unpkg.com/swagger-ui-dist@5/swagger-ui-bundle.js"></script>
+<script>window.onload=function(){if(window.SwaggerUIBundle){SwaggerUIBundle({url:"/api/openapi.yaml",dom_id:"#swagger"});}};</script>
+</body></html>"##,
+    )
+}
+
+// --- Sanctions ---------------------------------------------------------------
+
 /// Uniquement les correspondances de type 'sanction' encore en attente de
-/// décision : une correspondance déjà tranchée par l'agent n'est plus une
-/// alerte à traiter, et le PPE (art. 29, jamais bloquant, jamais « sans
-/// délai ») reste hors de cette route par choix, voir le commentaire de
-/// module.
-async fn lister_sanctions(State(etat): State<ApiState>) -> impl IntoResponse {
-    match etat.identity.list_sanctions_matches(None) {
-        Ok(correspondances) => {
-            let sanctions: Vec<_> = correspondances
-                .into_iter()
-                .filter(|c| c.type_liste == "sanction" && c.decision.is_none())
-                .collect();
-            Ok(Json(sanctions))
+/// décision : une correspondance déjà tranchée n'est plus une alerte à
+/// traiter, et le PPE (art. 29, jamais bloquant, jamais « sans délai ») reste
+/// hors de cette route par choix, voir le commentaire de module.
+fn sanctions_en_attente(etat: &ApiState) -> Result<Vec<crate::identity::SanctionsMatchView>, String> {
+    Ok(etat
+        .identity
+        .list_sanctions_matches(None)?
+        .into_iter()
+        .filter(|c| c.type_liste == "sanction" && c.decision.is_none())
+        .collect())
+}
+
+/// Ancienne route, réponse inchangée (tableau) pour les téléphones déjà
+/// appairés.
+async fn lister_sanctions_v0(State(etat): State<ApiState>, Extension(portee): Extension<Portee>) -> Response {
+    match sanctions_en_attente(&etat) {
+        Ok(liste) => {
+            etat.tracer(portee, "api_lecture_sanctions", "sanctions", &format!("{} correspondance(s)", liste.len()));
+            Json(liste).into_response()
         }
-        Err(erreur) => Err(en_erreur(erreur)),
+        Err(message) => erreur_interne(message),
+    }
+}
+
+async fn lister_sanctions(State(etat): State<ApiState>, Extension(portee): Extension<Portee>, Query(pagination): Query<Pagination>) -> Response {
+    let liste = match sanctions_en_attente(&etat) {
+        Ok(liste) => liste,
+        Err(message) => return erreur_interne(message),
+    };
+    etat.tracer(portee, "api_lecture_sanctions", "sanctions", &format!("{} correspondance(s)", liste.len()));
+    match paginer(liste, &pagination) {
+        Ok(page) => Json(page).into_response(),
+        Err(reponse) => reponse,
+    }
+}
+
+// --- Alertes -----------------------------------------------------------------
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct AlerteApi {
+    id: String,
+    /// 'profilage' (moteur comportemental ou seuil légal) ou 'regle_locale'.
+    source: &'static str,
+    client_id: String,
+    client_nom: String,
+    type_alerte: String,
+    motif: String,
+    reference_legale: Option<String>,
+    montant: Option<f64>,
+    detecte_le: String,
+    statut: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct FiltreAlertes {
+    page: Option<usize>,
+    taille: Option<usize>,
+    /// 'ouverte' pour n'avoir que les alertes à traiter.
+    statut: Option<String>,
+}
+
+async fn lister_alertes(State(etat): State<ApiState>, Extension(portee): Extension<Portee>, Query(filtre): Query<FiltreAlertes>) -> Response {
+    let profil = match etat.profilage.alertes() {
+        Ok(liste) => liste,
+        Err(message) => return erreur_interne(message),
+    };
+    let regles = match etat.regles.alertes() {
+        Ok(liste) => liste,
+        Err(message) => return erreur_interne(message),
+    };
+    let mut alertes: Vec<AlerteApi> = profil
+        .into_iter()
+        .map(|a| AlerteApi {
+            id: a.id,
+            source: "profilage",
+            client_id: a.client_id,
+            client_nom: a.client_nom_complet,
+            type_alerte: a.type_alerte,
+            motif: a.motif,
+            reference_legale: a.reference_legale,
+            montant: a.montant,
+            detecte_le: a.detecte_le,
+            statut: a.statut,
+        })
+        .chain(regles.into_iter().map(|a| AlerteApi {
+            id: a.id,
+            source: "regle_locale",
+            client_id: a.client_reference,
+            client_nom: a.client_nom_complet,
+            type_alerte: a.regle_libelle,
+            motif: a.motif,
+            reference_legale: None,
+            montant: Some(a.montant_constate),
+            detecte_le: a.detecte_le,
+            statut: a.statut,
+        }))
+        .filter(|a| filtre.statut.as_deref().map_or(true, |s| a.statut == s))
+        .collect();
+    alertes.sort_by(|a, b| b.detecte_le.cmp(&a.detecte_le));
+    etat.tracer(portee, "api_lecture_alertes", "alertes", &format!("{} alerte(s)", alertes.len()));
+    match paginer(alertes, &Pagination { page: filtre.page, taille: filtre.taille }) {
+        Ok(page) => Json(page).into_response(),
+        Err(reponse) => reponse,
+    }
+}
+
+// --- Risque d'un client ------------------------------------------------------
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct RisqueApi {
+    client_id: String,
+    /// 'eleve' (alerte réglementaire ouverte), 'moyen' (alerte
+    /// comportementale ouverte) ou 'faible'. Indicateur d'aide : la décision
+    /// reste celle de l'agent de conformité.
+    niveau: &'static str,
+    motifs: Vec<String>,
+    alertes_ouvertes: usize,
+    profil: crate::profilage::ProfilDetail,
+}
+
+async fn risque_client(State(etat): State<ApiState>, Extension(portee): Extension<Portee>, CheminUrl(id): CheminUrl<String>) -> Response {
+    if id.trim().is_empty() || id.len() > 200 {
+        return erreur(StatusCode::BAD_REQUEST, "identifiant_invalide", "Identifiant de client invalide.");
+    }
+    let profil = match etat.profilage.detail(&id) {
+        Ok(profil) => profil,
+        Err(_) => return erreur(StatusCode::NOT_FOUND, "client_inconnu", format!("Aucun profil pour le client {id}.")),
+    };
+    let ouvertes: Vec<_> = profil.alertes.iter().filter(|a| a.statut == "ouverte").collect();
+    let niveau = if ouvertes.iter().any(|a| a.etage == "reglementaire") {
+        "eleve"
+    } else if !ouvertes.is_empty() {
+        "moyen"
+    } else {
+        "faible"
+    };
+    let motifs = ouvertes.iter().map(|a| a.motif.clone()).collect();
+    let alertes_ouvertes = ouvertes.len();
+    etat.tracer(portee, "api_lecture_risque", &id, niveau);
+    Json(RisqueApi { client_id: id, niveau, motifs, alertes_ouvertes, profil }).into_response()
+}
+
+// --- Filtrage d'une identité (intégration) ------------------------------------
+
+async fn filtrer_identite(State(etat): State<ApiState>, Extension(portee): Extension<Portee>, corps: Option<Json<IdentiteSaisie>>) -> Response {
+    if let Err(reponse) = exiger(portee, Portee::Integration) {
+        return reponse;
+    }
+    let Some(Json(saisie)) = corps else {
+        return erreur(StatusCode::BAD_REQUEST, "corps_invalide", "Corps JSON attendu : { nom, prenoms, dateNaissance?, nationalite?, npi?, ... }.");
+    };
+    if saisie.nom.trim().is_empty() || saisie.nom.len() > 200 || saisie.prenoms.len() > 200 {
+        return erreur(StatusCode::UNPROCESSABLE_ENTITY, "nom_invalide", "Le nom est obligatoire (200 caractères au plus).");
+    }
+    let objet = format!("{} {}", saisie.nom.trim(), saisie.prenoms.trim());
+    match etat.identity.cribler_identite(&saisie) {
+        Ok(correspondances) => {
+            let sanctions = correspondances.iter().filter(|c| c.type_liste == "sanction").count();
+            let ppe = correspondances.len() - sanctions;
+            let conclusion = if sanctions > 0 {
+                "sanction_a_verifier"
+            } else if ppe > 0 {
+                "ppe_a_verifier"
+            } else {
+                "aucune_correspondance"
+            };
+            etat.tracer(portee, "api_filtrage_identite", &objet, conclusion);
+            Json(serde_json::json!({
+                "conclusion": conclusion,
+                "correspondances": correspondances,
+                "avertissement": "Une correspondance est une présomption : la décision revient à l'agent de conformité (aucun blocage automatique)."
+            }))
+            .into_response()
+        }
+        Err(message) => erreur(StatusCode::UNPROCESSABLE_ENTITY, "identite_invalide", message),
+    }
+}
+
+// --- Dépôt d'opérations (intégration) ------------------------------------------
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ClientApi {
+    /// Numéro de compte dans le core banking : identifie le dossier.
+    compte: String,
+    nom: String,
+    #[serde(default)]
+    prenoms: String,
+    date_ouverture: String,
+    ville: Option<String>,
+    profession: Option<String>,
+    activite: Option<String>,
+    revenu_mensuel: Option<f64>,
+    /// NPI, numéro de pièce ou RCCM : sert au rapprochement d'identité.
+    identifiant: Option<String>,
+    #[serde(default)]
+    personne_morale: bool,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct OperationApi {
+    reference: String,
+    compte: String,
+    /// AAAA-MM-JJ HH:MM:SS (ou sans les secondes, ou date seule).
+    date: String,
+    /// 'depot' | 'retrait' | 'virement'
+    #[serde(rename = "type")]
+    type_operation: String,
+    montant: f64,
+    canal: Option<String>,
+    ville: Option<String>,
+    compte_contrepartie: Option<String>,
+    pays_contrepartie: Option<String>,
+    /// 'annulee' retire l'opération du profil si elle y était déjà.
+    statut: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct LotApi {
+    #[serde(default)]
+    clients: Vec<ClientApi>,
+    #[serde(default)]
+    operations: Vec<OperationApi>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct OperationEcartee {
+    reference: String,
+    motif: String,
+}
+
+async fn deposer_transactions(State(etat): State<ApiState>, Extension(portee): Extension<Portee>, corps: Option<Json<LotApi>>) -> Response {
+    if let Err(reponse) = exiger(portee, Portee::Integration) {
+        return reponse;
+    }
+    let Some(Json(lot)) = corps else {
+        return erreur(StatusCode::BAD_REQUEST, "corps_invalide", "Corps JSON attendu : { clients: [...], operations: [...] } (voir /api/docs).");
+    };
+    if lot.operations.len() > OPERATIONS_MAX_PAR_LOT || lot.clients.len() > OPERATIONS_MAX_PAR_LOT {
+        return erreur(StatusCode::PAYLOAD_TOO_LARGE, "lot_trop_grand", format!("{OPERATIONS_MAX_PAR_LOT} opérations et {OPERATIONS_MAX_PAR_LOT} clients au plus par appel."));
+    }
+    for client in &lot.clients {
+        if client.compte.trim().is_empty() || client.nom.trim().is_empty() {
+            return erreur(StatusCode::UNPROCESSABLE_ENTITY, "client_invalide", "Chaque client doit avoir un compte et un nom.");
+        }
+    }
+    let clients: Vec<ClientImporte> = lot
+        .clients
+        .iter()
+        .map(|c| ClientImporte {
+            id: crate::passerelle_profilage::identifiant_dossier(c.compte.trim()),
+            nom: c.nom.trim().to_string(),
+            prenoms: c.prenoms.trim().to_string(),
+            date_ouverture_compte: c.date_ouverture.clone(),
+            ville_domicile: c.ville.clone(),
+            profession: c.profession.clone(),
+            activite: c.activite.clone(),
+            revenu_mensuel_declare: c.revenu_mensuel,
+            identifiant_fort: c.identifiant.clone().filter(|v| !v.trim().is_empty()),
+            compte_numero: c.compte.trim().to_string(),
+            personne_morale: c.personne_morale,
+        })
+        .collect();
+
+    let mut ecartees = Vec::new();
+    let mut annulees = Vec::new();
+    let mut transactions = Vec::new();
+    for o in &lot.operations {
+        let reference = o.reference.trim();
+        if reference.is_empty() || o.compte.trim().is_empty() {
+            ecartees.push(OperationEcartee { reference: reference.to_string(), motif: "référence et compte obligatoires".to_string() });
+            continue;
+        }
+        let identifiant = crate::passerelle_profilage::identifiant_operation(reference);
+        if matches!(o.statut.as_deref(), Some("annulee" | "annulée" | "reversed")) {
+            annulees.push(identifiant);
+            continue;
+        }
+        if !matches!(o.type_operation.as_str(), "depot" | "retrait" | "virement") {
+            ecartees.push(OperationEcartee { reference: reference.to_string(), motif: format!("type inconnu : {} (depot, retrait ou virement)", o.type_operation) });
+            continue;
+        }
+        if !(o.montant.is_finite() && o.montant > 0.0) {
+            ecartees.push(OperationEcartee { reference: reference.to_string(), motif: "montant strictement positif attendu (FCFA)".to_string() });
+            continue;
+        }
+        transactions.push(TransactionImportee {
+            id: identifiant,
+            client_id: crate::passerelle_profilage::identifiant_dossier(o.compte.trim()),
+            horodatage: o.date.clone(),
+            canal: o.canal.clone().unwrap_or_else(|| "guichet".to_string()),
+            type_operation: o.type_operation.clone(),
+            montant: o.montant,
+            ville: o.ville.clone(),
+            compte_contrepartie: o.compte_contrepartie.clone(),
+            pays_contrepartie: o.pays_contrepartie.clone(),
+        });
+    }
+
+    let resultat = (|| -> Result<serde_json::Value, String> {
+        let retirees = etat.profilage.retirer_operations_annulees(&annulees)?;
+        let alertes_avant = etat.profilage.nombre_alertes()?;
+        let bilan = etat.profilage.ingerer_import(&clients, &transactions)?;
+        etat.profilage.detecter_tout()?;
+        let alertes_apres = etat.profilage.nombre_alertes()?;
+        let alertes_regles = etat.regles.evaluer(&etat.profilage.toutes_transactions()?)?;
+        let mut refusees: Vec<OperationEcartee> = bilan
+            .transactions_ecartees
+            .into_iter()
+            .map(|(reference, motif)| OperationEcartee { reference, motif })
+            .collect();
+        refusees.append(&mut ecartees);
+        Ok(serde_json::json!({
+            "clientsCrees": bilan.clients_crees,
+            "clientsMisAJour": bilan.clients_mis_a_jour,
+            "operationsTransmises": bilan.transactions_transmises,
+            "operationsAnnuleesRetirees": retirees,
+            "operationsEcartees": refusees,
+            "alertesProfilageNouvelles": alertes_apres.saturating_sub(alertes_avant),
+            "alertesReglesLocales": alertes_regles,
+        }))
+    })();
+    match resultat {
+        Ok(bilan) => {
+            etat.tracer(
+                portee,
+                "api_depot_operations",
+                "transactions",
+                &format!("{} client(s), {} opération(s) reçue(s)", lot.clients.len(), lot.operations.len()),
+            );
+            (StatusCode::OK, Json(bilan)).into_response()
+        }
+        Err(message) => erreur_interne(message),
     }
 }
 

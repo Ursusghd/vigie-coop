@@ -159,7 +159,7 @@ const ERREUR_VERROUILLEE: &str = "Session verrouillée : saisissez votre mot de 
 
 impl AuthState {
     pub fn open(path: &Path, donnees_demo: bool) -> Result<Self, String> {
-        let connection = Connection::open(path).map_err(db_error)?;
+        let connection = crate::base::ouvrir(path).map_err(db_error)?;
         Self::initialiser(connection, donnees_demo)
     }
 

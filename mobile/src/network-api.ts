@@ -17,6 +17,7 @@
 // l'adresse enregistrée, où qu'elle mène.
 
 import { alertes } from "./data";
+import { ecrireSecret, lireSecret } from "./coffre";
 
 const DELAI_TENTATIVE_MS = 4000;
 const INTERVALLE_SYNCHRONISATION_MS = 20_000;
@@ -51,20 +52,15 @@ export function enregistrerAdressePoste(adresse: string) {
   }
 }
 
+/** Clé du jeton dans le coffre (Keystore Android dans l'APK, voir coffre.ts). */
+export const CLE_JETON_POSTE = CLE_JETON;
+
 export function jetonPosteEnregistre(): string {
-  try {
-    return localStorage.getItem(CLE_JETON) ?? "";
-  } catch {
-    return "";
-  }
+  return lireSecret(CLE_JETON);
 }
 
 export function enregistrerJetonPoste(jeton: string) {
-  try {
-    localStorage.setItem(CLE_JETON, jeton.trim());
-  } catch {
-    /* stockage indisponible : la saisie reste valable pour la session en cours */
-  }
+  ecrireSecret(CLE_JETON, jeton.trim());
 }
 
 interface SanctionApi {

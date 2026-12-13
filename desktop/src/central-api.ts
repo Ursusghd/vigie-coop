@@ -1,4 +1,5 @@
 import { invoke as invokeTauri, type InvokeArgs } from "@tauri-apps/api/core";
+import { messageUtilisateur } from "./erreurs";
 
 /** Préfixe d'erreur du serveur : le compte s'est connecté sur un autre poste. */
 export const SESSION_REMPLACEE = "SESSION_REMPLACEE";
@@ -12,8 +13,10 @@ async function invoke<T>(commande: string, args?: InvokeArgs): Promise<T> {
     const texte = String(erreur);
     if (texte.includes(SESSION_REMPLACEE)) {
       window.dispatchEvent(new CustomEvent("vigie:session-remplacee", { detail: texte.replace(`${SESSION_REMPLACEE} : `, "") }));
+      throw erreur;
     }
-    throw erreur;
+    // Phrase claire pour l'agent ; le texte technique part dans la console.
+    throw new Error(messageUtilisateur(erreur));
   }
 }
 
@@ -230,7 +233,28 @@ export interface DossierCentral {
   decide_par_nom: string | null;
   decide_le: string | null;
   motif_renvoi: string | null;
+  /** Personne physique (par défaut) ou morale (association, GIE, société). */
+  type_membre?: "physique" | "morale";
+  raison_sociale?: string | null;
+  forme_juridique?: string | null;
+  rccm?: string | null;
+  ifu?: string | null;
+  siege_social?: string | null;
+  representant_nom?: string | null;
+  representant_fonction?: string | null;
+  statuts_vus?: boolean;
+  beneficiaires?: BeneficiaireEffectif[];
   vigie_manquants: string[];
+}
+
+/** Bénéficiaire effectif d'une personne morale (loi 2024-01, art. 2). */
+export interface BeneficiaireEffectif {
+  nom: string;
+  npi: string;
+  nationalite: string;
+  part: number | null;
+  controle: string;
+  ppe: boolean;
 }
 
 export interface PieceClient {

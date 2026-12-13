@@ -1,0 +1,228 @@
+{
+  "info": {
+    "name": "VIGIE-Coop · API du poste (v1)",
+    "description": "Données FICTIVES. Renseigner les variables base, jetonIntegration et jetonAppairage (fichiers api-integration-token.txt et api-token.txt du poste). Contrat : docs/openapi.yaml ; page interactive : /api/docs.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "base",
+      "value": "http://127.0.0.1:4737"
+    },
+    {
+      "key": "jetonIntegration",
+      "value": ""
+    },
+    {
+      "key": "jetonAppairage",
+      "value": ""
+    }
+  ],
+  "item": [
+    {
+      "name": "Santé",
+      "request": {
+        "method": "GET",
+        "url": {
+          "raw": "{{base}}/api/v1/sante",
+          "host": [
+            "{{base}}"
+          ],
+          "path": [
+            "api",
+            "v1",
+            "sante"
+          ]
+        }
+      }
+    },
+    {
+      "name": "Sanctions en attente (téléphone)",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "x-vigie-token",
+            "value": "{{jetonAppairage}}"
+          }
+        ],
+        "url": {
+          "raw": "{{base}}/api/v1/sanctions?page=1&taille=50",
+          "host": [
+            "{{base}}"
+          ],
+          "path": [
+            "api",
+            "v1",
+            "sanctions"
+          ],
+          "query": [
+            {
+              "key": "page",
+              "value": "1"
+            },
+            {
+              "key": "taille",
+              "value": "50"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "Alertes ouvertes",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "x-vigie-token",
+            "value": "{{jetonIntegration}}"
+          }
+        ],
+        "url": {
+          "raw": "{{base}}/api/v1/alertes?statut=ouverte&page=1&taille=50",
+          "host": [
+            "{{base}}"
+          ],
+          "path": [
+            "api",
+            "v1",
+            "alertes"
+          ],
+          "query": [
+            {
+              "key": "statut",
+              "value": "ouverte"
+            },
+            {
+              "key": "page",
+              "value": "1"
+            },
+            {
+              "key": "taille",
+              "value": "50"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "Risque d'un client",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "x-vigie-token",
+            "value": "{{jetonIntegration}}"
+          }
+        ],
+        "url": {
+          "raw": "{{base}}/api/v1/clients/imp-CPT-0001/risque",
+          "host": [
+            "{{base}}"
+          ],
+          "path": [
+            "api",
+            "v1",
+            "clients",
+            "imp-CPT-0001",
+            "risque"
+          ]
+        }
+      }
+    },
+    {
+      "name": "Filtrer une identité",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "x-vigie-token",
+            "value": "{{jetonIntegration}}"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{base}}/api/v1/screening",
+          "host": [
+            "{{base}}"
+          ],
+          "path": [
+            "api",
+            "v1",
+            "screening"
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"nom\": \"HOUNKPATIN-FICTIF\",\n  \"prenoms\": \"Codjo Aristide\",\n  \"dateNaissance\": \"1979-03-14\",\n  \"nationalite\": \"Béninoise\"\n}"
+        }
+      }
+    },
+    {
+      "name": "Déposer des opérations",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "x-vigie-token",
+            "value": "{{jetonIntegration}}"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{base}}/api/v1/transactions",
+          "host": [
+            "{{base}}"
+          ],
+          "path": [
+            "api",
+            "v1",
+            "transactions"
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"clients\": [\n    {\n      \"compte\": \"CPT-0001\",\n      \"nom\": \"KOUASSI-FICTIF\",\n      \"prenoms\": \"Bernard\",\n      \"dateOuverture\": \"2024-01-15\",\n      \"ville\": \"Cotonou\",\n      \"profession\": \"Commerçant\",\n      \"revenuMensuel\": 250000,\n      \"identifiant\": \"1234567890\"\n    }\n  ],\n  \"operations\": [\n    {\n      \"reference\": \"OP-2026-000123\",\n      \"compte\": \"CPT-0001\",\n      \"date\": \"2026-12-01 10:15:00\",\n      \"type\": \"depot\",\n      \"montant\": 450000,\n      \"canal\": \"guichet\"\n    },\n    {\n      \"reference\": \"OP-2026-000099\",\n      \"compte\": \"CPT-0001\",\n      \"date\": \"2026-11-28 09:00:00\",\n      \"type\": \"depot\",\n      \"montant\": 900000,\n      \"statut\": \"annulee\"\n    }\n  ]\n}"
+        }
+      }
+    },
+    {
+      "name": "Refus attendu : téléphone sur une route d'intégration (403)",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "x-vigie-token",
+            "value": "{{jetonAppairage}}"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{base}}/api/v1/screening",
+          "host": [
+            "{{base}}"
+          ],
+          "path": [
+            "api",
+            "v1",
+            "screening"
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"nom\": \"TEST\",\n  \"prenoms\": \"Fictif\"\n}"
+        }
+      }
+    }
+  ]
+}

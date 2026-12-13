@@ -33,6 +33,12 @@ pub struct BilanPasserelle {
     pub alertes_regles_locales: usize,
 }
 
+/// Identifiant d'une opération importée dans le profilage (même préfixe que
+/// les dossiers) : partagé par l'import de fichiers et l'API.
+pub fn identifiant_operation(reference: &str) -> String {
+    format!("{PREFIXE_IMPORT}{reference}")
+}
+
 pub fn identifiant_dossier(numero_compte: &str) -> String {
     format!("{PREFIXE_IMPORT}{numero_compte}")
 }
@@ -110,7 +116,7 @@ pub fn traduire_lot(lot: &LotImporte) -> (Vec<ClientImporte>, Vec<TransactionImp
         let (compte, type_operation, contrepartie) = rattachement(operation);
         comptes_rattaches.insert(compte);
         transactions.push(TransactionImportee {
-            id: format!("{PREFIXE_IMPORT}{}", operation.reference),
+            id: identifiant_operation(&operation.reference),
             client_id: identifiant_dossier(compte),
             horodatage: operation.date_operation.clone(),
             canal: operation.canal.clone().unwrap_or_else(|| "guichet".to_string()),
@@ -146,7 +152,19 @@ pub fn alimenter_profilage(
     regles: &ReglesState,
 ) -> Result<BilanPasserelle, String> {
     let (clients, transactions, annulees) = traduire_lot(lot);
+    // Une opération déjà profilée puis annulée au réimport doit quitter le
+    // profil : sinon un dépôt annulé gonflerait la baseline du client.
+    let references_annulees: Vec<String> = lot
+        .operations
+        .iter()
+        .filter(|operation| operation.statut == "reversed")
+        .map(|operation| identifiant_operation(&operation.reference))
+        .collect();
+    let retirees = profilage.retirer_operations_annulees(&references_annulees)?;
     if clients.is_empty() && transactions.is_empty() {
+        if retirees > 0 {
+            profilage.detecter_tout()?;
+        }
         return Ok(BilanPasserelle { transactions_ecartees: annulees, ..BilanPasserelle::default() });
     }
 
