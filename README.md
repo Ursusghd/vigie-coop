@@ -18,6 +18,35 @@ plutôt que comme un fait acquis. Voir le [§19, points ouverts et travaux
 futurs](#19-limites-connues-et-travaux-futurs), qui recense tout ce qui
 reste à construire ou à vérifier.
 
+**Mise à jour du 14 décembre 2026 (finale régionale).** La section
+[« Version de la finale »](#version-de-la-finale-14-décembre-2026) ci-dessous
+résume ce qui a changé depuis l'édition nationale et prime sur les
+sections plus anciennes là où elles divergent. Le §3 (API), le §13
+(sécurité) et le §19 (limites) ont été mis à jour en conséquence.
+
+---
+
+## Version de la finale (14 décembre 2026)
+
+| Domaine | Ce qui est en place | Où le lire |
+|---|---|---|
+| **Fonctionnement sans réseau (poste)** | Connexion automatique dans un seul formulaire : en ligne, mot de passe puis code à 6 chiffres ; sans réseau, mot de passe vérifié sur le poste si la dernière connexion avec code date de moins de 7 jours. Les écrans de la base centrale affichent leur dernière copie (« données du JJ/MM à HHhMM »), les actions (dispositions, compléments et transmission de dossier, décisions) partent dans une file et sont envoyées dans l'ordre au retour du réseau, la session reprenant seule. Imports, profilage, règles, listes, rapprochements et PDF restent disponibles ; seules les fonctions qui exigent Internet sont grisées. | `desktop/src-tauri/src/cache_central.rs`, `docs/superpowers/specs/2026-12-13-hors-ligne-design.md` |
+| **Chiffrement** | Bases du poste chiffrées par SQLCipher (AES-256) dans l'installateur et le paquet Linux (`--features chiffrement`), clé protégée par DPAPI (Windows) ; sauvegarde chiffrée et rotation de la clé (écran « Poste » du superadmin). API du poste en HTTPS dès qu'elle est ouverte au réseau. Téléphone : jeton, file d'attente et session chiffrés (Keystore Android dans l'APK, WebCrypto AES-256-GCM dans un navigateur en HTTPS). PDF rangés dans le dossier privé de l'application avec mention « CONFIDENTIEL – art. 25 ». | `docs/SECURITE_CHIFFREMENT.md`, `desktop/src-tauri/src/base.rs`, `mobile/src/coffre.ts` |
+| **API v1 du poste** | Six routes documentées (Swagger sur `/api/docs`, `docs/openapi.yaml`, collection Postman) : sanctions, alertes (du poste et de la file commune), risque d'un client, filtrage d'une identité, dépôt d'opérations du core banking. Deux jetons (téléphone en lecture, système d'information), erreurs uniformes, pagination, 300 requêtes/minute, journal d'audit. Les alertes d'un dépôt ou d'un import de fichier partent vers la file commune de la base centrale. | `docs/API.md` §0, `desktop/src-tauri/src/api.rs` |
+| **Plusieurs réseaux** | Chaque client, alerte et dossier de la base centrale est rattaché à un réseau ; un agent ne voit et ne modifie que le sien (règles d'accès restrictives, déclencheurs, fonctions filtrées). Réglages par réseau (seuils, délais). | `central/reseaux.sql` |
+| **Conformité métier** | Écran « Performance du moteur » (précision, rappel, F1, comparaison au seuil fixe), explication chiffrée de chaque alerte, IQR nul, saisonnalité, comptes dormants réactivés, conjoint PPE, annulation d'un rapprochement, personnes morales et bénéficiaires effectifs, recherche PPE tolérante aux fautes d'orthographe. | `RECETTE_A4_A5.md`, `central/personnes-morales.sql`, `central/ppe-listes.sql` |
+| **Production / démonstration** | Le mode démonstration est signalé à l'écran ; un installateur de production (`VIGIE_PRODUCTION=1`, entrée du workflow) démarre sans comptes ni données fictifs. | `desktop/src-tauri/src/demo_mode.rs` |
+
+**Base centrale** : scripts à jouer dans l'ordre de
+[`central/README.md`](central/README.md) (`schema` → `liaison` → `ppe` →
+`administration` → `ppe-listes` → `conflits` → `personnes-morales` →
+`reseaux`, toujours en dernier).
+
+**Tests** : `cargo test` (backend), `node --test tests/*.test.cjs` dans
+`desktop/` et `mobile/`, `python -m unittest tests_extraction` dans
+`robot-ppe/` ; la CI GitHub les rejoue à chaque envoi et construit
+l'installateur Windows, le paquet Linux et l'APK.
+
 ---
 
 ## Table des matières
@@ -146,7 +175,7 @@ jamais** : c'est à vous de la lancer.
    | macOS | `~/Library/Application Support/com.cif.vigiecoop/api-token.txt` |
 
    Dans le mobile, bouton « Poste de conformité » de la file d'attente :
-   renseigner `http://<IP du poste desktop>:4737` et ce jeton (§3, §10).
+   renseigner `https://<IP du poste desktop>:4737` (HTTPS : accepter une fois le certificat du poste après avoir comparé son empreinte, affichée dans l'écran Import données) et ce jeton (§3, §10).
 
 
 En cas d'erreur (port occupé, version de Node refusée, WebView2 absent,
@@ -314,15 +343,25 @@ seulement, au démarrage, le chemin du fichier qui le contient. Seule la route
 que ce mécanisme couvre et ne couvre pas, en particulier si l'API est
 exposée sur Internet.
 
-Routes actuellement exposées, toutes en lecture seule :
+Routes exposées (version 1, contrat complet dans `docs/openapi.yaml`,
+page interactive sur `/api/docs`). Sur le réseau, l'API ne répond qu'en
+HTTPS ; deux jetons existent : celui du téléphone (`api-token.txt`, lecture)
+et celui du système d'information (`api-integration-token.txt`, lecture,
+filtrage et dépôt) :
 
-| Route | Authentification | Contenu |
+| Route | Jeton | Contenu |
 |---|---|---|
-| `GET /api/sante` | aucune | Vérification de disponibilité |
-| `GET /api/sanctions` | jeton requis | Correspondances de sanctions en attente de décision (PPE exclu, voir plus haut) |
+| `GET /api/sante`, `/api/v1/sante` | aucun | Vérification de disponibilité |
+| `GET /api/sanctions` | téléphone ou SI | Correspondances de sanctions en attente (ancienne forme, tableau) |
+| `GET /api/v1/sanctions` | téléphone ou SI | Idem, paginé |
+| `GET /api/v1/alertes` | téléphone ou SI | Alertes du poste et de la file commune (`source=poste\|centrale\|toutes`) |
+| `GET /api/v1/clients/{id}/risque` | téléphone ou SI | Niveau de risque, motifs et profil complet |
+| `POST /api/v1/screening` | SI | Filtrage d'une identité (sanctions, PPE) |
+| `POST /api/v1/transactions` | SI | Dépôt de clients et d'opérations ; alertes envoyées vers la file commune |
 
-**Ce que cette API n'expose pas** : le profilage comportemental, les règles
-locales, la fiche client complète et le graphe réseau. Étendre l'API à ces
+**Ce que cette API n'expose pas** : le graphe réseau et les décisions de
+conformité (prise en charge, gel), qui restent des actes de l'agent sur le
+poste ou le téléphone. Étendre l'API à ces
 modules, ou à l'écriture, suit le même patron pour chaque nouvelle route :
 une fonction qui appelle l'état déjà managé par Tauri, rien de plus, mais
 chaque extension doit être pesée au regard de ce qu'elle fait sortir de
@@ -514,7 +553,7 @@ Ouvrir cette URL dans un navigateur, ou depuis un téléphone Android sur le
 même réseau, via l'adresse IP locale affichée par Vite (ligne `Network:`).
 Pour recevoir les correspondances de sanctions du poste de conformité,
 démarrer ce poste avec `VIGIE_API_RESEAU=1` (sinon son API n'écoute que sur
-`127.0.0.1`, §3), puis renseigner son adresse (`http://<IP du poste>:4737`) et le jeton
+`127.0.0.1`, §3), puis renseigner son adresse (`https://<IP du poste>:4737`) et le jeton
 d'appairage via le bouton « Poste de conformité » de la file d'attente. Le
 terminal du desktop affiche au démarrage **le chemin** du fichier qui
 contient ce jeton (`api-token.txt`, emplacements par système au §0, étape
@@ -1114,60 +1153,43 @@ apparaît que si le téléphone est sur le Wi-Fi du poste au moment considéré
 
 ## 13. Sécurité
 
-- Authentification par rôle (`front` ou `conformite`), vérifiée côté
-  backend sur chaque commande (`desktop/src-tauri/src/auth.rs`) : comptes
-  hachés en base, session tenue par Rust, rôle exigé par commande listé
-  dans `docs/API.md` §7. Le frontend ne transmet ni nom ni rôle.
-- Ré-authentification obligatoire côté mobile avant d'ouvrir le détail
-  d'une alerte (elle nomme un client) et avant toute disposition à effet
-  réel.
-- Traçabilité : sur le desktop, connexions, accusés de lecture, décisions,
-  imports et exports sont inscrits au journal d'audit en ajout seul
-  (`desktop/src-tauri/src/journal.rs`, écran « Journal d'audit »), au nom
-  de l'agent de la session, avec un chaînage SHA-256 vérifiable. Les
-  actions faites sur le mobile ne sont pas encore remontées (§10).
-- Export PDF réservé au rôle conformité, vérifié côté Rust, pas seulement
-  côté interface.
-- **API réseau (§3)**, limitée aux sanctions, protégée par un jeton
-  d'appairage (en-tête `x-vigie-token`, 32 octets aléatoires générés au
-  premier démarrage, conservés dans `<répertoire de données>/api-token.txt`,
-  fichier en mode `0600` sous Linux et macOS ; sous Windows, droits hérités
-  du répertoire `%APPDATA%` de l'utilisateur). Le jeton est comparé en
-  temps constant (HMAC-SHA-256 de `ring`) et se renouvelle sans redémarrage
-  (commande `renouveler_jeton_api`, rôle conformité, journalisée sans la
-  valeur du jeton). Par défaut, l'API n'écoute que sur `127.0.0.1` ;
-  l'exposition au réseau local exige `VIGIE_API_RESEAU=1` au démarrage.
-  CORS : `GET` et en-tête `x-vigie-token` seulement, origine ouverte car la
-  PWA n'a pas d'adresse fixe (détail dans `docs/API.md` §4). Ce que ce
-  mécanisme couvre : empêcher un appareil quelconque qui atteint le port de
-  lire des correspondances de sanctions sans connaître le jeton, et ne rien
-  exposer au réseau sans décision explicite. Ce qu'il ne couvre pas : le
-  trafic reste en HTTP non chiffré (un tiers qui capture le trafic verrait
-  le jeton et les données en clair), et une fois `VIGIE_API_RESEAU=1`
-  positionné, le port écoute sur toutes les interfaces de la machine. Si
-  l'institution choisit d'exposer ce port au delà de son réseau local pour
-  que le mobile le joigne « de n'importe où » (§3), **ce chiffrement
-  devient indispensable, pas optionnel** : des correspondances de sanctions
-  en clair sur Internet, même protégées par un jeton, sont interceptables
-  par quiconque se trouve sur le chemin réseau. Une version plus aboutie
-  remplacerait la variable d'environnement par une bascule visible à
-  l'écran et imposerait TLS dès qu'une exposition au delà du réseau local
-  est configurée. Non fait à ce stade : la responsabilité de chiffrer le
-  transport dès qu'il sort de l'agence revient entièrement à la personne
-  qui met en place l'exposition (tunnel TLS, VPN, reverse proxy).
-- **Front officer et agent de conformité sur le même poste** : s'ils
-  partagent la même session Windows, rien n'empêche techniquement le front
-  officer d'ouvrir les fichiers `.sqlite` (non chiffrés) avec un outil
-  tiers ; les rôles ne protègent alors que l'interface de l'application,
-  pas les fichiers eux-mêmes. S'ils ont chacun leur propre poste, aucune
-  donnée n'est de toute façon transmise entre les deux, puisque chaque
-  poste a ses propres bases (§8). Ce circuit (sessions Windows séparées
-  recommandées, ou chiffrement des bases via SQLCipher) n'est pas imposé
-  par le code aujourd'hui, seulement recommandé ici.
-- **Aucune sauvegarde automatisée** n'est mise en place, alors que les
-  obligations de conservation (§14) portent sur plusieurs années et que ces
-  données vivent sur un seul poste par agence. Une panne de disque suffit à
-  tout perdre. Non traité à ce stade.
+Détail et justification : [`docs/SECURITE_CHIFFREMENT.md`](docs/SECURITE_CHIFFREMENT.md).
+
+- **Authentification** : comptes individuels de la base centrale, mot de
+  passe puis code à 6 chiffres (double authentification obligatoire), une
+  seule session par compte et par type d'appareil. Sans réseau, le poste
+  vérifie le mot de passe sur son empreinte PBKDF2 si la dernière connexion
+  avec code date de moins de 7 jours. Comptes locaux du poste (secours) :
+  empreintes PBKDF2, blocage après 5 échecs. Verrouillage après 5 minutes
+  d'inactivité sur le poste, fin de session sur le téléphone.
+- **Rôles** vérifiés côté serveur sur chaque commande (Rust) et par les
+  règles d'accès de la base centrale ; le front officer ne valide pas ses
+  propres dossiers, le superadmin administre sans lire les données.
+  Séparation des données entre réseaux (`central/reseaux.sql`).
+- **Journal d'audit** en ajout seul, chaîné par SHA-256 (poste) ; journal
+  commun dans la base centrale. Sont tracés : connexions et refus, lectures
+  de fiches, décisions, imports, exports PDF, appels de l'API, actes mis en
+  file et leur envoi ou refus.
+- **Chiffrement des données au repos** : bases du poste chiffrées par
+  SQLCipher dans l'installateur (clé de 32 octets protégée par DPAPI,
+  conversion automatique d'une base en clair, sauvegarde chiffrée, rotation
+  de la clé). Téléphone : secrets chiffrés (Keystore Android, ou WebCrypto
+  AES-256-GCM avec clé non exportable dans un navigateur en HTTPS).
+- **Chiffrement des transports** : HTTPS vers la base centrale ; API du
+  poste en HTTPS dès qu'elle est ouverte au réseau (`VIGIE_API_RESEAU=1`),
+  certificat auto-signé dont l'empreinte SHA-256 s'affiche sur le poste ;
+  le téléphone refuse une adresse `http://` hors boucle locale. Jetons
+  comparés en temps constant (HMAC-SHA-256), renouvelables sans redémarrage.
+- **Documents** : PDF dans le dossier privé de l'application (pas dans
+  Documents, souvent synchronisé vers un nuage), mention « CONFIDENTIEL –
+  art. 25 », auteur et date sur chaque page.
+- **Ce qui n'est pas couvert** : une construction de développement
+  (`npm run tauri dev`) garde les bases en clair ; un téléphone qui ouvre
+  l'application en `http://` sur le Wi-Fi n'a pas de WebCrypto et garde ses
+  secrets en clair ; les fichiers des jetons de l'API et la clé du
+  certificat ne sont protégés que par les droits Windows ; la perte du
+  compte Windows rend les bases illisibles (d'où la sauvegarde, et un
+  séquestre de clé à organiser avec l'institution).
 
 ## 14. Références légales citées dans le code
 
@@ -1377,27 +1399,20 @@ publication du dépôt hors du cadre du hackathon.
 
 Priorité haute :
 
-- **Reachabilité du mobile hors du Wi-Fi de l'agence** : le code interroge
-  en continu l'adresse enregistrée d'où qu'il se trouve (§10), mais rien
-  n'expose automatiquement le poste à Internet ; sans exposition mise en
-  place par l'institution, le mobile hors du Wi-Fi de l'agence reste sur
-  ses données locales. Cette mise en place (tunnel, VPN, reverse proxy TLS)
-  n'est pas fournie par ce projet.
-- **API réseau non chiffrée et ouverte par défaut sur toutes les
-  interfaces** (§3, §13) : le jeton d'appairage ajouté à cette version
-  réduit le risque sur un réseau local, mais devient insuffisant seul dès
-  que l'API est exposée au delà de l'agence sans TLS (§13). L'écoute
-  n'est pas non plus restreinte à `127.0.0.1` par défaut. À corriger avant
-  tout déploiement hors d'un environnement de démonstration contrôlé.
-- **Aucune sauvegarde des bases** (§13), alors que les obligations de
-  conservation portent sur plusieurs années.
+- **Reachabilité du mobile hors du Wi-Fi de l'agence** : rien n'expose
+  automatiquement le poste à Internet ; l'institution doit fournir un
+  tunnel, un VPN ou un proxy. L'API est désormais en HTTPS dès qu'elle est
+  ouverte au réseau (§13).
+- **Séquestre de la clé de chiffrement** des bases : à organiser avec
+  l'institution (perte du compte Windows = bases illisibles sans
+  sauvegarde).
+- **Recette sur installation** : le fonctionnement sans réseau, la
+  construction chiffrée et le coffre Android sont vérifiés par compilation
+  et par la CI ; ils doivent encore être joués sur l'installateur et l'APK
+  (`RECETTE_A4_A5.md`).
 
 Priorité normale :
 
-- **API réseau en lecture seule** : les actions qui engagent l'institution
-  (prise en charge, gel d'avoirs, export de documents) restent des
-  commandes Tauri sur le poste de conformité. Les étendre à l'API réseau
-  suit le patron déjà en place (§3, §7.11), mais n'est pas fait.
 - **Aucune vue consolidée** entre les actions faites sur mobile et sur
   desktop (§10, §13).
 - **Modèle mono-utilisateur** : chaque base est protégée par un verrou
@@ -1405,19 +1420,16 @@ Priorité normale :
   accès concurrents.
 - **Migration vers un autre moteur SQL** : effort réel, borné mais non
   trivial (détail au §8).
-- **Listes de sanctions, PPE et GAFI** : pas de mécanisme de mise à jour
-  automatisée depuis une source officielle (§16).
 - **Deux références légales distinctes** (loi n°2018-17 et « Loi 2024-01 »)
   dont l'articulation exacte n'a pas été vérifiée par un juriste (§14).
-- **Clôture statistique du profilage** : sensibilité à l'IQR nul et aux
-  distributions asymétriques, non corrigée (§7.4).
 - **Code non versionné au moment de la première rédaction de ce document**
   (pas de dépôt Git) : corrigé depuis, le dépôt existe désormais.
-- **Personne morale simplifiée côté mobile** (§10) : un champ libre unique
-  au lieu du détail champ par champ du poste.
-- **Pas d'installateur ni de captures d'écran** pour un évaluateur pressé
-  (§0) : à préparer avant la remise finale (GitLab Releases, captures
-  d'écran, lien vers la note de présentation).
+- **Réglages par réseau** : la base centrale les porte (`central/reseaux.sql`),
+  mais aucun écran ne les modifie encore et le moteur du poste ne les lit pas.
+- **Conflits de saisie hors ligne** : deux modifications successives du
+  même dossier sans réseau sont refusées à l'envoi (contrôle de version) et
+  doivent être ressaisies.
+- **Captures d'écran** pour un évaluateur pressé : à préparer.
 
 ---
 
