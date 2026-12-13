@@ -28,13 +28,14 @@ pub fn chiffrement_actif() -> bool {
 }
 
 /// Bases du poste, dans le répertoire de données.
-pub const FICHIERS_BASES: [&str; 6] = [
+pub const FICHIERS_BASES: [&str; 7] = [
     "vigie-coop-auth.sqlite",
     "vigie-coop-journal.sqlite",
     "vigie-coop-network.sqlite",
     "vigie-coop-identity.sqlite",
     "vigie-coop-profilage.sqlite",
     "vigie-coop-regles.sqlite",
+    "vigie-coop-central-cache.sqlite",
 ];
 
 /// Fichier témoin : la rotation de la clé a été demandée, elle se fait au

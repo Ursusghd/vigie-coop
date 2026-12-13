@@ -5,6 +5,7 @@ mod catalogue;
 mod central;
 mod declaration_soupcon;
 mod base;
+mod cache_central;
 mod demo_mode;
 mod fiche_analyse;
 mod identity;
@@ -1371,6 +1372,10 @@ pub fn run() {
                 .map_err(|error| format!("Initialisation des comptes impossible : {error}"))?;
             app.manage(auth_state);
             app.manage(ModeApplication { donnees_demo });
+            // Copie locale de la base centrale : le poste continue sans réseau.
+            let cache_central = cache_central::CacheCentral::open(&app_data_dir.join("vigie-coop-central-cache.sqlite"))
+                .map_err(|error| format!("Copie locale de la base centrale impossible : {error}"))?;
+            app.manage(cache_central);
             let config_centrale = ConfigCentrale::charger(&app_data_dir);
             if let Some(config) = &config_centrale {
                 eprintln!("Connexion par la base centrale disponible : {}", config.url);

@@ -535,7 +535,7 @@ fn admettre_superadmin(connection: &Connection) -> Result<(), String> {
     transaction.commit().map_err(db_error)
 }
 
-fn calculer_empreinte(mot_de_passe: &str) -> Result<String, String> {
+pub(crate) fn calculer_empreinte(mot_de_passe: &str) -> Result<String, String> {
     let mut sel = [0u8; LONGUEUR_SEL];
     SystemRandom::new()
         .fill(&mut sel)
@@ -551,7 +551,7 @@ fn calculer_empreinte(mot_de_passe: &str) -> Result<String, String> {
 
 /// Comparaison en temps constant (assurée par `ring`). Une empreinte mal
 /// formée ne valide jamais.
-fn verifier_empreinte(stockee: &str, mot_de_passe: &str) -> bool {
+pub(crate) fn verifier_empreinte(stockee: &str, mot_de_passe: &str) -> bool {
     let morceaux: Vec<&str> = stockee.split('$').collect();
     let [schema, nombre, sel, empreinte] = morceaux.as_slice() else {
         return false;
