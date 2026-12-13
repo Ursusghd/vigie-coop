@@ -20,6 +20,7 @@ A01 et A04).
 | `administration.sql` | Une session par compte et par type d'appareil, gestion des comptes et rapport d'activité pour le superadmin, famille de chaque alerte. Rejouable. |
 | `donnees-enrichies.sql` | Données fictives ajoutées : 18 mois d'opérations, 15 membres particuliers, cas à détecter. Rejouable. |
 | `ppe-listes.sql` | Listes officielles de PPE : pays surveillés (UEMOA et institutions régionales d'office), sources, personnes lues chaque jour par le robot (`robot-ppe/`), base libre Wikidata, base ouverte OpenSanctions (activable), comparaison aux membres et bénéficiaires effectifs. À rejouer après `ppe.sql`. Rejouable. |
+| `conflits.sql` | Obligatoire avant la mise à jour des postes et téléphones. La fonction `vigie_saisir_dossier` vérifie la version puis enregistre et transmet dans une transaction. Vider les anciennes files avant la bascule. |
 | `personnes-morales.sql` | Dossier d'ouverture d'une personne morale (raison sociale, forme juridique, RCCM, représentant légal, statuts vus) et de ses bénéficiaires effectifs (loi 2024-01, art. 2) ; à la validation, le client est créé avec ses bénéficiaires, comparés ensuite aux listes PPE. À jouer après `ppe.sql`. Rejouable. |
 | `reseaux.sql` | Séparation des données entre réseaux : chaque client, alerte et dossier est rattaché à un réseau ; règles d'accès restrictives, garde-fous d'écriture par déclencheur, fonctions de lecture filtrées, réglages (seuils, délais) par réseau. **À jouer en dernier**, et à rejouer après tout nouveau passage de `liaison.sql`, `ppe.sql` ou `ppe-listes.sql`. Rejouable. |
 | `evaluation-ppe.sql` | Mesure de la comparaison des noms (précision, rappel, F1) sur 30 cas fictifs étiquetés, règle exacte contre règle actuelle. Lecture seule. |
@@ -29,8 +30,8 @@ A01 et A04).
 ## Ordre de passage
 
 `schema.sql` → `liaison.sql` → `ppe.sql` → `administration.sql` →
-`ppe-listes.sql` → `personnes-morales.sql` → `reseaux.sql` (toujours en
-dernier), puis au besoin `donnees-enrichies.sql` et `donnees-demo.sql`.
+`ppe-listes.sql` → `conflits.sql` → `personnes-morales.sql` → `reseaux.sql`
+(toujours en dernier), puis au besoin `donnees-enrichies.sql` et `donnees-demo.sql`.
 Chaque script est rejouable ; `tests-roles.sql` se joue à part.
 
 ## D'où viennent les données
@@ -210,7 +211,7 @@ vigie_dossiers validé ──(déclencheur)──> companies + accounts (nouveau
 ## Mise en place
 
 1. Exécuter `schema.sql`, `liaison.sql`, `donnees-enrichies.sql`,
-   `administration.sql`, `ppe.sql`, `ppe-listes.sql` puis `donnees-demo.sql` avec le rôle `postgres`
+   `administration.sql`, `ppe.sql`, `ppe-listes.sql`, `conflits.sql` puis `donnees-demo.sql` avec le rôle `postgres`
    (éditeur SQL de Supabase). **Attention** : à partir d'`administration.sql`,
    les applications d'une version antérieure ne peuvent plus lire la base
    (elles ne déclarent pas leur session) ; installez les nouvelles versions.

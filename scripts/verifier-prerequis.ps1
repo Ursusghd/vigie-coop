@@ -11,7 +11,7 @@ Usage (depuis la racine du dépôt) :
   powershell -ExecutionPolicy Bypass -File scripts\verifier-prerequis.ps1 -Mode mobile
 
 Code de sortie : 0 si tous les prérequis OBLIGATOIRES sont présents, 1 sinon.
-Les éléments optionnels (Ollama, modèles, port 4737...) ne produisent qu'un
+Les éléments optionnels (port 4737...) ne produisent qu'un
 avertissement.
 #>
 param(
@@ -23,7 +23,6 @@ $ErrorActionPreference = 'Continue'
 try { [Console]::OutputEncoding = [System.Text.Encoding]::UTF8 } catch { }
 
 $Racine = Split-Path -Parent $PSScriptRoot
-$ConfigAssistant = Join-Path $Racine 'config\assistant.yaml'
 
 $PortDesktop = 1420   # desktop/vite.config.ts (strictPort: true)
 $PortHmr     = 1421   # desktop/vite.config.ts (HMR, seulement si TAURI_DEV_HOST est défini)
@@ -205,44 +204,7 @@ if ($Mode -ne 'desktop') {
 }
 
 # ---------------------------------------------------------------------------
-# 5. Assistant IA (optionnel)
-# ---------------------------------------------------------------------------
 if ($Mode -ne 'mobile') {
-    Titre '5. Assistant IA local (optionnel)'
-    $Modeles = @()
-    $UrlOllama = 'http://localhost:11434'
-    if (Test-Path $ConfigAssistant) {
-        foreach ($Ligne in Get-Content $ConfigAssistant -Encoding UTF8) {
-            if ($Ligne -match '^(model|fallback_model):\s*"?([^"#\s]*)"?') {
-                if ($Matches[2]) { $Modeles += $Matches[2] }
-            } elseif ($Ligne -match '^ollama_url:\s*"?([^"#\s]*)"?') {
-                if ($Matches[1]) { $UrlOllama = $Matches[1] }
-            }
-        }
-    } else {
-        Attention 'config\assistant.yaml introuvable'
-    }
-
-    if (Existe 'ollama') {
-        Ok "ollama présent ($(& ollama --version 2>$null | Select-Object -First 1))"
-        $Noms = @()
-        try {
-            $Tags = Invoke-RestMethod -Uri "$UrlOllama/api/tags" -TimeoutSec 3 -ErrorAction Stop
-            Ok "API Ollama joignable sur $UrlOllama"
-            $Noms = @($Tags.models | ForEach-Object { $_.name })
-        } catch {
-            Attention "API Ollama injoignable sur $UrlOllama (service arrêté ?)" "démarrer l'application Ollama, ou : ollama serve"
-            $Noms = @(& ollama list 2>$null)
-        }
-        foreach ($M in $Modeles) {
-            if (($Noms -join "`n") -match [regex]::Escape($M)) { Ok "modèle $M" }
-            else { Attention "modèle $M non téléchargé (environ 3 Go)" "ollama pull $M" }
-        }
-    } else {
-        Attention "Ollama absent : l'application fonctionne, seul l'écran Assistant est désactivé" 'winget install Ollama.Ollama   (ou https://ollama.com/download)'
-    }
-
-    # -----------------------------------------------------------------------
     # 6. Espace disque (indicatif)
     # -----------------------------------------------------------------------
     Titre '6. Espace disque (indicatif)'

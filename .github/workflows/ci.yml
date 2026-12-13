@@ -83,9 +83,11 @@ jobs:
       - name: npm ci
         run: npm ci
 
-      # Pas de test TypeScript dans le dépôt : on vérifie au minimum le typage.
       - name: Vérification de types
         run: npx tsc --noEmit
+
+      - name: Tests métier
+        run: node --test tests/*.test.cjs
 
   frontend-mobile:
     name: Frontend mobile (tsc --noEmit)
@@ -108,6 +110,9 @@ jobs:
       - name: Vérification de types
         run: npx tsc --noEmit
 
+      - name: Tests métier
+        run: node --test tests/*.test.cjs
+
   robot-ppe:
     name: Robot PPE (tests des règles d'extraction)
     runs-on: ubuntu-latest
@@ -123,3 +128,6 @@ jobs:
 
       - name: Tests
         run: python -m unittest -v tests_extraction
+
+      - name: Requêtes SQLite du profilage
+        run: python ../scripts/test-profilage-sql.py

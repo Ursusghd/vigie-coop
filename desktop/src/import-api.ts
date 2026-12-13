@@ -1,4 +1,4 @@
-import { invoke } from "@tauri-apps/api/core";
+import { Channel, invoke } from "@tauri-apps/api/core";
 
 export type CoreImportKind = "accounts" | "transactions";
 
@@ -22,6 +22,7 @@ export interface CoreImportResult {
   profilageTransactionsTransmises: number;
   /** Opérations non versées au profilage (annulées, autre devise, date illisible). */
   profilageTransactionsEcartees: number;
+  profilageTransactionsRetirees: number;
   /** Alertes de profil nées de la détection relancée après l'import. */
   alertesProfilage: number;
   /** Alertes de règles locales nées de l'évaluation relancée après l'import. */
@@ -63,5 +64,8 @@ export const analyserFichier = (kind: CoreImportKind, fichier: FichierLu) =>
 export const apercuFichier = (kind: CoreImportKind, fichier: FichierLu, correspondance: Correspondance) =>
   invoke<ApercuFichier>("apercu_fichier_import", { kind, ...fichier, correspondance });
 
-export const importerFichierCore = (kind: CoreImportKind, fichier: FichierLu, correspondance: Correspondance) =>
-  invoke<CoreImportResult>("import_core_banking_file", { kind, ...fichier, correspondance });
+export const importerFichierCore = (kind: CoreImportKind, fichier: FichierLu, correspondance: Correspondance, informer: (texte: string) => void) => {
+  const progression = new Channel<string>();
+  progression.onmessage = informer;
+  return invoke<CoreImportResult>("import_core_banking_file", { kind, ...fichier, correspondance, progression });
+};

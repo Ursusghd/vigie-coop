@@ -348,7 +348,7 @@ fn titulaires(connection: &Connection) -> Result<Vec<Titulaire>, String> {
 }
 
 struct DetectionFamille {
-    rang: u8, // 3 = parent déclaré du client, 4 = ascendant du PPE, 5 = fratrie
+    rang: u8, // 2 = conjoint, 3 = parent déclaré du client, 4 = ascendant du PPE, 5 = fratrie
     lien: &'static str,
     titulaire_id: String,
     titulaire_categorie: String,
@@ -393,7 +393,7 @@ fn detecter_famille(client: &ClientPpe, titulaires: &[Titulaire]) -> Option<Dete
             }
             let forte = score_min >= SEUIL_FORT_MIN && score >= SEUIL_FORT_GLOBAL;
             trouvees.push(DetectionFamille {
-                rang: 3,
+                rang: if lien == "conjoint" { 2 } else { 3 },
                 lien,
                 titulaire_id: titulaire.id.clone(),
                 titulaire_categorie: titulaire.categorie.clone(),
@@ -438,7 +438,7 @@ fn detecter_famille(client: &ClientPpe, titulaires: &[Titulaire]) -> Option<Dete
             let forte = score_min >= SEUIL_FORT_MIN
                 && (!age_gardee || ecart.is_some_and(|e| e >= ECART_AGE_PARENT_MIN));
             trouvees.push(DetectionFamille {
-                rang: 4,
+                rang: if lien == "conjoint_de_ppe" { 2 } else { 4 },
                 lien,
                 titulaire_id: titulaire.id.clone(),
                 titulaire_categorie: titulaire.categorie.clone(),
@@ -1016,13 +1016,14 @@ fn detect_inner(connection: &Connection) -> Result<usize, String> {
             continue;
         };
         let chemin = match detection.rang {
-            3 => "famille_parent",
+            2 if detection.lien == "conjoint_de_ppe" => "famille_ascendant",
+            2 | 3 => "famille_parent",
             4 => "famille_ascendant",
             _ => "famille_fratrie",
         };
         let motif = format!(
-            "{} (PPE point {})",
-            detection.motif, detection.titulaire_categorie
+            "{} (rang {} · PPE point {})",
+            detection.motif, detection.rang, detection.titulaire_categorie
         );
         upsert_statut(
             connection,
@@ -1092,6 +1093,23 @@ fn list_inner(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn conjoint_declare_dans_les_deux_sens() {
+        let mut client = ClientPpe {
+            id:"A".into(), coopec_id:"1".into(), nom:"KOSSOU".into(), prenoms:"Anne".into(),
+            date_naissance:None, profession:None, employeur:None, pere:None, mere:None,
+            conjoint:Some("HOUNSOU Paul".into()),
+        };
+        let mut titulaire = Titulaire {
+            id:"B".into(), coopec_id:"1".into(), nom_complet:"HOUNSOU Paul".into(),
+            categorie:"i".into(), date_naissance:None, pere:None, mere:None, conjoint:None,
+        };
+        assert_eq!(detecter_famille(&client, std::slice::from_ref(&titulaire)).unwrap().rang, 2);
+        client.conjoint = None;
+        titulaire.conjoint = Some(client.nom_complet());
+        assert_eq!(detecter_famille(&client, &[titulaire]).unwrap().rang, 2);
+    }
 
     #[test]
     fn chemin_b_reconnait_le_ministre_et_le_dg_qualifie() {

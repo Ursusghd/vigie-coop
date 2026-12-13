@@ -1,4 +1,4 @@
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "./operation";
 
 // Règles locales définies par la Coopec elle-même (voir src-tauri/src/regles.rs).
 // Rappel du garde-fou côté métier : une règle locale ne bloque jamais rien,

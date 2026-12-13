@@ -88,6 +88,7 @@ use tower_http::cors::{AllowOrigin, CorsLayer};
 // Les anciennes routes (`/api/sante`, `/api/sanctions`) restent servies à
 // l'identique pour les téléphones déjà appairés.
 
+pub static EN_ECOUTE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 pub const PORT: u16 = 4737;
 const NOM_FICHIER_JETON: &str = "api-token.txt";
 const EN_TETE_JETON: &str = "x-vigie-token";
@@ -346,7 +347,7 @@ fn jeton_appairage(chemin: &Path) -> Result<String, String> {
 /// `true` si `VIGIE_API_RESEAU` vaut "1", "true" ou "oui" (casse et espaces
 /// ignorés, comme `VIGIE_DONNEES_DEMO`). Absente ou toute autre valeur :
 /// boucle locale seulement.
-fn exposition_reseau_demandee(valeur: Option<&str>) -> bool {
+pub(crate) fn exposition_reseau_demandee(valeur: Option<&str>) -> bool {
     crate::demo_mode::est_affirmatif(valeur)
 }
 
@@ -552,9 +553,12 @@ pub async fn demarrer(
         let ecouteur = tokio::net::TcpListener::bind(adresse)
             .await
             .map_err(|erreur| format!("impossible d'écouter sur {adresse} : {erreur}"))?;
-        return axum::serve(ecouteur, service)
+        EN_ECOUTE.store(true, std::sync::atomic::Ordering::Relaxed);
+        let resultat = axum::serve(ecouteur, service)
             .await
             .map_err(|erreur| format!("serveur arrêté : {erreur}"));
+        EN_ECOUTE.store(false, std::sync::atomic::Ordering::Relaxed);
+        return resultat;
     }
 
     // Ouverte au réseau : HTTPS obligatoire. Fournisseur cryptographique
@@ -569,10 +573,13 @@ pub async fn demarrer(
         *place = Some(empreinte.clone());
     }
     eprintln!("API réseau : écoute sur https://{adresse} ({VARIABLE_API_RESEAU} activé), empreinte du certificat SHA-256 {empreinte}");
-    axum_server::bind_rustls(adresse, config)
+    EN_ECOUTE.store(true, std::sync::atomic::Ordering::Relaxed);
+    let resultat = axum_server::bind_rustls(adresse, config)
         .serve(service)
         .await
-        .map_err(|erreur| format!("serveur arrêté : {erreur}"))
+        .map_err(|erreur| format!("serveur arrêté : {erreur}"));
+    EN_ECOUTE.store(false, std::sync::atomic::Ordering::Relaxed);
+    resultat
 }
 
 async fn route_inconnue() -> Response {
@@ -914,11 +921,10 @@ async fn deposer_transactions(State(etat): State<ApiState>, Extension(portee): E
     }
 
     let resultat = (|| -> Result<serde_json::Value, String> {
-        let retirees = etat.profilage.retirer_operations_annulees(&annulees)?;
-        let alertes_avant = etat.profilage.nombre_alertes()?;
-        let bilan = etat.profilage.ingerer_import(&clients, &transactions)?;
-        etat.profilage.detecter_tout()?;
-        let alertes_apres = etat.profilage.nombre_alertes()?;
+        // Même chemin que l'import de fichiers : ingestion, retrait des
+        // opérations annulées, détection, dans une seule transaction.
+        let (bilan, retirees, alertes_nouvelles) =
+            etat.profilage.importer_et_recalculer(&clients, &transactions, &annulees)?;
         let alertes_regles = etat.regles.evaluer(&etat.profilage.toutes_transactions()?)?;
         let mut refusees: Vec<OperationEcartee> = bilan
             .transactions_ecartees
@@ -932,7 +938,7 @@ async fn deposer_transactions(State(etat): State<ApiState>, Extension(portee): E
             "operationsTransmises": bilan.transactions_transmises,
             "operationsAnnuleesRetirees": retirees,
             "operationsEcartees": refusees,
-            "alertesProfilageNouvelles": alertes_apres.saturating_sub(alertes_avant),
+            "alertesProfilageNouvelles": alertes_nouvelles,
             "alertesReglesLocales": alertes_regles,
         }))
     })();

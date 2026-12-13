@@ -1,12 +1,14 @@
 .login {
   height: 100vh;
   display: flex;
-  align-items: center;
+  align-items: flex-start;
+  overflow-y: auto;
   justify-content: center;
   background: var(--gray-50);
 }
 
 .login__card {
+  margin: auto 0;
   width: 320px;
   display: flex;
   flex-direction: column;

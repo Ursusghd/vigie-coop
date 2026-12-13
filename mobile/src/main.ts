@@ -1,4 +1,5 @@
-import { arreterEnvoiAutomatique, demarrerEnvoiAutomatique } from "./attente";
+import { bandeauSync } from "./connectivite";
+import { nombreEnAttente, arreterEnvoiAutomatique, demarrerEnvoiAutomatique } from "./attente";
 import "./styles/app.css";
 import { installerProtections } from "./protections";
 import { ouvrirCoffre } from "./coffre";
@@ -1093,3 +1094,5 @@ if ("serviceWorker" in navigator && !estNatif()) {
     });
   });
 }
+
+bandeauSync(nombreEnAttente);

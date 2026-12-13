@@ -1,4 +1,5 @@
-import { invoke as invokeTauri, type InvokeArgs } from "@tauri-apps/api/core";
+import { invoke as invokeTauri } from "./operation";
+import type { InvokeArgs } from "@tauri-apps/api/core";
 import { messageUtilisateur } from "./erreurs";
 
 /** Préfixe d'erreur du serveur : le compte s'est connecté sur un autre poste. */
@@ -233,6 +234,7 @@ export interface DossierCentral {
   transmis_par_nom: string | null;
   transmis_le: string | null;
   decide_par_nom: string | null;
+  modifie_le: string | null;
   decide_le: string | null;
   motif_renvoi: string | null;
   /** Personne physique (par défaut) ou morale (association, GIE, société). */
@@ -304,9 +306,8 @@ export const lireClients = () => appeler<ClientResume[]>("vigie_liste_clients");
 export const lireClient = (id: number) => appeler<FicheClient>("vigie_client", { p_client: id });
 export const deciderDossier = (id: string, decision: "valide" | "renvoye", motif: string | null) =>
   appeler<unknown>("vigie_decider_dossier", { p_dossier: id, p_decision: decision, p_motif: motif });
-export const enregistrerDossier = (id: string, champs: Record<string, unknown>) =>
-  appeler<unknown>("vigie_enregistrer_dossier", { p_dossier: id, p_champs: champs });
-export const transmettreDossier = (id: string) => appeler<unknown>("vigie_transmettre_dossier", { p_dossier: id });
+export const enregistrerDossier = (d: DossierCentral, champs: Record<string, unknown>, transmettre: boolean) =>
+  appeler<unknown>("vigie_saisir_dossier", { p_dossier:d.id, p_champs:champs, p_version:d.modifie_le, p_decision:d.decide_le, p_transmettre:transmettre });
 export const lirePieces = () => appeler<PieceClient[]>("vigie_pieces");
 export const renouvelerPiece = (id: number, emise: string, expire: string) =>
   appeler<unknown>("vigie_renouveler_piece", { p_piece: id, p_emise: emise, p_expire: expire });

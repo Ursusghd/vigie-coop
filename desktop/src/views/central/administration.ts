@@ -1,10 +1,10 @@
 import { exigerInternet } from "../../mode";
+import { invoke } from "@tauri-apps/api/core";
 import {
   confirmerIdentite, creerCompte, exporterRapportActivite, lireComptes, lireRapportActivite, nouveauMotDePasse,
   reactiverCompte, reinitialiserDoubleAuth, supprimerCompte, suspendreCompte,
   type CompteCentral, type RapportActiviteCentral,
 } from "../../central-api";
-import { sessionActive } from "../../auth";
 import { FAMILLES } from "../../familles";
 import { LIBELLES } from "../conformite/journal";
 import { bandeau, e, entete, instant, jour, nouvelleRacine, surface, texteErreur, vide } from "./commun";
@@ -367,9 +367,32 @@ export function renderRapportActivite(container: HTMLElement) {
   void generer();
 }
 
-/** Compte local du poste : ces écrans demandent la base centrale. */
 export function renderAdministrationLocale(container: HTMLElement) {
-  const nom = sessionActive()?.nom ?? "";
-  container.innerHTML = `${entete("Superadmin", "Base centrale requise", `Connecté en local (${nom}).`)}
-    ${vide("La gestion des comptes et le rapport d'activité de toutes les agences demandent une connexion avec votre compte de la base centrale.")}`;
+  if (location.hash === "#/rapport-activite") {
+    container.innerHTML = vide("Le rapport d’activité inter-agences nécessite un compte central.");
+    return;
+  }
+  const racine = nouvelleRacine(container);
+  racine.innerHTML = entete("Administration locale", "Créer un agent de conformité",
+    "L’agent sera rattaché au même réseau, à la même caisse et à la même agence que vous.") +
+    surface("Nouveau compte local", `<form id="agent">
+      <div class="field-grid">${["Identifiant","Nom complet","Mot de passe · 12 caractères minimum","Confirmation"].map((l,i)=>
+        `<label class="field">${l}<input class="login__input" required name="f${i}" ${i>1?'type="password" minlength="12" autocomplete="new-password"':""}></label>`).join("")}</div>
+      <button class="btn btn--primary">Créer le compte</button><p role="status"></p></form>`);
+  const form = racine.querySelector("form")!;
+  form.onsubmit = async ev => {
+    ev.preventDefault();
+    const valeurs = new FormData(form);
+    const statut = form.querySelector("p")!;
+    const btn = form.querySelector("button")!;
+    if (btn.disabled) return;
+    btn.disabled = true;
+    try {
+      if (valeurs.get("f2") !== valeurs.get("f3")) throw new Error("Les mots de passe diffèrent.");
+      await invoke("creer_agent_local", {identifiant: valeurs.get("f0"), nom: valeurs.get("f1"), secret: valeurs.get("f2")});
+      form.reset();
+      statut.textContent = "Compte créé. Déconnectez-vous pour ouvrir la session de conformité.";
+    } catch (x) { statut.textContent = texteErreur(x); }
+    finally { btn.disabled = false; }
+  };
 }

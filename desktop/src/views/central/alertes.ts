@@ -1,3 +1,4 @@
+import { afficherAide } from "../conformite/assistant";
 import {
   agir, confirmerIdentite, DISPOSITIONS, lireAlertes, lireClient, lireDossiers, lireReseau, ouvrirAlerte, synchroniser,
   type AlerteCentrale, type FicheClient, type ReseauDetecte,
@@ -22,6 +23,7 @@ function trier(alertes: AlerteCentrale[]): AlerteCentrale[] {
     (a, b) =>
       Number(!!a.prise_en_charge_nom) - Number(!!b.prise_en_charge_nom) ||
       RANG[a.gravite] - RANG[b.gravite] ||
+      (a.echeance ? Date.parse(a.echeance) : Infinity) - (b.echeance ? Date.parse(b.echeance) : Infinity) ||
       b.recue_le.localeCompare(a.recue_le),
   );
 }
@@ -40,7 +42,7 @@ function ligne(a: AlerteCentrale): string {
           <span>${a.lue_par_nom ? `Lue par ${e(a.lue_par_nom)}` : "Non lue"}</span>
         </div>
       </div>
-      <div class="queue-row__deadline"><strong>${a.montant ? montant(a.montant) : ""}</strong><span>${instant(a.recue_le)}</span></div>
+      <div class="queue-row__deadline"><strong>${a.montant ? montant(a.montant) : ""}</strong><span>Reçue le ${instant(a.recue_le)}</span>${a.echeance ? `<span>Échéance · ${instant(a.echeance)}</span>` : ""}</div>
       <button class="btn btn--sm">Instruire</button>
     </article>`;
 }
@@ -73,7 +75,7 @@ export function renderAlertesCentrales(container: HTMLElement) {
   const charger = async (fond = false) => {
     try {
       const recues = await lireAlertes(fond);
-      if (fond && JSON.stringify(recues) === JSON.stringify(alertes)) return;
+      if (fond && !erreur && JSON.stringify(recues) === JSON.stringify(alertes)) return;
       alertes = recues;
       erreur = "";
     } catch (x) {
@@ -160,10 +162,13 @@ export function renderAlertesCentrales(container: HTMLElement) {
 
 export function renderAccueilCentral(container: HTMLElement) {
   const racine = nouvelleRacine(container);
-  const dessiner = async () => {
+  let lecture = false;
+  const dessiner = async (fond = false) => {
+    if (lecture || !racine.isConnected) return;
+    lecture = true;
     let corps: string;
     try {
-      const [alertes, dossiers] = await Promise.all([lireAlertes(), lireDossiers()]);
+      const [alertes, dossiers] = await Promise.all([lireAlertes(fond), lireDossiers(fond)]);
       const attente = alertes.filter((a) => !a.prise_en_charge_nom);
       const tuile = (libelle: string, valeur: number, detail: string, route: string, urgent = false) => `
         <button class="metric-panel${urgent ? " metric-panel--urgent" : ""}" data-route="${route}">
@@ -179,15 +184,20 @@ export function renderAccueilCentral(container: HTMLElement) {
         <div class="alert-queue">${attente.length ? trier(attente).slice(0, 5).map(ligne).join("") : vide("Aucune alerte en attente")}</div>`;
     } catch (x) {
       corps = bandeau("", texteErreur(x));
+    } finally {
+      lecture = false;
     }
     if (!racine.isConnected) return;
     const date = new Date().toLocaleDateString("fr-FR", { day: "numeric", month: "long", year: "numeric" });
-    racine.innerHTML = entete(`Poste conformité · ${date}`, `Bonjour, ${sessionActive()?.nom ?? ""}`, "Données de la base centrale, communes au poste et aux téléphones.") + corps;
+    racine.innerHTML = entete(`Poste conformité · ${date}`, `Bonjour, ${sessionActive()?.nom ?? ""}`, "Base centrale · actualisation toutes les 20 secondes.",
+      '<button class="btn" id="actualiser">Actualiser</button>') + corps;
+    racine.querySelector("#actualiser")!.addEventListener("click", () => void dessiner());
     racine.querySelectorAll<HTMLElement>("[data-route]").forEach((b) => b.addEventListener("click", () => navigate(b.dataset.route!)));
     brancherLignes(racine);
   };
   racine.innerHTML = vide("Chargement…");
   void dessiner();
+  actualiser(racine, () => void dessiner(true));
 }
 
 // --- Instruction d'une alerte ------------------------------------------------------
@@ -219,7 +229,7 @@ export function renderAlerteCentrale(container: HTMLElement) {
         `${severityBadge(a.gravite)} <button class="btn" id="retour">← File des alertes</button> <button class="btn btn--primary" id="fiche" ${client ? "" : "disabled"}>Fiche d'analyse</button>`)}
       ${bandeau(info, erreur)}
       ${surface("Pourquoi cette alerte", `
-        <ol style="margin:0;padding-left:1.2em;display:grid;gap:var(--space-2);">${a.motifs.map((m) => `<li>${e(m)}</li>`).join("")}</ol>
+        <button class="btn" id="aide-locale">Aide à l’analyse</button><div id="conseils"></div><ol style="margin:0;padding-left:1.2em;display:grid;gap:var(--space-2);">${a.motifs.map((m) => `<li>${e(m)}</li>`).join("")}</ol>
         <div class="screening-note" style="margin-top:var(--space-3);">${e(a.fondement)}</div>
         <div class="field-grid" style="margin-top:var(--space-4);">
           ${champ(porteSurUnReseau(a) ? "Fonds concernés" : "Montant le plus élevé", a.montant ? montant(a.montant) : "")}${champ("Comptes", a.comptes)}
@@ -243,9 +253,16 @@ export function renderAlerteCentrale(container: HTMLElement) {
 
     if (reseau) brancherGraphe(racine, reseau);
     racine.querySelector("#retour")!.addEventListener("click", () => navigate("/alertes"));
+    racine.querySelector("#aide-locale")!.addEventListener("click", () =>
+      afficherAide(racine.querySelector("#conseils")!, a.reference, a.categorie));
     racine.querySelector("#fiche")!.addEventListener("click", () => {
-      preparerInstruction(a, client!);
-      navigate("/fiche-analyse");
+      try {
+        preparerInstruction(a, client!);
+        navigate("/fiche-analyse");
+      } catch (x) {
+        erreur = texteErreur(x);
+        dessiner();
+      }
     });
     const code = racine.querySelector<HTMLSelectElement>("#code")!;
     code.value = DISPOSITIONS.find((d) => !prises.has(d.code))?.code ?? "";
@@ -259,6 +276,7 @@ export function renderAlerteCentrale(container: HTMLElement) {
       const d = DISPOSITIONS.find((x) => x.code === code.value);
       const motif = racine.querySelector<HTMLTextAreaElement>("#motif")!.value.trim();
       const bouton = racine.querySelector<HTMLButtonElement>("#disposition button")!;
+      if (bouton.disabled) return;
       bouton.disabled = true;
       info = "";
       try {
@@ -268,9 +286,16 @@ export function renderAlerteCentrale(container: HTMLElement) {
           throw new Error("Mot de passe incorrect.");
         }
         await agir(a.id, d.code, d.libelle, motif);
-        await charger();
-        erreur = "";
         info = `« ${d.libelle} » enregistrée à votre nom, visible des autres agents.`;
+        try {
+          await charger();
+        } catch (lecture) {
+          racine.innerHTML = bandeau(info, "Relecture impossible. Ne renvoyez pas la disposition. " + texteErreur(lecture))
+            + '<button class="btn" id="file">Revenir aux alertes</button>';
+          racine.querySelector("#file")!.addEventListener("click", () => navigate("/alertes"));
+          return;
+        }
+        erreur = "";
         dessiner();
       } catch (x) {
         // La saisie reste à l'écran : seul le message change.

@@ -289,7 +289,7 @@ Une simple contrepartie (le compte d'un tiers qui reçoit un virement) n'ouvre p
 
 ### 9.4 Limites connues
 
-- **Doublons à la réimportation** : aucun (clé = numéro de compte pour les dossiers, référence pour les opérations ; mise à jour en place). En revanche une opération passée à `reversed` dans un export ultérieur n'est **pas retirée** du profilage, et une alerte déjà levée sur elle reste ouverte : à traiter par l'agent.
+- **Doublons à la réimportation** : aucun (clé = numéro de compte pour les dossiers, référence pour les opérations ; mise à jour en place). La dernière ligne acceptée d’une référence fait foi. Une opération devenue `reversed` ou libellée dans une devise hors périmètre sort des calculs au prochain import de cette référence. Les profils sont recalculés, les alertes et décisions historiques conservées. Un avertissement dans le bilan invite l’agent à revoir les alertes concernées, y compris les cumuls. Une nouvelle ligne active en FCFA réintègre l’opération. Pour une annulation importée avant la version 5 du schéma de profilage, rejouer le fichier d’annulation.
 - **Consolidation** : deux comptes d'un même titulaire restent deux dossiers jusqu'à ce qu'un agent confirme le rapprochement (`consolider_identites`) ; l'import ne fusionne jamais seul.
 - **Versant crédit des virements** : non profilé (un client qui reçoit de nombreux virements n'a pas de baseline sur ces entrées).
 - **Performance** : chaque import relance la détection complète et l'évaluation de toutes les règles sur toutes les transactions. Adapté au volume d'une Coopec ; non mesuré au delà de quelques milliers d'opérations.

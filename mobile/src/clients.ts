@@ -1,3 +1,4 @@
+import { soldesParDevise } from "../../shared/soldes";
 // Fiche d'un client de la base centrale, affichée sous le détail d'une alerte,
 // et pièces à renouveler côté front officer.
 
@@ -30,6 +31,7 @@ export function blocsClient(c: FicheClient): string {
       ligne("Niveau de risque", RISQUE[c.risque ?? ""] ?? "—"),
       ligne("Personne politiquement exposée", c.ppe ? "Oui" : "Non"),
     ]),
+    bloc("Solde comptable consolidé · hors comptes clos", [echapper(soldesParDevise(c.comptes).join(" · ") || "Aucun compte non clos")]),
     bloc("Comptes", c.comptes.map((x) => ligne(echapper(x.numero), somme(x.solde, x.devise)))),
     bloc("Dernières opérations", c.operations.slice(0, 10).map((o) =>
       ligne(`${jour(o.date)}${o.heure ? ` ${echapper(o.heure)}` : ""}<br>${type(o)}${o.pays ? ` · ${echapper(o.pays)}` : ""}`,

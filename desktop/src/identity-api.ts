@@ -1,4 +1,4 @@
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "./operation";
 
 export type Verdict = "exact" | "proche" | "absent" | "different";
 

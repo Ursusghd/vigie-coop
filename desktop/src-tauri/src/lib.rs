@@ -1,5 +1,5 @@
 ﻿mod api;
-mod assistant;
+
 mod auth;
 mod catalogue;
 mod central;
@@ -22,10 +22,6 @@ mod schema_version;
 mod synchro_centrale;
 mod watchlist_onu;
 
-use assistant::{
-    AiHealth, AssistantActor, AssistantConfig, AssistantReply, AssistantState, CaseScope,
-    ConversationStarted,
-};
 use auth::{AuthState, Rattachement, Role, SessionView};
 use central::{CentralState, ConfigCentrale, EtapeCode};
 use catalogue::{RegleCatalogue, ScenarioCatalogue, SyntheseCatalogue};
@@ -78,7 +74,7 @@ fn list_network_parties(
     state.parties()
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn refresh_network_projection(
     auth: State<'_, AuthState>,
     journal: State<'_, JournalState>,
@@ -92,7 +88,7 @@ fn refresh_network_projection(
 
 /// Étape 1 d'un import : colonnes du fichier et correspondance proposée.
 /// Rien n'est enregistré.
-#[tauri::command(rename_all = "camelCase")]
+#[tauri::command(async, rename_all = "camelCase")]
 fn analyser_fichier_import(
     auth: State<'_, AuthState>,
     kind: CoreImportKind,
@@ -105,7 +101,7 @@ fn analyser_fichier_import(
 
 /// Étape 2 : résultat de la conversion avec les colonnes choisies par
 /// l'agent. Rien n'est enregistré.
-#[tauri::command(rename_all = "camelCase")]
+#[tauri::command(async, rename_all = "camelCase")]
 fn apercu_fichier_import(
     auth: State<'_, AuthState>,
     kind: CoreImportKind,
@@ -124,20 +120,28 @@ fn apercu_fichier_import(
 /// démonstration (exigence CIF S06). Les modules restent indépendants, c'est
 /// cette commande qui les relie.
 #[tauri::command(rename_all = "camelCase")]
-fn import_core_banking_file(
+async fn import_core_banking_file(
+    app: AppHandle,
     auth: State<'_, AuthState>,
-    journal: State<'_, JournalState>,
-    state: State<'_, NetworkState>,
-    profilage: State<'_, Arc<ProfilageState>>,
-    regles: State<'_, Arc<ReglesState>>,
+    progression: tauri::ipc::Channel<String>,
     kind: CoreImportKind,
     file_name: String,
     bytes: Vec<u8>,
     correspondance: Option<Correspondance>,
 ) -> Result<CoreImportResult, String> {
     let acteur = auth.exiger_conformite()?;
+    tauri::async_runtime::spawn_blocking(move || {
+    let informer = |texte: &str| {
+        let _ = progression.send(texte.to_owned());
+    };
+    let journal = app.state::<JournalState>();
+    let state = app.state::<NetworkState>();
+    let profilage = app.state::<Arc<ProfilageState>>();
+    let regles = app.state::<Arc<ReglesState>>();
+    informer("1/3 · Validation et enregistrement du lot…");
     let actor = CoreImportActor { nom: acteur.nom.clone(), role: acteur.role.code().to_string() };
     let mut resultat = state.import_core_file(&actor, kind, &file_name, &bytes, correspondance.as_ref())?;
+    informer("2/3 · Recalcul des profils et règles…");
     let bilan = match passerelle_profilage::alimenter_profilage(&resultat.lot, &profilage, &regles) {
         Ok(bilan) => bilan,
         Err(erreur) => {
@@ -160,8 +164,10 @@ fn import_core_banking_file(
             ));
         }
     };
+    informer("3/3 · Journalisation…");
     resultat.profilage_transactions_transmises = bilan.transactions_transmises;
     resultat.profilage_transactions_ecartees = bilan.transactions_ecartees;
+    resultat.profilage_transactions_retirees = bilan.transactions_retirees;
     resultat.alertes_profilage = bilan.alertes_profilage;
     resultat.alertes_regles_locales = bilan.alertes_regles_locales;
     journal.tracer(
@@ -170,18 +176,19 @@ fn import_core_banking_file(
         &format!("lot:{}", resultat.batch_id),
         &format!(
             "{} ({}) : {} lignes, {} insérées, {} mises à jour, {} rejetées ; profilage : \
-             {} opérations transmises, {} écartées, {} nouvelles alertes de profil, \
+             {} opérations transmises, {} écartées, {} retirées du calcul, {} nouvelles alertes de profil, \
              {} nouvelles alertes de règles locales ; colonnes : {}",
             resultat.file_name, resultat.file_type, resultat.total_rows,
             resultat.inserted_rows, resultat.updated_rows, resultat.rejected_rows,
-            bilan.transactions_transmises, bilan.transactions_ecartees,
+            bilan.transactions_transmises, bilan.transactions_ecartees, bilan.transactions_retirees,
             bilan.alertes_profilage, bilan.alertes_regles_locales, resultat.correspondance
         ),
     )?;
     Ok(resultat)
+    }).await.map_err(|e| e.to_string())?
 }
 
-#[tauri::command(rename_all = "camelCase")]
+#[tauri::command(async, rename_all = "camelCase")]
 fn export_alert_report_pdf(
     app: AppHandle,
     auth: State<'_, AuthState>,
@@ -195,7 +202,7 @@ fn export_alert_report_pdf(
     Ok(export)
 }
 
-#[tauri::command(rename_all = "camelCase")]
+#[tauri::command(async, rename_all = "camelCase")]
 fn export_fiche_analyse_pdf(
     app: AppHandle,
     auth: State<'_, AuthState>,
@@ -209,7 +216,7 @@ fn export_fiche_analyse_pdf(
     Ok(export)
 }
 
-#[tauri::command(rename_all = "camelCase")]
+#[tauri::command(async, rename_all = "camelCase")]
 fn export_declaration_soupcon_pdf(
     app: AppHandle,
     auth: State<'_, AuthState>,
@@ -223,7 +230,7 @@ fn export_declaration_soupcon_pdf(
     Ok(export)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn detect_sanctions_matches(
     auth: State<'_, AuthState>,
     journal: State<'_, JournalState>,
@@ -312,7 +319,7 @@ fn decide_sanctions_match(
 /// Import de la liste récapitulative de l'ONU, à partir du fichier XML
 /// officiel fourni par l'agent. Réservé à la conformité, comme tout ce qui
 /// touche au référentiel de criblage.
-#[tauri::command(rename_all = "camelCase")]
+#[tauri::command(async, rename_all = "camelCase")]
 fn importer_liste_onu(
     auth: State<'_, AuthState>,
     journal: State<'_, JournalState>,
@@ -335,11 +342,11 @@ fn get_watchlist_health(
     auth: State<'_, AuthState>,
     state: State<'_, Arc<IdentityState>>,
 ) -> Result<Vec<WatchlistHealthView>, String> {
-    auth.exiger_connecte()?;
+    auth.lecture_en_fond()?;
     state.watchlist_health()
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn detect_identity_reconciliations(
     auth: State<'_, AuthState>,
     journal: State<'_, JournalState>,
@@ -406,7 +413,7 @@ fn list_signaux_module_aval(
     Ok(signaux)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn detect_ppe_statuts(
     auth: State<'_, AuthState>,
     journal: State<'_, JournalState>,
@@ -460,7 +467,7 @@ fn rejeter_ppe_statut(
     journal.tracer(&acteur, "rejet_ppe", &format!("ppe:{id}"), &motif)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn detect_profils(
     auth: State<'_, AuthState>,
     journal: State<'_, JournalState>,
@@ -666,7 +673,7 @@ fn historique_regle_locale(
 /// Récupère les transactions du module de profilage et les évalue contre
 /// les règles locales actives. Les deux modules restent indépendants :
 /// c'est cette commande, pas l'un ou l'autre module, qui les relie.
-#[tauri::command]
+#[tauri::command(async)]
 fn evaluer_regles_locales(
     auth: State<'_, AuthState>,
     journal: State<'_, JournalState>,
@@ -692,11 +699,6 @@ fn list_regles_locales_alertes(
 ) -> Result<Vec<AlerteRegleView>, String> {
     auth.exiger_conformite()?;
     state.alertes()
-}
-
-fn acteur_assistant(auth: &AuthState) -> Result<AssistantActor, String> {
-    let acteur = auth.exiger_conformite()?;
-    Ok(AssistantActor { name: acteur.nom, role: acteur.role.code().to_string() })
 }
 
 // --- Session de l'agent (S03) -----------------------------------------------
@@ -1054,6 +1056,13 @@ fn libelle_acte(fonction: &str, parametres: &serde_json::Value) -> String {
         "vigie_ouvrir_alerte" => "Lecture d'une alerte".to_string(),
         "vigie_enregistrer_dossier" => "Compléments d'un dossier".to_string(),
         "vigie_transmettre_dossier" => "Transmission d'un dossier à la conformité".to_string(),
+        "vigie_saisir_dossier" => {
+            if parametres.get("p_transmettre").and_then(|v| v.as_bool()) == Some(true) {
+                "Compléments et transmission d'un dossier".to_string()
+            } else {
+                "Compléments d'un dossier".to_string()
+            }
+        }
         "vigie_decider_dossier" => format!("Décision sur un dossier ({})", texte("p_decision")),
         "vigie_renouveler_piece" => "Renouvellement d'une pièce".to_string(),
         "vigie_decider_ppe" => format!("Décision PPE ({})", texte("p_decision")),
@@ -1089,6 +1098,22 @@ fn appliquer_a_la_copie(cache: &CacheCentral, acteur: &auth::Acteur, fonction: &
                 }
             }
             d.insert("modifie_par_nom".into(), acteur.nom.clone().into());
+        }),
+        // Saisie avec contrôle de version (central/conflits.sql) : la copie
+        // garde la version d'origine ; si le dossier a changé sur le serveur
+        // entre-temps, l'envoi sera refusé et signalé (conflit de version).
+        "vigie_saisir_dossier" => pour_chaque("lire:dossiers", &id_dossier, &|d| {
+            if let Some(champs) = parametres.get("p_champs").and_then(|c| c.as_object()) {
+                for (k, v) in champs {
+                    d.insert(k.clone(), v.clone());
+                }
+            }
+            d.insert("modifie_par_nom".into(), acteur.nom.clone().into());
+            if parametres.get("p_transmettre").and_then(|v| v.as_bool()) == Some(true) {
+                d.insert("statut".into(), "transmis".into());
+                d.insert("transmis_par_nom".into(), acteur.nom.clone().into());
+                d.insert("transmis_le".into(), maintenant.clone().into());
+            }
         }),
         "vigie_transmettre_dossier" => pour_chaque("lire:dossiers", &id_dossier, &|d| {
             d.insert("statut".into(), "transmis".into());
@@ -1225,7 +1250,7 @@ async fn central_administrer(
 }
 
 /// Rapport d'activité des agences mis en PDF, dans Documents/Vigie Coop.
-#[tauri::command]
+#[tauri::command(async)]
 fn exporter_rapport_activite(
     app: tauri::AppHandle,
     auth: State<'_, AuthState>,
@@ -1500,6 +1525,11 @@ fn abandonner_connexion_centrale(central: State<'_, CentralState>) {
 }
 
 #[tauri::command]
+fn donnees_demo_actives() -> bool {
+    demo_mode::donnees_demo_actives()
+}
+
+#[tauri::command]
 fn comptes_existent(auth: State<'_, AuthState>) -> Result<bool, String> {
     auth.comptes_existent()
 }
@@ -1588,92 +1618,19 @@ fn verifier_journal(
 }
 
 #[tauri::command]
-async fn ai_health(
-    auth: State<'_, AuthState>,
-    state: State<'_, AssistantState>,
-) -> Result<AiHealth, String> {
-    auth.exiger_agent()?;
-    Ok(state.health().await)
-}
-
-/// Précharge le modèle en tâche de fond dès l'ouverture de l'écran assistant,
-/// avant que l'agent ait fini de lire le contexte et de formuler sa question.
-/// Toujours `Ok` : un échec de préchargement n'est pas une erreur pour
-/// l'agent, seule une conversation réelle en produit une.
-#[tauri::command]
-async fn warm_up_ai(
-    auth: State<'_, AuthState>,
-    state: State<'_, AssistantState>,
-) -> Result<(), String> {
-    auth.exiger_agent()?;
-    state.warm_up().await;
-    Ok(())
+fn creer_agent_local(auth: State<'_, AuthState>, journal: State<'_, JournalState>, identifiant: String, nom: String, secret: String) -> Result<(), String> {
+    let admin = auth.exiger_superadmin()?;
+    auth.creer_agent_local(&identifiant, &nom, &secret)?;
+    journal.tracer(&admin, "creation_agent_local", &format!("compte:{}", identifiant.trim().to_lowercase()), "conformite")
 }
 
 #[tauri::command]
-fn get_ai_config(
-    auth: State<'_, AuthState>,
-    state: State<'_, AssistantState>,
-) -> Result<AssistantConfig, String> {
-    auth.exiger_conformite()?;
-    state.config()
-}
-
-#[tauri::command(rename_all = "camelCase")]
-fn update_ai_config(
-    auth: State<'_, AuthState>,
-    journal: State<'_, JournalState>,
-    state: State<'_, AssistantState>,
-    config: AssistantConfig,
-) -> Result<AssistantConfig, String> {
-    let acteur = auth.exiger_conformite()?;
-    let config = state.update_config(config)?;
-    journal.tracer(&acteur, "configuration_assistant", "assistant", "")?;
-    Ok(config)
-}
-
-#[tauri::command(rename_all = "camelCase")]
-fn start_ai_conversation(
-    auth: State<'_, AuthState>,
-    journal: State<'_, JournalState>,
-    state: State<'_, AssistantState>,
-    scope: CaseScope,
-) -> Result<ConversationStarted, String> {
-    let acteur = auth.exiger_conformite()?;
-    let actor = AssistantActor { name: acteur.nom.clone(), role: acteur.role.code().to_string() };
-    let client_id = scope.profile.client_id.clone();
-    let demarree = state.start_conversation(&actor, scope)?;
-    journal.tracer(
-        &acteur,
-        "conversation_assistant",
-        &format!("client:{client_id}"),
-        "Dossier transmis à l'assistant local",
-    )?;
-    Ok(demarree)
-}
-
-#[tauri::command(rename_all = "camelCase")]
-async fn send_ai_message(
-    auth: State<'_, AuthState>,
-    assistant: State<'_, AssistantState>,
-    network: State<'_, NetworkState>,
-    conversation_id: String,
-    message: String,
-) -> Result<AssistantReply, String> {
-    let actor = acteur_assistant(&auth)?;
-    assistant
-        .send_message(&network, &actor, &conversation_id, &message)
-        .await
-}
-
-#[tauri::command(rename_all = "camelCase")]
-fn clear_ai_conversation(
-    auth: State<'_, AuthState>,
-    state: State<'_, AssistantState>,
-    conversation_id: String,
-) -> Result<(), String> {
-    let actor = acteur_assistant(&auth)?;
-    state.clear_conversation(&actor, &conversation_id)
+fn consulter_aide(auth: State<'_, AuthState>, journal: State<'_, JournalState>, reference: String) -> Result<(), String> {
+    let agent = auth.exiger_conformite()?;
+    if reference.is_empty() || reference.len() > 100 || !reference.chars().all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c)) {
+        return Err("Référence d’alerte invalide".into());
+    }
+    journal.tracer(&agent, "consultation_aide", &format!("alerte:{reference}"), "Aide locale à l’analyse")
 }
 
 /// Remplace le jeton d'appairage de l'API mobile (après la perte d'un
@@ -1848,6 +1805,20 @@ pub fn run() {
             // correspondances de sanctions, sans dupliquer la logique
             // métier. Un échec au démarrage ne doit jamais empêcher
             // l'application desktop de fonctionner.
+            let suivi_onu = Arc::new(std::sync::Mutex::new(String::from("Vérification en cours…")));
+            app.manage(SuiviOnu(suivi_onu.clone()));
+            let identites_onu = identity_state.clone();
+            tauri::async_runtime::spawn(async move {
+                loop {
+                    let bilan = actualiser_onu(identites_onu.clone()).await;
+                    let succes = bilan.is_ok();
+                    if let Ok(mut etat) = suivi_onu.lock() {
+                        *etat = format!("{} UTC · {}", chrono::Utc::now().format("%Y-%m-%d %H:%M"),
+                            bilan.unwrap_or_else(|e| format!("{e}. Version précédente conservée.")));
+                    }
+                    tokio::time::sleep(std::time::Duration::from_secs(if succes {86400} else {3600})).await;
+                }
+            });
             let api_identity = Arc::clone(&identity_state);
             let api_profilage = Arc::clone(&profilage_state);
             let api_regles = Arc::clone(&regles_state);
@@ -1866,18 +1837,6 @@ pub fn run() {
                 }
             });
 
-            let assistant_config_path = app_data_dir.join("assistant.yaml");
-            match AssistantState::open(assistant_config_path) {
-                Ok(assistant_state) => {
-                    app.manage(assistant_state);
-                }
-                Err(error) => {
-                    eprintln!("Assistant local désactivé : {error}");
-                    let fallback_path = app_data_dir.join("assistant-fallback.yaml");
-                    app.manage(AssistantState::disabled(fallback_path));
-                }
-            }
-
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -1886,6 +1845,7 @@ pub fn run() {
             session_courante,
             verrouiller_session,
             deverrouiller_session,
+            donnees_demo_actives,
             comptes_existent,
             etat_application,
             etat_hors_ligne,
@@ -1956,14 +1916,83 @@ pub fn run() {
             historique_regle_locale,
             evaluer_regles_locales,
             list_regles_locales_alertes,
-            ai_health,
-            warm_up_ai,
-            get_ai_config,
-            update_ai_config,
-            start_ai_conversation,
-            send_ai_message,
-            clear_ai_conversation
+            consulter_aide,
+            performance_moteur,
+            exporter_mesure,
+            annuler_fusion,
+            etat_poste,
+            creer_agent_local,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
+}
+
+#[tauri::command]
+async fn performance_moteur(auth: State<'_, AuthState>) -> Result<Vec<synchro_centrale::Observation>, String> {
+    auth.exiger_conformite()?;
+    tauri::async_runtime::spawn_blocking(synchro_centrale::evaluer).await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command(async)]
+fn exporter_mesure(app: AppHandle, auth: State<'_, AuthState>, journal: State<'_, JournalState>,
+    lignes: Vec<Vec<String>>) -> Result<String,String> {
+    let agent = auth.exiger_conformite()?;
+    if lignes.len() > 1000 || lignes.iter().any(|l| l.len() > 8 || l.iter().any(|s|
+        s.len() > 250 || s.trim_start().starts_with(['=', '+', '-', '@']) || s.chars().any(char::is_control))) {
+        return Err("Tableau de mesure invalide".into());
+    }
+    let mut csv = csv::WriterBuilder::new().delimiter(b';').flexible(true).from_writer(vec![0xef,0xbb,0xbf]);
+    for ligne in lignes {
+        csv.write_record(ligne).map_err(|e| e.to_string())?;
+    }
+    let dossier = reports::reports_directory(&app)?;
+    std::fs::create_dir_all(&dossier).map_err(|e| e.to_string())?;
+    let nom = format!("performance-{}.csv", chrono::Utc::now().format("%Y%m%d-%H%M%S-%f"));
+    let chemin = dossier.join(&nom);
+    std::fs::write(&chemin,csv.into_inner().map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+    journal.tracer(&agent,"export_mesure",&nom,"Performance sur données fictives")?;
+    Ok(chemin.display().to_string())
+}
+
+struct SuiviOnu(Arc<std::sync::Mutex<String>>);
+
+async fn actualiser_onu(identites: Arc<IdentityState>) -> Result<String,String> {
+    let client = reqwest::Client::builder().https_only(true).timeout(std::time::Duration::from_secs(60))
+        .build().map_err(|e| e.to_string())?;
+    let mut reponse = client.get(watchlist_onu::URL_SOURCE_ONU).send().await
+        .and_then(|r| r.error_for_status()).map_err(|_| "Source ONU injoignable")?;
+    let mut bytes = Vec::new();
+    while let Some(chunk) = reponse.chunk().await.map_err(|_| "Téléchargement interrompu")? {
+        if bytes.len()+chunk.len() > 32*1024*1024 { return Err("Fichier ONU trop volumineux".into()); }
+        bytes.extend_from_slice(&chunk);
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        let xml = std::str::from_utf8(&bytes).map_err(|_| "Encodage ONU invalide")?;
+        identites.charger_onu_recente(xml)
+    }).await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+fn etat_poste(auth: State<'_, AuthState>, profilage: State<'_, Arc<ProfilageState>>, suivi: State<'_, SuiviOnu>) -> Result<serde_json::Value,String> {
+    auth.exiger_connecte()?;
+    let onu = suivi.inner().0.lock().map_err(|_| "État ONU indisponible")?.clone();
+    Ok(serde_json::json!({"version":env!("CARGO_PKG_VERSION"),"base":profilage.version_base()?,
+        "sqlite":rusqlite::version(),"api":api::EN_ECOUTE.load(std::sync::atomic::Ordering::Relaxed),
+        "reseau":api::exposition_reseau_demandee(std::env::var(api::VARIABLE_API_RESEAU).ok().as_deref()),
+        "port":api::PORT,"onu":onu,"url":watchlist_onu::URL_SOURCE_ONU}))
+}
+
+#[tauri::command]
+fn annuler_fusion(auth: State<'_, AuthState>, journal: State<'_, JournalState>, state: State<'_, Arc<IdentityState>>,
+    profilage: State<'_, Arc<ProfilageState>>, id: String, motif: String) -> Result<(),String> {
+    let acteur = auth.exiger_conformite()?;
+    let motif = motif.trim();
+    if motif.is_empty() { return Err("Indiquez le motif de l’annulation.".into()); }
+    let objet = format!("rapprochement:{id}");
+    journal.tracer(&acteur,"demande_annulation_fusion",&objet,motif)?;
+    state.annuler_fusion(&id,&acteur.nom,motif)?;
+    journal.tracer(&acteur,"annulation_fusion",&objet,motif)?;
+    let groupes = state.groupes_identite()?.into_iter().map(|g| (g.id,g.cles_pont)).collect::<Vec<_>>();
+    profilage.appliquer_groupes(&groupes).map_err(|e| format!("Lien retiré. Relancez la consolidation des profils : {e}"))?;
+    Ok(())
 }

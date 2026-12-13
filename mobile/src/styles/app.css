@@ -686,3 +686,13 @@ select.saisie { font-family: inherit; font-size: inherit; }
 .deconnexion-forcee__decompte { font-size: 14px; color: var(--gray-700); margin-bottom: 14px; }
 .deconnexion-forcee__decompte strong { font-size: 20px; color: var(--gray-950); }
 .deconnexion-forcee .btn { width: 100%; }
+
+body { display: flex; flex-direction: column; }
+#app { flex: 1; min-height: 0; }
+#synchro-mobile {
+  padding: max(6px, env(safe-area-inset-top)) 5px 6px;
+  background: #115843; color: white; font-size: 12px;
+  font-weight: 600; text-align: center; flex-shrink: 0;
+}
+#synchro-mobile.hors-ligne { background: #862d17; }
+#synchro-mobile:not([hidden]) + #app .barre { padding-top: 14px; }

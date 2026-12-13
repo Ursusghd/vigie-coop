@@ -29,6 +29,7 @@ const PREFIXE_IMPORT: &str = "imp-";
 pub struct BilanPasserelle {
     pub transactions_transmises: usize,
     pub transactions_ecartees: usize,
+    pub transactions_retirees: usize,
     pub alertes_profilage: usize,
     pub alertes_regles_locales: usize,
 }
@@ -99,17 +100,28 @@ fn rattachement(operation: &OperationImportee) -> (&str, &str, Option<&str>) {
 
 /// Traduit un lot importé en dossiers et opérations de profilage. Renvoie
 /// aussi le nombre d'opérations non transmises (annulées).
-pub fn traduire_lot(lot: &LotImporte) -> (Vec<ClientImporte>, Vec<TransactionImportee>, usize) {
+fn traduire_lot(lot: &LotImporte) -> (Vec<ClientImporte>, Vec<TransactionImportee>, Vec<String>, usize) {
     let mut transactions = Vec::new();
     let mut comptes_rattaches: std::collections::HashSet<&str> = std::collections::HashSet::new();
     let mut ecartees = 0;
 
-    for operation in &lot.operations {
+    let mut retraits = Vec::new();
+    // Comme dans la base réseau, la dernière ligne acceptée fait foi.
+    let mut dernieres = std::collections::HashMap::new();
+    for (i, op) in lot.operations.iter().enumerate() {
+        dernieres.insert(op.reference.as_str(), i);
+    }
+    for (i, operation) in lot.operations.iter().enumerate() {
+        if dernieres[operation.reference.as_str()] != i {
+            // Une version remplacée dans le même lot n’est pas un rejet métier.
+            continue;
+        }
         // Annulée : l'opération n'a pas eu lieu. Autre devise que le franc
         // CFA : sans conversion, son montant fausserait baseline et seuils
         // légaux, tous exprimés en FCFA.
         let devise = operation.devise.trim().to_uppercase();
         if operation.statut == "reversed" || !matches!(devise.as_str(), "XOF" | "FCFA" | "F CFA" | "CFA") {
+            retraits.push(format!("{PREFIXE_IMPORT}{}", operation.reference));
             ecartees += 1;
             continue;
         }
@@ -140,7 +152,7 @@ pub fn traduire_lot(lot: &LotImporte) -> (Vec<ClientImporte>, Vec<TransactionImp
         .map(vers_client)
         .collect();
 
-    (clients, transactions, ecartees)
+    (clients, transactions, retraits, ecartees)
 }
 
 /// Chemin complet appelé après un import réussi : ingestion dans le
@@ -151,34 +163,21 @@ pub fn alimenter_profilage(
     profilage: &ProfilageState,
     regles: &ReglesState,
 ) -> Result<BilanPasserelle, String> {
-    let (clients, transactions, annulees) = traduire_lot(lot);
-    // Une opération déjà profilée puis annulée au réimport doit quitter le
-    // profil : sinon un dépôt annulé gonflerait la baseline du client.
-    let references_annulees: Vec<String> = lot
-        .operations
-        .iter()
-        .filter(|operation| operation.statut == "reversed")
-        .map(|operation| identifiant_operation(&operation.reference))
-        .collect();
-    let retirees = profilage.retirer_operations_annulees(&references_annulees)?;
-    if clients.is_empty() && transactions.is_empty() {
-        if retirees > 0 {
-            profilage.detecter_tout()?;
-        }
+    let (clients, transactions, retraits, annulees) = traduire_lot(lot);
+    if clients.is_empty() && transactions.is_empty() && retraits.is_empty() {
         return Ok(BilanPasserelle { transactions_ecartees: annulees, ..BilanPasserelle::default() });
     }
 
-    let alertes_avant = profilage.nombre_alertes()?;
-    let ingestion = profilage.ingerer_import(&clients, &transactions)?;
-    profilage.detecter_tout()?;
-    let alertes_apres = profilage.nombre_alertes()?;
+    let (ingestion, transactions_retirees, alertes_profilage) =
+        profilage.importer_et_recalculer(&clients, &transactions, &retraits)?;
 
     let alertes_regles_locales = regles.evaluer(&profilage.toutes_transactions()?)?;
 
     Ok(BilanPasserelle {
         transactions_transmises: ingestion.transactions_transmises,
         transactions_ecartees: annulees + ingestion.transactions_ecartees.len(),
-        alertes_profilage: alertes_apres.saturating_sub(alertes_avant),
+        transactions_retirees,
+        alertes_profilage,
         alertes_regles_locales,
     })
 }
@@ -265,6 +264,30 @@ mod tests {
         assert!(noms.iter().any(|(n, _)| n.contains("KOUASSI")), "{noms:?}");
     }
 
+    #[test]
+    fn annulation_rejeu_et_retablissement_medji() {
+        let (network, profilage, regles) = bases();
+        importer(&network, &profilage, &regles, CoreImportKind::Accounts, "medji_comptes.csv");
+        let (initial, _) = importer(&network, &profilage, &regles, CoreImportKind::Transactions, "medji_transactions.csv");
+        let mut lot = initial.lot.clone();
+        for op in &mut lot.operations {
+            op.statut = "reversed".into();
+        }
+        let appliquer = |lot: &LotImporte| alimenter_profilage(lot, &profilage, &regles).unwrap();
+        assert_eq!(appliquer(&lot).transactions_retirees, 25);
+        assert_eq!(appliquer(&lot).transactions_retirees, 0);
+        assert!(profilage.toutes_transactions().unwrap().is_empty());
+        assert!(profilage.detail("imp-CF-914900").unwrap().baseline.is_none());
+        assert_eq!(profilage.nombre_alertes().unwrap(), 6);
+        assert_eq!(appliquer(&initial.lot).alertes_profilage, 0);
+        assert_eq!(profilage.toutes_transactions().unwrap().len(), 25);
+        assert!(profilage.detail("imp-CF-914900").unwrap().baseline.is_some());
+        let mut mixte = initial.lot.clone();
+        mixte.operations.push(lot.operations[0].clone());
+        assert_eq!(appliquer(&mixte).transactions_retirees, 1);
+        assert_eq!(profilage.toutes_transactions().unwrap().len(), 24);
+    }
+
     /// S13 : le jeu `docs/exemples/medji_*.csv`, passé par le même chemin que
     /// la commande `import_core_banking_file`, fait produire par le moteur
     /// une alerte de profil pour MEDJI Constant. Rien n'est écrit à la main
@@ -349,7 +372,7 @@ mod tests {
         // Fichier, lignes lues, rejetées, écartées du profilage, nouvelles alertes.
         for (genre, fichier, lues, rejetees, ecartees, alertes) in [
             (Accounts, "1_comptes_des_membres.xlsx", 60, 0, 0, 0),
-            (Transactions, "2_historique_janvier_2025_a_octobre_2026.csv", 6508, 0, 0, 7),
+            (Transactions, "2_historique_janvier_2025_a_octobre_2026.csv", 6508, 0, 0, 8),
             (Transactions, "3_operations_novembre_2026.xls", 378, 0, 2, 28),
             (Transactions, "4_journee_du_01_decembre_2026.xlsx", 31, 0, 0, 1),
             (Transactions, "5_agences_du_02_decembre_2026.json", 26, 0, 0, 3),
@@ -364,6 +387,10 @@ mod tests {
                 "{fichier} : {:?}",
                 r.errors
             );
+            if fichier.starts_with("2_") {
+                assert!(profilage.alertes().unwrap().iter().any(|a| a.client_nom_complet.contains("HOUNTONDJI")
+                    && a.motif.contains("Référence T3") && a.motif.contains("93000 FCFA")));
+            }
         }
 
         let alertes = profilage.alertes().expect("alertes");

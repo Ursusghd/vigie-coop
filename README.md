@@ -33,7 +33,7 @@ reste à construire ou à vérifier.
 8. [Bases de données](#8-bases-de-données)
 9. [Frontend desktop (TypeScript)](#9-frontend-desktop-typescript)
 10. [Application mobile : ce qu'elle permet réellement](#10-application-mobile--ce-quelle-permet-réellement)
-11. [Assistant IA local](#11-assistant-ia-local)
+11. [Aide locale](#11-aide-locale)
 12. [Fonctionnement de bout en bout](#12-fonctionnement-de-bout-en-bout)
 13. [Sécurité](#13-sécurité)
 14. [Références légales citées dans le code](#14-références-légales-citées-dans-le-code)
@@ -148,9 +148,6 @@ jamais** : c'est à vous de la lancer.
    Dans le mobile, bouton « Poste de conformité » de la file d'attente :
    renseigner `http://<IP du poste desktop>:4737` et ce jeton (§3, §10).
 
-7. *(Optionnel)* Assistant IA : installer Ollama et les deux modèles (§5,
-   « Installer l'assistant IA »). Sans lui, tout fonctionne sauf l'écran
-   Assistant.
 
 En cas d'erreur (port occupé, version de Node refusée, WebView2 absent,
 bibliothèque `webkit2gtk` introuvable...), voir §5, « Dépannage des erreurs
@@ -213,8 +210,7 @@ Coopec, pour deux utilisateurs :
   précédentes de ce document laissaient entendre (voir §10), sur son
   téléphone Android (application mobile). Il consulte les alertes,
   rapproche les identités, instruit les dossiers, établit les fiches
-  d'analyse et les déclarations à la CENTIF, discute avec un assistant IA
-  local pour mieux comprendre un signal.
+  d’analyse et les déclarations à la CENTIF. Il peut consulter l’aide locale.
 - **Le front officer**, sur le même poste desktop (écrans `/front/...`) :
   il n'instruit aucune alerte. Son rôle est en amont, compléter le dossier
   d'un client avant que celui-ci ne soit transmis à la conformité (pièces
@@ -253,10 +249,7 @@ décisions ont été prises :
   une jointure SQL inter-fichiers.
 - **Aucune donnée réelle.** Tous les clients, comptes et numéros de pièce
   utilisés dans les jeux de démonstration sont fictifs (détail au §16).
-- **Local d'abord.** Aucun appel réseau ne sort de l'agence : l'assistant IA
-  reste en boucle locale sur le poste, et l'API décrite au §3 ne quitte pas
-  le réseau Wi-Fi de l'institution. Ce dernier point dépend cependant de la
-  configuration réseau de l'agence, pas seulement du code : voir §13.
+- **Traitement local.** Le poste contacte la source ONU et, si elle est configurée, la base centrale. Protéger le réseau de l’agence et l’accès à l’API mobile.
 
 ## 3. Architecture générale
 
@@ -267,7 +260,6 @@ flowchart TB
         BE["Backend Rust<br/>(commandes Tauri)"]
         FE <--> BE
         BE --> DB[("4 bases SQLite<br/>réseau, identité,<br/>profilage, règles")]
-        BE --> OLLAMA["Ollama local<br/>gemma3:4b / llama3.2:3b"]
         BE --> API["API réseau<br/>port 4737, jeton requis<br/>sanctions uniquement"]
     end
     API -- "Wi-Fi de l'agence, ou exposition<br/>Internet choisie par l'institution" --> PWA
@@ -349,7 +341,6 @@ l'agence.
 | Build frontend | **Vite 8** | Serveur de dev et bundler |
 | Base de données | **SQLite** via `rusqlite` (mode `bundled`, aucune install système requise) | 4 fichiers indépendants (détail au §8) |
 | PDF | `printpdf` (Rust) | Fiche d'analyse, déclaration CENTIF, rapport d'alerte, générés en interne, sans dépendance externe |
-| IA locale | **Ollama** (processus externe) via `reqwest` | Explication et discussion sur une alerte, jamais la détection elle-même |
 | Import de fichiers | `calamine` (Excel), `csv` | Import des comptes et transactions du core banking |
 
 Dépendances Rust principales (`desktop/src-tauri/Cargo.toml`) : `tauri`,
@@ -388,7 +379,6 @@ légère.
 | **Rust** (rustup) | toolchain stable, 1.77.2 au minimum (exigence de Tauri 2) ; sous Windows, la variante MSVC (`stable-msvc`) | Compilation du backend Tauri |
 | **Tauri CLI** | via `@tauri-apps/cli` (installé par `npm ci`) | Lance et empaquette l'application desktop |
 | **Dépendances système Tauri 2** | voir ci-dessous, selon le système | WebView et compilation native |
-| **Ollama** | dernière version | Assistant IA local (optionnel, le reste de l'app fonctionne sans) |
 | **Windows 10/11** ou **Linux** (Ubuntu 22.04+, Debian 12+) | à jour, 64 bits | Systèmes du desktop vérifiés par les scripts ; macOS possible mais non testé |
 | **Navigateur Android récent** | Chrome de préférence | Cible de l'application mobile, aucune install native requise |
 
@@ -454,13 +444,12 @@ sur https://v2.tauri.app/start/prerequisites/.
 
 | Usage | CPU | RAM | Disque libre |
 |---|---|---|---|
-| Faire tourner l'exécutable déjà compilé, sans l'assistant IA | Double cœur, architecture x64 | 4 Go | 500 Mo |
+| Faire tourner l'exécutable déjà compilé | Double cœur, architecture x64 | 4 Go | 500 Mo |
 | Compiler le projet depuis les sources (développement) | Quadruple cœur conseillé | 8 Go | 8 Go (mesuré : 7,5 Go pour `target/debug`, 120 Mo pour les `node_modules` des deux applications) |
-| Avec l'assistant IA local activé (Ollama) | Identique, la génération reste sur CPU | 8 Go supplémentaires recommandés (16 Go au total conseillés) | 6 Go de plus pour les deux modèles |
 
 Windows 10 ou 11 en 64 bits avec WebView2, ou Linux 64 bits avec
 WebKitGTK 4.1. Aucune carte graphique dédiée n'est nécessaire : l'interface
-est une simple page web locale, et l'assistant IA tourne sur le CPU.
+est une simple page web locale.
 
 ### Ports utilisés
 
@@ -606,40 +595,9 @@ Dans l'APK, l'export PDF passe par un petit plugin natif
 `window.print()` ne fait rien dans la WebView d'une application Android. Le
 Service Worker n'y est pas enregistré : les fichiers sont dans le paquet.
 
-### Installer l'assistant IA (optionnel)
+### Mise à jour des clients
 
-```bash
-# 1. Installer Ollama : https://ollama.com
-#    Windows : winget install Ollama.Ollama
-#    Linux   : curl -fsSL https://ollama.com/install.sh | sh
-# 2. Télécharger les deux modèles utilisés par l'application
-ollama pull gemma3:4b        # modèle principal
-ollama pull llama3.2:3b      # modèle de repli, utilisé si le principal échoue
-# 3. Vérifier que l'API répond (PowerShell Windows : curl.exe, pas l'alias curl)
-curl.exe http://localhost:11434/api/tags
-```
-
-Les noms des modèles viennent de `config/assistant.yaml` (`model` et
-`fallback_model`) ; le script de vérification les lit dans ce fichier et
-signale ceux qui ne sont pas téléchargés.
-
-Sous PowerShell (celui livré avec Windows), `curl` est un alias
-d'`Invoke-WebRequest` et n'accepte pas la même syntaxe que le vrai `curl` :
-utiliser `curl.exe` explicitement, ou `Invoke-WebRequest`. Sous Linux,
-`curl http://localhost:11434/api/tags`.
-
-Sans Ollama installé, l'application desktop démarre normalement et
-désactive uniquement l'écran Assistant (message explicite affiché). Tout le
-reste (détection, alertes, fiches, déclarations, exports) continue de
-fonctionner.
-
-**Ressources machine nécessaires pour l'IA locale** : environ 6 Go
-d'espace disque pour les deux modèles, et suffisamment de RAM pour charger
-un modèle de 4 milliards de paramètres en mémoire (8 Go de RAM libres
-recommandés). Le premier appel à un modèle après démarrage d'Ollama prend
-couramment une à deux minutes (chargement des poids en mémoire) ;
-l'application précharge le modèle dès l'ouverture de l'écran Assistant pour
-masquer cette latence.
+Appliquer [la migration de gestion des conflits](central/conflits.sql) après le schéma et les extensions PPE, avant de mettre à jour les clients. Voir [la recette](RECETTE_A4_A5.md).
 
 ### Dépannage des erreurs fréquentes
 
@@ -667,7 +625,6 @@ CIF/
 ├── Note_presentation_projet.pdf           (à ajouter, absent du dépôt)
 ├── logo.png                               (à ajouter, absent du dépôt)
 ├── config/
-│   └── assistant.yaml                     (config par défaut de l'assistant IA)
 ├── demo-exports/                          (PDF générés pendant le développement, pour la démo)
 │
 ├── desktop/                               Application Windows (Tauri)
@@ -705,8 +662,6 @@ CIF/
 │           ├── reports.rs
 │           ├── fiche_analyse.rs
 │           ├── declaration_soupcon.rs
-│           └── assistant/
-│               └── mod.rs, ollama.rs, prompt.rs, tools.rs
 │
 └── mobile/                                Application Android (PWA)
     ├── index.html
@@ -920,9 +875,9 @@ le formulaire de déclaration) ou s'il s'agit d'une même loi référencée sous
 deux formes différentes selon les sources utilisées pendant le
 développement. Voir §14.
 
-### 7.10 `assistant/` : assistant IA local
+### 7.10 Aide locale
 
-Voir §11, section dédiée.
+Voir §11.
 
 ### 7.11 `api.rs` : API réseau locale
 
@@ -1001,9 +956,6 @@ honnête : **effort de migration réel et non trivial, porté par le
 changement de driver, mais avec un périmètre d'idiomes non standard
 borné et déjà répertorié.**
 
-Le fichier `assistant.yaml` (même répertoire) n'est pas une base de
-données : c'est la configuration de l'assistant IA (URL Ollama, modèles,
-délais), au format YAML.
 
 ## 9. Frontend desktop (TypeScript)
 
@@ -1011,7 +963,7 @@ Aucun framework : chaque écran est une fonction `render...(container)` qui
 construit son HTML et branche ses événements. Navigation par un routeur
 maison basé sur `location.hash` (`router.ts`). Un fichier `*-api.ts` par
 domaine fait le pont vers les commandes Tauri (`profilage-api.ts`,
-`identity-api.ts`, `regles-api.ts`, `assistant-api.ts`, `report-api.ts`,
+`identity-api.ts`, `regles-api.ts`, `report-api.ts`,
 `fiche-analyse-api.ts`, `declaration-soupcon-api.ts`, et les autres).
 
 Routes principales côté agent de conformité :
@@ -1031,7 +983,7 @@ Routes principales côté agent de conformité :
 | `/profilage` | Liste des profils, alertes comportementales, profil détaillé |
 | `/regles` | Règles Coopec |
 | `/catalogue` | Catalogue de détection |
-| `/assistant` | Assistant IA local |
+| `/assistant` | Aide locale |
 | `/imports` | Import de fichiers core banking |
 | `/rapports` | Rapports |
 
@@ -1120,42 +1072,9 @@ fonctionnalité est réellement utilisée en production.
   style dédiée (`@media print`) qui masque le formulaire et n'affiche que
   le document mis en forme.
 
-L'assistant IA n'existe pas côté mobile : Ollama tourne sur le poste, pas
-sur un téléphone, et aucune donnée de conformité ne doit en sortir.
+## 11. Aide locale
 
-## 11. Assistant IA local
-
-Objectif : aider l'agent de conformité à **comprendre** une alerte déjà
-détectée par les moteurs déterministes ci-dessus, jamais à décider, jamais
-à produire lui-même le texte d'une déclaration officielle. Aucune règle du
-catalogue de détection (§7.6) ni du moteur de profilage (§7.4) ne fait
-appel à un modèle de langage : la détection reste entièrement
-déterministe, l'IA n'intervient qu'en aval, sur des faits déjà établis.
-
-- `ollama.rs` : client HTTP minimal vers l'API Ollama (`api/tags`,
-  `api/chat`, `api/generate` pour le préchargement). N'accepte que des URL
-  en boucle locale (`localhost`, `127.0.0.1`, `::1`), refus explicite de
-  toute adresse distante, même en configuration.
-- `prompt.rs` : instructions système. Règle numéro un, répondre
-  précisément à la question posée, sans imposer un plan d'analyse rigide à
-  un simple message de politesse. N'utiliser que les faits fournis par le
-  backend, jamais en inventer, jamais qualifier un client de criminel,
-  jamais décider à la place de l'agent. Markdown autorisé dans les
-  réponses.
-- `tools.rs` : construit le contexte métier envoyé au modèle à partir
-  des données réelles du dossier (profil, comptes, alerte, transactions,
-  statistiques, contreparties, signaux détectés, relations réseau), huit
-  « outils » au sens où le modèle ne voit que ce que le backend choisit de
-  lui donner, jamais un accès libre à la base.
-- `mod.rs` : orchestration. Modèle principal `gemma3:4b`, modèle de repli
-  `llama3.2:3b` utilisé automatiquement si le principal échoue (non
-  installé, en panne, délai dépassé), un seul niveau de repli, jamais en
-  cascade. Préchargement en tâche de fond dès l'ouverture de l'écran
-  (`warm_up`), pour masquer la latence de chargement du modèle en mémoire
-  (mesurée à environ 114 secondes à froid sur un poste de démonstration).
-
-Configuration par défaut dans `config/assistant.yaml`, copiée dans le
-répertoire de données au premier lancement.
+Chaque ouverture depuis une alerte est journalisée sur le poste. Les conseils sont prédéfinis et aucun dossier n’est envoyé à un modèle.
 
 ## 12. Fonctionnement de bout en bout
 
@@ -1177,8 +1096,7 @@ l'agent (étapes 2 à 5), qui, lui, est réellement fonctionnel.
    qu'une fois les identités consolidées.
 2. **Prise de connaissance.** L'agent de conformité ouvre le dossier
    (accusé de lecture horodaté, article 19). Il peut consulter le graphe
-   réseau des mandataires, poser des questions à l'assistant IA local pour
-   affiner sa compréhension.
+   réseau des mandataires et ouvrir l’aide locale.
 3. **Fiche d'Analyse.** L'agent établit la fiche d'analyse (pré-remplie),
    coche les indicateurs de soupçon pertinents, retient un avis technique.
    S'il retient « Déclaration à la CENTIF »...
@@ -1394,7 +1312,7 @@ donc rester définie de façon permanente, pas seulement au premier lancement.
    `vigie-coop-regles.sqlite` ne contient aucune donnée de démonstration et
    peut être conservé (il contient les règles locales déjà saisies).
 4. Relancer l'application ; la console affiche « Données de démonstration
-   désactivées (VIGIE_DONNEES_DEMO) ». Importer ensuite les données réelles
+   désactivées (VIGIE_DONNEES_DEMO) ». Sur un poste vierge, créer le premier administrateur (12 caractères minimum), puis un agent de conformité dans Comptes. Se reconnecter avec cet agent et importer les données
    via les écrans dédiés.
 
 Ce qui reste chargé sans démonstration, car c'est du référentiel : la liste
@@ -1454,12 +1372,6 @@ paramétrer explicitement, non encore isolés dans une configuration dédiée :
 **Licence du code** : non définie à ce stade. À choisir avant toute
 publication du dépôt hors du cadre du hackathon.
 
-**Modèles d'IA locale** : `gemma3:4b` (conditions d'utilisation Gemma) et
-`llama3.2:3b` (licence communautaire Llama 3.2) sont chacun soumis aux
-conditions d'utilisation fixées par leurs éditeurs respectifs, distinctes
-de la licence du code de ce projet. À consulter avant toute redistribution
-qui inclurait les poids des modèles eux-mêmes (ce dépôt ne les contient
-pas : ils sont téléchargés séparément via Ollama, voir §5).
 
 ## 19. Limites connues et travaux futurs
 

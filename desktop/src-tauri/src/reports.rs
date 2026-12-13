@@ -126,7 +126,7 @@ fn render_rapport_activite(path: &Path, auteur: &str, rapport: &RapportActivite)
     doc.save(&mut BufWriter::new(file)).map_err(|error| format!("Impossible d'écrire le PDF : {error}"))
 }
 
-fn reports_directory(app: &AppHandle) -> Result<PathBuf, String> {
+pub(crate) fn reports_directory(app: &AppHandle) -> Result<PathBuf, String> {
     dossier_exports(app, "Rapports alertes")
 }
 

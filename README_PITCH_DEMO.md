@@ -28,8 +28,7 @@ Puis annoncer la promesse.
 
 Insister sur les trois principes :
 
-- **Local et souverain** : application desktop, bases SQLite locales, assistant
-  IA local via Ollama.
+- **Aide locale** sur le poste, sans modèle externe.
 - **Explicable** : chaque alerte doit montrer les faits qui l'ont declenchee.
 - **Non bloquant** : la plateforme alerte et recommande ; elle ne bloque jamais
   automatiquement un client ou une operation.
@@ -311,35 +310,9 @@ Phrase utile :
 
 Transition :
 
-> Une fois les faits compris, l'agent peut demander une explication synthetique
-> ou des recommandations immediates a l'assistant local.
+## 11. Aide à l’analyse
 
-## 11. Assistant IA local : explication et recommandations, sans cloud
-
-Interface : bouton contextuel depuis un dossier d'alerte ou une fiche client.
-
-Ce qu'il faut montrer :
-
-- poser une question simple : "Pourquoi cette alerte a ete generee ?";
-- demander : "Quelles operations sont les plus importantes ?";
-- demander : "Quelles actions immediates recommandes-tu ?";
-- montrer que la reponse reste prudente et professionnelle.
-
-Ce qu'il faut expliquer :
-
-- le modele tourne localement via Ollama ;
-- modele principal : `gemma3:4b` ;
-- modele de repli local : `llama3.2:3b` ;
-- le frontend ne parle jamais directement a Ollama ;
-- le LLM ne lit jamais la base de donnees ;
-- le backend lui fournit seulement un contexte controle ;
-- si Ollama est indisponible, le reste de l'application continue.
-
-Phrase utile :
-
-> L'assistant n'est pas un moteur de decision. C'est un outil d'explication :
-> il reformule les faits disponibles, signale ce qui manque et propose des
-> actions de diligence que l'agent reste libre de retenir.
+Ouvrir une alerte centrale puis son aide. Montrer les vérifications proposées et retrouver la consultation dans le journal du poste avec le compte administrateur. Aucune donnée du dossier ne part vers un modèle.
 
 Transition :
 
@@ -473,7 +446,7 @@ Elements a citer rapidement :
 - bases SQLite locales ;
 - frontend TypeScript ;
 - PDF generes localement ;
-- assistant IA local via Ollama ;
+- aide locale journalisée et mesure de performance exportable en CSV,
 - aucun appel cloud necessaire apres installation ;
 - detection deterministe et explicable ;
 - separation des roles ;
@@ -539,9 +512,7 @@ a l'agent de conformite.
 
 **Est-ce que les donnees partent dans le cloud ?**
 
-Non pour l'architecture cible locale. Ollama tourne sur la machine, les bases
-sont locales et le frontend communique avec le backend, pas avec un service
-externe.
+Le mode autonome conserve les dossiers sur le poste. Le mode central échange avec la base configurée. L’actualisation des sanctions contacte la source ONU.
 
 **Est-ce que l'application bloque automatiquement un compte ?**
 
@@ -575,7 +546,7 @@ la comparaison au profil reel du client.
 - Montrer que le systeme explique les faits, pas seulement un score.
 - Ne pas promettre de transmission automatique a la CENTIF.
 - Ne pas dire que le mobile expose tout le dossier.
-- Insister sur la souverainete : local, Ollama, bases locales.
+- Montrer les bases locales et les états de connexion.
 - Rappeler que les donnees de demo sont fictives.
 - Parler de l'adaptation aux petites structures : import CSV/Excel.
 - Revenir au benefice metier : gain de temps, meilleure traçabilite,

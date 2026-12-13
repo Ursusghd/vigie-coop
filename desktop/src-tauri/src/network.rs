@@ -140,6 +140,7 @@ pub struct CoreImportResult {
     /// Opérations du lot non versées au profilage (annulées, date ou type
     /// illisibles).
     pub profilage_transactions_ecartees: usize,
+    pub profilage_transactions_retirees: usize,
     /// Alertes de profil apparues après la détection relancée sur le lot.
     pub alertes_profilage: usize,
     /// Alertes de règles locales apparues après l'évaluation relancée.
@@ -560,6 +561,7 @@ fn import_core_file(
         correspondance: sheet.description,
         profilage_transactions_transmises: 0,
         profilage_transactions_ecartees: 0,
+        profilage_transactions_retirees: 0,
         alertes_profilage: 0,
         alertes_regles_locales: 0,
         lot,

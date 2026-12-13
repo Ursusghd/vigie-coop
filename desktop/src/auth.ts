@@ -77,7 +77,7 @@ export function comptesExistent(): Promise<boolean> {
   return invoke<boolean>("comptes_existent");
 }
 
-/** Installation sans données de démo : crée le premier agent de conformité. */
+/** Installation sans données de démo : crée le premier administrateur local. */
 export async function creerPremierCompte(
   identifiant: string,
   nom: string,

@@ -1,6 +1,6 @@
 import type { BeneficiaireEffectif } from "../../central-api";
 import {
-  deciderDossier, enregistrerDossier, lireDossiers, lirePieces, renouvelerPiece, REPONSES_PPE, transmettreDossier,
+  deciderDossier, enregistrerDossier, lireDossiers, lirePieces, renouvelerPiece, REPONSES_PPE,
   type DossierCentral, type ReponsePpe, type PieceClient, type StatutDossier,
 } from "../../central-api";
 import { sessionActive } from "../../auth";
@@ -47,13 +47,16 @@ export function renderDossiersCentraux(container: HTMLElement) {
       }),
     );
   };
+  let indisponible = false;
   const charger = async (fond = false) => {
     try {
       const recus = await lireDossiers(fond);
-      if (fond && JSON.stringify(recus) === JSON.stringify(dossiers)) return;
+      if (fond && !indisponible && JSON.stringify(recus) === JSON.stringify(dossiers)) return;
+      indisponible = false;
       dossiers = recus;
       dessiner();
     } catch (x) {
+      indisponible = true;
       if (!(fond && /verrouillée/i.test(texteErreur(x)))) dessiner(texteErreur(x));
     }
   };
@@ -203,11 +206,21 @@ export function renderDossierCentral(container: HTMLElement) {
 
     racine.querySelector("#retour")!.addEventListener("click", () => navigate(routeListe()));
 
+    let enCours = false;
     const tenter = async (tache: () => Promise<string>, saisie?: Partial<DossierCentral>) => {
+      if (enCours) return;
+      enCours = true;
       racine.querySelectorAll<HTMLButtonElement>(".btn").forEach((b) => (b.disabled = true));
       try {
         const message = await tache();
-        await charger();
+        try {
+          await charger();
+        } catch (lecture) {
+          racine.innerHTML = bandeau(message, "Mise à jour confirmée. Relecture impossible, ne répétez pas l’action. " + texteErreur(lecture))
+            + '<button class="btn" id="liste">Revenir aux dossiers</button>';
+          racine.querySelector("#liste")!.addEventListener("click", () => navigate(routeListe()));
+          return;
+        }
         dessiner(message);
       } catch (x) {
         if (saisie) dossier = { ...d, ...saisie };
@@ -251,9 +264,8 @@ export function renderDossierCentral(container: HTMLElement) {
       void tenter(async () => {
         if (revenu && !/^\d+$/.test(revenu)) throw new Error("Le revenu mensuel doit être un nombre entier de FCFA.");
         champs.revenu_mensuel_declare = revenu ? Number(revenu) : null;
-        await enregistrerDossier(d.id, champs);
+        await enregistrerDossier(d, champs, transmettre);
         if (!transmettre) return "Enregistré.";
-        await transmettreDossier(d.id);
         return "Dossier transmis à la conformité. Il n'est plus modifiable.";
       }, champs as Partial<DossierCentral>);
     });
