@@ -1,8 +1,8 @@
 import { bandeauSync } from "./connectivite";
-import { nombreEnAttente, arreterEnvoiAutomatique, demarrerEnvoiAutomatique } from "./attente";
+import { nombreEnAttente, arreterEnvoiAutomatique, demarrerEnvoiAutomatique, CLE_ATTENTE, utiliserStockage } from "./attente";
 import "./styles/app.css";
 import { installerProtections } from "./protections";
-import { ouvrirCoffre } from "./coffre";
+import { ecrireSecret, lireSecret, ouvrirCoffre } from "./coffre";
 import { ouvrirSession, sessionActive, seConnecterDemo, seDeconnecter, verifierCode, type Session } from "./auth";
 import {
   alertes,
@@ -1075,7 +1075,11 @@ document.addEventListener("visibilitychange", () => {
 
 // Le jeton du poste est lu dans le coffre (Keystore Android) avant le
 // premier écran : les écrans le lisent ensuite sans attendre.
-void ouvrirCoffre([CLE_JETON_POSTE]).finally(() => {
+void ouvrirCoffre([CLE_JETON_POSTE, CLE_ATTENTE]).finally(() => {
+  // Dans l'APK, la file d'attente vit dans le coffre chiffré.
+  if (estNatif()) {
+    utiliserStockage({ getItem: (cle) => lireSecret(cle) || null, setItem: (cle, valeur) => ecrireSecret(cle, valeur) });
+  }
   const session = sessionActive();
   if (session && session.mode === "demo" && !demoPermise()) {
     seDeconnecter();

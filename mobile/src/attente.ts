@@ -30,9 +30,29 @@ export interface EnAttente {
   le: string;
 }
 
+// Stockage de la file : le stockage local du navigateur par défaut ; dans
+// l'APK, main.ts branche le coffre chiffré (Keystore Android, coffre.ts) :
+// la file contient des compléments de dossier (identité, adresse) et des
+// motifs, qui ne doivent pas rester en clair sur un téléphone.
+interface Stockage {
+  getItem(cle: string): string | null;
+  setItem(cle: string, valeur: string): void;
+}
+let stockage: Stockage = {
+  getItem: (cle) => localStorage.getItem(cle),
+  setItem: (cle, valeur) => localStorage.setItem(cle, valeur),
+};
+
+/** Clé de la file, pour l'ouverture du coffre au démarrage. */
+export const CLE_ATTENTE = CLE;
+
+export function utiliserStockage(nouveau: Stockage) {
+  stockage = nouveau;
+}
+
 function lire(): EnAttente[] | null {
   try {
-    const liste = JSON.parse(localStorage.getItem(CLE) ?? "[]");
+    const liste = JSON.parse(stockage.getItem(CLE) ?? "[]");
     return Array.isArray(liste) && liste.every(x => x && x.parametres && x.identifiant) ? liste : null;
   } catch {
     return null;
@@ -41,7 +61,7 @@ function lire(): EnAttente[] | null {
 
 function ecrire(liste: EnAttente[]): boolean {
   try {
-    localStorage.setItem(CLE, JSON.stringify(liste));
+    stockage.setItem(CLE, JSON.stringify(liste));
     return true;
   } catch {
     return false;
