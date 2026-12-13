@@ -105,8 +105,16 @@ export function connexionCentraleDisponible(): Promise<boolean> {
   return invoke<boolean>("connexion_centrale_disponible").catch(() => false);
 }
 
-export function seConnecterCentral(identifiant: string, motDePasse: string): Promise<EtapeCode> {
-  return invoke<EtapeCode>("se_connecter_central", { identifiant, motDePasse });
+/** Étape mot de passe. En ligne : le code à 6 chiffres est attendu
+ * (`etape`). Sans réseau, ou pour un compte local du poste : la session est
+ * déjà ouverte (`session`). */
+export async function seConnecterCentral(
+  identifiant: string,
+  motDePasse: string,
+): Promise<{ etape: EtapeCode | null; session: Session | null }> {
+  const resultat = await invoke<{ etape: EtapeCode | null; session: Session | null }>("se_connecter_central", { identifiant, motDePasse });
+  if (resultat.session) memoriser(resultat.session);
+  return resultat;
 }
 
 export async function validerCodeCentral(code: string): Promise<Session> {

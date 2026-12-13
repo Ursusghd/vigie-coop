@@ -504,6 +504,33 @@ impl CentralState {
         self.fonction("vigie_tracer", parametres).await.map(|_| ())
     }
 
+    /// Jeton de renouvellement de la session en cours (gardé sur le poste
+    /// pour reprendre la session sans réseau, puis sans retaper le code).
+    pub fn rafraichissement_courant(&self) -> Option<String> {
+        self.session.lock().ok().and_then(|g| g.as_ref().map(|s| s.rafraichissement.clone()))
+    }
+
+    /// Reprend une session centrale avec un jeton de renouvellement gardé
+    /// (connexion ouverte sans réseau). `Err(ERREUR_RESEAU)` : toujours pas de
+    /// réseau ; autre erreur : jeton refusé, il faut une connexion complète.
+    pub async fn reprendre(&self, rafraichissement: &str) -> Result<(), String> {
+        let (statut, corps) = self
+            .appel(
+                reqwest::Method::POST,
+                "/auth/v1/token?grant_type=refresh_token",
+                None,
+                Some(serde_json::json!({ "refresh_token": rafraichissement })),
+            )
+            .await?;
+        if statut != 200 {
+            return Err(message(&corps, "Session à rouvrir avec le code à 6 chiffres"));
+        }
+        let distante: SessionDistante =
+            serde_json::from_value::<Jetons>(corps).map_err(|_| "Réponse inattendue".to_string())?.into();
+        *self.session.lock().map_err(|_| "Connexion indisponible".to_string())? = Some(distante);
+        Ok(())
+    }
+
     pub fn session_ouverte(&self) -> bool {
         self.session.lock().is_ok_and(|garde| garde.is_some())
     }

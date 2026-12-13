@@ -793,13 +793,97 @@ fn connexion_centrale_disponible(central: State<'_, CentralState>) -> bool {
 /// ouverte ici : il faut encore le code à 6 chiffres (étape 2).
 #[tauri::command(rename_all = "camelCase")]
 async fn se_connecter_central(
+    auth: State<'_, AuthState>,
     central: State<'_, CentralState>,
     journal: State<'_, JournalState>,
+    cache: State<'_, CacheCentral>,
+    etat: State<'_, Mutex<EtatHorsLigne>>,
     identifiant: String,
     mot_de_passe: String,
-) -> Result<EtapeCode, String> {
-    central.mot_de_passe(&identifiant, &mot_de_passe).await.inspect_err(|erreur| {
-        let _ = journal.tracer_sans_session(&identifiant.trim().to_lowercase(), "connexion_centrale_refusee", erreur);
+) -> Result<ResultatConnexion, String> {
+    let identifiant_norme = identifiant.trim().to_lowercase();
+    match central.mot_de_passe(&identifiant, &mot_de_passe).await {
+        Ok(etape) => {
+            // Empreinte gardée en mémoire jusqu'au code : elle n'est écrite
+            // sur le poste qu'après une connexion complète.
+            if let Ok(empreinte) = auth::calculer_empreinte(&mot_de_passe) {
+                if let Ok(mut e) = etat.lock() {
+                    e.empreinte_en_attente = Some((identifiant_norme, empreinte));
+                }
+            }
+            Ok(ResultatConnexion { etape: Some(etape), session: None })
+        }
+        Err(erreur) if erreur == central::ERREUR_RESEAU => {
+            // Sans réseau : le mot de passe est vérifié sur le poste.
+            if let Some(identite) = cache.identite(&identifiant_norme)? {
+                if !auth::verifier_empreinte(&identite.empreinte, &mot_de_passe) {
+                    let _ = journal.tracer_sans_session(&identifiant_norme, "connexion_hors_ligne_refusee", "mot de passe incorrect");
+                    return Err(central::ERREUR_IDENTIFIANTS.to_string());
+                }
+                let recente = chrono::DateTime::parse_from_rfc3339(&identite.code_valide_le)
+                    .map(|le| chrono::Utc::now().signed_duration_since(le) < chrono::Duration::days(JOURS_CONNEXION_HORS_LIGNE))
+                    .unwrap_or(false);
+                if !recente {
+                    return Err(CONNEXION_HORS_LIGNE_IMPOSSIBLE.to_string());
+                }
+                let vue = vue_depuis_profil(&identite.profil)?;
+                let session = auth.ouvrir_session_centrale(vue, identite.email.clone())?;
+                if let Ok(mut e) = etat.lock() {
+                    e.hors_ligne = true;
+                }
+                journal.tracer(&auth.exiger_connecte()?, "connexion", "session", "hors ligne, mot de passe vérifié sur le poste")?;
+                return Ok(ResultatConnexion { etape: None, session: Some(session) });
+            }
+            // Compte local du poste (secours, démonstration).
+            match auth.se_connecter(&identifiant, &mot_de_passe) {
+                Ok(session) => {
+                    journal.tracer(&auth.exiger_connecte()?, "connexion", "session", "compte local du poste")?;
+                    Ok(ResultatConnexion { etape: None, session: Some(session) })
+                }
+                Err(_) => Err(CONNEXION_HORS_LIGNE_IMPOSSIBLE.to_string()),
+            }
+        }
+        Err(erreur) => {
+            // Identifiant inconnu de la base centrale : peut-être un compte
+            // local du poste, essayé avec le même formulaire.
+            if erreur == central::ERREUR_IDENTIFIANTS {
+                if let Ok(session) = auth.se_connecter(&identifiant, &mot_de_passe) {
+                    journal.tracer(&auth.exiger_connecte()?, "connexion", "session", "compte local du poste")?;
+                    return Ok(ResultatConnexion { etape: None, session: Some(session) });
+                }
+            }
+            let _ = journal.tracer_sans_session(&identifiant_norme, "connexion_centrale_refusee", &erreur);
+            Err(erreur)
+        }
+    }
+}
+
+/// Connexion sans réseau autorisée si la dernière connexion complète (avec
+/// code) sur ce poste date de moins de 7 jours.
+const JOURS_CONNEXION_HORS_LIGNE: i64 = 7;
+const CONNEXION_HORS_LIGNE_IMPOSSIBLE: &str =
+    "Connexion impossible sans Internet : première connexion sur ce poste, ou dernière connexion avec code il y a plus de 7 jours.";
+
+/// Résultat de l'étape mot de passe : soit le code est attendu (`etape`),
+/// soit la session est déjà ouverte (sans réseau, ou compte local).
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ResultatConnexion {
+    etape: Option<EtapeCode>,
+    session: Option<SessionView>,
+}
+
+fn vue_depuis_profil(profil: &serde_json::Value) -> Result<SessionView, String> {
+    let texte = |cle: &str| profil.get(cle).and_then(|v| v.as_str()).unwrap_or_default().to_string();
+    Ok(SessionView {
+        identifiant: texte("identifiant"),
+        nom: texte("nom"),
+        role: Role::depuis_base(&texte("role"))?,
+        reseau: texte("reseau"),
+        coopec: texte("coopec"),
+        agence: texte("agence"),
+        centrale: true,
+        avertissement: None,
     })
 }
 
@@ -810,6 +894,8 @@ async fn valider_code_central(
     auth: State<'_, AuthState>,
     central: State<'_, CentralState>,
     journal: State<'_, JournalState>,
+    cache: State<'_, CacheCentral>,
+    etat: State<'_, Mutex<EtatHorsLigne>>,
     code: String,
 ) -> Result<SessionView, String> {
     let (profil, email) = match central.valider_code(&code).await {
@@ -829,6 +915,27 @@ async fn valider_code_central(
         centrale: true,
         avertissement: None,
     };
+    // Connexion complète : le poste garde de quoi reconnaître cet agent
+    // sans réseau (empreinte, jeton de renouvellement, profil).
+    let empreinte = etat
+        .lock()
+        .ok()
+        .and_then(|mut e| e.empreinte_en_attente.take())
+        .filter(|(identifiant, _)| *identifiant == vue.identifiant)
+        .map(|(_, empreinte)| empreinte);
+    if let (Some(empreinte), Ok(profil)) = (empreinte, serde_json::to_value(&vue)) {
+        let _ = cache.garder_identite(&cache_central::IdentiteHorsLigne {
+            identifiant: vue.identifiant.clone(),
+            email: email.clone(),
+            empreinte,
+            rafraichissement: central.rafraichissement_courant(),
+            profil,
+            code_valide_le: chrono::Utc::now().to_rfc3339(),
+        });
+    }
+    if let Ok(mut e) = etat.lock() {
+        e.hors_ligne = false;
+    }
     let mut session = auth.ouvrir_session_centrale(vue, email)?;
     journal.tracer(&auth.exiger_connecte()?, "connexion", "session", "base centrale, double authentification")?;
     if profil.autre_session_fermee {
@@ -848,6 +955,8 @@ pub struct EtatHorsLigne {
     pub copie_du: Option<String>,
     /// Actes refusés par le serveur à l'envoi, depuis le démarrage.
     pub refuses: usize,
+    /// Empreinte du mot de passe entre les deux étapes de connexion.
+    pub empreinte_en_attente: Option<(String, String)>,
 }
 
 #[derive(serde::Serialize)]

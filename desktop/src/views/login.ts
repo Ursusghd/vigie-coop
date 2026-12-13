@@ -37,11 +37,7 @@ export async function renderLogin(container: HTMLElement, onSuccess: (session: S
         <p class="login__soustitre">${
           premierCompte
             ? "Création du premier compte de conformité"
-            : enCentral
-              ? "Compte personnel · base centrale"
-              : centrale
-                ? "Compte local du poste · hors ligne"
-                : "Connexion au poste de travail"
+            : "Connexion au poste de travail"
         }</p>
 
         ${avis ? `<div class="login__erreur" role="alert">${echapper(avis)}</div>` : ""}
@@ -64,13 +60,7 @@ export async function renderLogin(container: HTMLElement, onSuccess: (session: S
         <div class="login__erreur" id="login-erreur" hidden></div>
 
         <button class="btn btn--primary login__submit" type="submit">${premierCompte ? "Créer le compte" : "Se connecter"}</button>
-        ${
-          centrale
-            ? `<button class="btn btn--ghost login__submit" type="button" id="changer-mode" style="margin-top:var(--space-3);">
-                 ${enCentral ? "Pas d'Internet ? Compte local du poste" : "Compte personnel (base centrale)"}
-               </button>`
-            : ""
-        }
+
       </form>
     </div>
   `;
@@ -79,9 +69,6 @@ export async function renderLogin(container: HTMLElement, onSuccess: (session: S
   const erreurEl = container.querySelector<HTMLElement>("#login-erreur")!;
   const bouton = form.querySelector<HTMLButtonElement>("button[type=submit]")!;
   const champ = (nom: string) => (form.elements.namedItem(nom) as HTMLInputElement | null)?.value ?? "";
-  container.querySelector("#changer-mode")?.addEventListener("click", () => {
-    void renderLogin(container, onSuccess, enCentral ? "local" : "central");
-  });
 
   form.addEventListener("submit", async (e) => {
     e.preventDefault();
@@ -89,8 +76,11 @@ export async function renderLogin(container: HTMLElement, onSuccess: (session: S
     erreurEl.hidden = true;
     try {
       if (enCentral) {
-        const etape = await seConnecterCentral(champ("identifiant"), champ("mot-de-passe"));
-        renderCode(container, etape, onSuccess);
+        // Un seul formulaire : en ligne, le code suit ; sans réseau (ou pour
+        // un compte local du poste), la session est ouverte directement.
+        const resultat = await seConnecterCentral(champ("identifiant"), champ("mot-de-passe"));
+        if (resultat.session) onSuccess(resultat.session);
+        else if (resultat.etape) renderCode(container, resultat.etape, onSuccess);
         return;
       }
       const session = premierCompte
