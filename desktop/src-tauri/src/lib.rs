@@ -1879,12 +1879,15 @@ pub fn run() {
 
             let journal_state = JournalState::open(&app_data_dir.join("vigie-coop-journal.sqlite"))
                 .map_err(|error| format!("Initialisation du journal d'audit impossible : {error}"))?;
+            // Enregistrer l'état avant de démarrer les tâches de fond :
+            // suivre_centrale peut lire le journal dès son premier tour.
+            app.manage(journal_state);
             // Chaque acte d'une session centrale est recopié dans le journal
             // commun, dans l'ordre. Le serveur refuse un acte dont l'auteur
             // n'est pas le compte connecté.
             let (envoi, mut reception) = tokio::sync::mpsc::unbounded_channel::<journal::ActeATransmettre>();
             let poignee = app.handle().clone();
-            journal_state.brancher_centrale(move |acte| {
+            app.state::<JournalState>().brancher_centrale(move |acte| {
                 let central = poignee.state::<CentralState>();
                 if central.session_ouverte() {
                     central.acte_en_attente();
@@ -1920,7 +1923,6 @@ pub fn run() {
             eprintln!("Dossier de dépôt du core banking : {}", dossier_depot.display());
             app.manage(SuiviDepot { dossier: dossier_depot, derniers: Mutex::new(Vec::new()) });
             tauri::async_runtime::spawn(surveiller_depot(app.handle().clone()));
-            app.manage(journal_state);
 
             let database_path = app_data_dir.join("vigie-coop-network.sqlite");
             let network_state = NetworkState::open(&database_path, donnees_demo)
