@@ -1,7 +1,4 @@
-// Plus aucune donnée fictive (mode démonstration retiré le 14/12/2026) :
-// ces tableaux ne servent que de mémoire de travail pour les données réelles.
-// Données factices alignées sur le poste de travail. Elles proviendront de la
-// même interface serveur une fois celle-ci en place.
+// Actions et structure des alertes chargées depuis le service central.
 
 export type Gravite = "critique" | "elevee" | "moderee";
 

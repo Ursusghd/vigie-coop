@@ -90,7 +90,7 @@ export function mettreEnAttente(element: Acte, suite?: Acte, auteur?: string): b
   const session = sessionActive();
   const identifiant = session?.identifiant;
   const liste = lire();
-  if (!liste || session?.mode !== "central" || !identifiant || (auteur && auteur !== identifiant)) return false;
+  if (!liste || !session || !identifiant || (auteur && auteur !== identifiant)) return false;
   const le = new Date().toISOString();
   const actes = suite ? [element, suite] : [element];
   return ecrire([...liste, ...actes.map(a => ({ ...a, identifiant, le }))]);
@@ -114,14 +114,14 @@ let envoiEnCours = false;
 export async function envoyerAttente(): Promise<{ envoyes: number; refus: string[] }> {
   const session = sessionActive();
   const bilan = { envoyes: 0, refus: [] as string[] };
-  if (envoiEnCours || !session || session.mode !== "central" || !session.identifiant) return bilan;
+  if (envoiEnCours || !session || !session.identifiant) return bilan;
   envoiEnCours = true;
   try {
     const auteur = session.identifiant;
     // Relire la file à chaque tour pour ne jamais effacer un ajout concurrent.
     while (true) {
       const active = sessionActive();
-      if (active?.mode !== "central" || active.identifiant !== auteur) break;
+      if (!active || active.identifiant !== auteur) break;
       const element = lire()?.find(x => !x.conflit && x.identifiant === auteur);
       if (!element) break;
       const parametres = { ...element.parametres };

@@ -51,7 +51,7 @@ export const LIBELLES: Record<string, string> = {
   verification_profils: "Détection profilage",
   verification_reevaluations: "Proposition de réévaluations",
   verification_regles_locales: "Évaluation des règles locales",
-  connexion_centrale_refusee: "Connexion refusée (base centrale)",
+  connexion_centrale_refusee: "Connexion refusée",
   code_refuse: "Code à 6 chiffres refusé",
   analyse_base_centrale: "Analyse des opérations",
   alerte_consultee: "Alerte consultée",
@@ -203,7 +203,7 @@ export function renderJournal(conteneur: HTMLElement) {
                       <td>${echapper(libelle(a.type))}</td>
                       <td>${echapper(a.objet)}</td>
                       <td class="journal-detail">${echapper(detailCentral(a))}</td>
-                      <td>${ORIGINES[String(a.detail.origine ?? "")] ?? "Base centrale"}</td>
+                      <td>${ORIGINES[String(a.detail.origine ?? "")] ?? "Partagée"}</td>
                     </tr>`,
                   )
                   .join(""),

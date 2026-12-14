@@ -43,7 +43,12 @@ export const bandeau = (info: string, erreur: string) =>
 
 export const vide = (titre: string) => `<div class="empty"><div class="empty__title">${e(titre)}</div></div>`;
 
-export const texteErreur = (erreur: unknown) => (erreur instanceof Error ? erreur.message : String(erreur));
+export const texteErreur = (erreur: unknown) => {
+  const message = erreur instanceof Error ? erreur.message : String(erreur);
+  return /supabase|\bsql\b|sqlite|database|postgres|postgrest|\bapi\b|schema cache|relation .* does not exist|column .* does not exist|http[s]?:\/\//i.test(message)
+    ? "Service momentanément indisponible. Réessayez ou contactez l'administrateur."
+    : message;
+};
 
 /** Rappelle `tache` toutes les 20 secondes tant que `racine` est à l'écran. */
 export function actualiser(racine: HTMLElement, tache: () => void) {

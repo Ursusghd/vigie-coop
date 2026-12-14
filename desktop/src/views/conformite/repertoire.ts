@@ -23,7 +23,7 @@ export function renderRepertoire(container: HTMLElement) {
     container.innerHTML = `
       <div class="content__header">
         <div class="content__title">
-          <span class="content__eyebrow">Base centrale</span>
+          <span class="content__eyebrow">Répertoire</span>
           <h1>Répertoire clients</h1>
           <span class="content__subtitle">Accès conformité à l’ensemble des clients et de leurs relations.</span>
         </div>

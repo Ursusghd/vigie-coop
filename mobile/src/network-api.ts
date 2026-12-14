@@ -101,7 +101,7 @@ export async function synchroniserAvecLePoste(adresseBase?: string): Promise<{ a
   const jeton = jetonPosteEnregistre();
   if (!base || !jeton) return null;
 
-  const signaler = suivi("demo");
+  const signaler = suivi();
   const controleur = new AbortController();
   const delai = setTimeout(() => controleur.abort(), DELAI_TENTATIVE_MS);
   try {

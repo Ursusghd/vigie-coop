@@ -206,7 +206,7 @@ pub struct NetworkState {
 
 impl NetworkState {
     /// `donnees_demo` : amorce le jeu fictif (002_demo_seed.sql) dans une
-    /// base vide. Voir `crate::demo_mode::donnees_demo_actives`.
+    /// base vide. L'application passe toujours `false` pour les jeux fictifs.
     pub fn open(path: &Path, donnees_demo: bool) -> Result<Self, String> {
         let mut connection = crate::base::ouvrir(path).map_err(db_error)?;
         initialize(&mut connection, donnees_demo)?;
@@ -1436,7 +1436,7 @@ mod tests {
         }
     }
 
-    /// Installation de production (VIGIE_DONNEES_DEMO=0) : le schéma est posé
+    /// Installation sans jeux fictifs : le schéma est posé
     /// mais aucune personne, aucun compte ni aucune transaction fictifs.
     /// Ce module n'a pas de référentiel : seule la projection (vide) existe.
     #[test]

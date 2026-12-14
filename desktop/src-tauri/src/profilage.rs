@@ -786,7 +786,7 @@ pub struct ProfilageState {
 impl ProfilageState {
     /// `donnees_demo` : amorce les profils fictifs (profilage/demo.rs) dans
     /// une base vide. Les catégories de référence sont toujours chargées.
-    /// Voir `crate::demo_mode::donnees_demo_actives`.
+    /// L'application désactive toujours ce chargement.
     pub fn open(path: &Path, donnees_demo: bool) -> Result<Self, String> {
         let connection = crate::base::ouvrir(path).map_err(db_error)?;
         initialize(&connection, donnees_demo)?;
@@ -2563,7 +2563,7 @@ mod tests {
         assert!(tossou_client.seuil_precedent.is_some(), "l'ancien seuil doit rester consultable");
     }
 
-    /// Installation de production (VIGIE_DONNEES_DEMO=0) : les catégories de
+    /// Installation sans jeux fictifs : les catégories de
     /// référence sont chargées, aucun profil ni transaction fictifs.
     #[test]
     fn sans_demo_la_base_profilage_ne_garde_que_les_categories() {

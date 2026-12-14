@@ -1,15 +1,4 @@
-// Sessions de l'application mobile. Deux modes :
-//
-//   - « central » : chaque personne a son compte dans la base centrale
-//     (identifiant + mot de passe vérifiés par le serveur), avec son rôle
-//     (front officer ou agent de conformité). Voir central.ts et central/.
-//   - « demo » : hors base centrale, un compte de démonstration unique
-//     (l'agent de conformité), mot de passe « demo », données locales.
-//
-// Dans les deux modes, une ré-authentification est exigée pour ouvrir une
-// alerte et pour toute disposition à effet réel, parce que l'écran d'un
-// téléphone est exposé et qu'une disposition engage l'institution.
-
+// Sessions mobiles ouvertes uniquement par un compte de la base centrale.
 
 import { effacerSecret, ecrireSecret, lireSecret } from "./coffre";
 
@@ -22,7 +11,6 @@ export type Role = "front" | "conformite" | "superadmin";
 export interface Session {
   nom: string;
   role: Role;
-  mode: "demo" | "central";
   agence: string;
   /** Mode central uniquement. */
   identifiant?: string;
@@ -48,9 +36,11 @@ export function sessionActive(): Session | null {
     const brut = lireSecret(CLE);
     if (!brut) return null;
     const s = JSON.parse(brut) as Partial<Session>;
-    if (!s.nom) return null;
-    // Une session enregistrée par une version antérieure n'a ni rôle ni mode.
-    return { role: "conformite", mode: "demo", agence: "Agence Dantokpa", ...s } as Session;
+    if (!s.nom || !s.identifiant) {
+      effacerSecret(CLE);
+      return null;
+    }
+    return s as Session;
   } catch {
     return null;
   }
@@ -59,4 +49,3 @@ export function sessionActive(): Session | null {
 export function seDeconnecter() {
   effacerSecret(CLE);
 }
-

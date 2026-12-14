@@ -54,7 +54,7 @@ import { seDeconnecter, sessionActive, synchroniserSession, type Role, type Sess
 import { surveillerInactivite, arreterSurveillance } from "./verrouillage";
 import logoUrl from "./assets/icon-source.svg";
 import { etatSources } from "./identity-api";
-import { changerHorsLigne, chargerEtatApplication } from "./mode";
+import { changerHorsLigne } from "./mode";
 import { installerProtections } from "./erreurs";
 
 interface NavItem {
@@ -83,7 +83,7 @@ const NAV_PAR_ROLE: Record<Role, NavItem[]> = {
 };
 
 // Compte de la base centrale : mêmes données que sur les téléphones. Les écrans
-// de démonstration (exemples écrits dans le code) ne sont pas proposés.
+// parcours réservés au compte central ne sont pas proposés aux comptes locaux.
 const NAV_CENTRALE: Record<Role, NavItem[]> = {
   front: [
     { path: "/front/tableau-bord", label: "Dossiers membres" },
@@ -267,8 +267,8 @@ function suivreBaseCentrale(racine: HTMLElement) {
     changerHorsLigne(etat.configuree && sansReseau);
     const enAttente = hl.enAttente + (etat.actesEnAttente ?? 0);
     const morceaux: string[] = [];
-    if (!etat.configuree) morceaux.push("Poste autonome");
-    else if (!sansReseau && etat.enLigne) morceaux.push(`<span class="statusbar__dot statusbar__dot--ok"></span> Base centrale : en ligne`);
+    if (!etat.configuree) morceaux.push("Disponible hors ligne");
+    else if (!sansReseau && etat.enLigne) morceaux.push(`<span class="statusbar__dot statusbar__dot--ok"></span> Synchronisé`);
     if (enAttente > 0) morceaux.push(`${enAttente} action${enAttente > 1 ? "s" : ""} en attente d'envoi`);
     if (sansReseau && hl.copieDu) morceaux.push(`<span style="color:var(--gray-500, #6b7280);">${dateCopie(hl.copieDu)}</span>`);
     if (hl.refuses > refusesVus) {
@@ -308,8 +308,7 @@ async function majBarreEtat(racine: HTMLElement) {
   await actualiser();
 }
 
-let demoActive = false;
-const routesDemo = new Set(["/conformite/tableau-bord", "/rapports", "/alertes", "/alerte", "/clients", "/client", "/validation", "/validation/dossier",
+const routesLocalesIndisponibles = new Set(["/conformite/tableau-bord", "/rapports", "/alertes", "/alerte", "/clients", "/client", "/validation", "/validation/dossier",
   "/front/tableau-bord", "/front/membre", "/front/membres", "/front/historique", "/declaration",
   "/fiche-analyse", "/declaration-centif", "/assistant"]);
 
@@ -318,7 +317,7 @@ function renderNav({ role, centrale }: Session, activePath: string) {
   if (!navEl) return;
 
   navEl.innerHTML = (centrale ? NAV_CENTRALE : NAV_PAR_ROLE)[role]
-    .filter(item => centrale || demoActive || !routesDemo.has(item.path))
+    .filter(item => centrale || !routesLocalesIndisponibles.has(item.path))
     .map(
       (item) => `
     <button class="sidebar__link${estNavigationActive(item.path, activePath) ? " is-active" : ""}" data-path="${item.path}">
@@ -374,6 +373,11 @@ function afficherApplication(session: Session) {
   registerRoute("/front/membre", renderFicheMembre);
   registerRoute("/front/historique", renderHistorique);
 
+  for (const route of routesLocalesIndisponibles) {
+    registerRoute(route, (conteneur) => {
+      conteneur.innerHTML = '<div class="empty">Ce parcours nécessite un compte agent.</div>';
+    });
+  }
 
   if (session.centrale) {
     oublierAnalyse();
@@ -390,14 +394,6 @@ function afficherApplication(session: Session) {
     registerRoute("/front/pieces", renderPiecesCentrales);
     registerRoute("/comptes", renderComptes);
     registerRoute("/rapport-activite", renderRapportActivite);
-  }
-
-  if (!session.centrale && !demoActive) {
-    for (const route of routesDemo) {
-      registerRoute(route, (conteneur) => {
-        conteneur.innerHTML = '<div class="empty">Ce parcours nécessite un compte de la base centrale. Les exemples locaux sont désactivés.</div>';
-      });
-    }
   }
 
   onRouteChange((path) => renderNav(session, path));
@@ -428,9 +424,6 @@ function afficherAvertissement(texte: string) {
 
 async function bootstrap() {
   installerProtections();
-  await chargerEtatApplication();
-  // Plus de mode démonstration : les écrans d'exemple ne sont jamais proposés.
-  demoActive = false;
   const session = await synchroniserSession();
   if (session) {
     afficherApplication(session);

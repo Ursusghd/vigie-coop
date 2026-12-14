@@ -3,13 +3,13 @@ import { sessionActive } from "./auth";
 const etats = new Map<string, boolean>();
 function cle() {
   const s = sessionActive();
-  return s ? "vigie.sync." + s.mode + "." + (s.identifiant ?? "demo") : "";
+  return s?.identifiant ? "vigie.sync.central." + s.identifiant : "";
 }
 
-export function suivi(mode: "central" | "demo") {
+export function suivi() {
   const id = cle();
   return (joignable: boolean, synchronise = false) => {
-    if (!id || id !== cle() || sessionActive()?.mode !== mode) return;
+    if (!id || id !== cle() || !sessionActive()) return;
     etats.set(id, joignable);
     if (synchronise) {
       try { localStorage.setItem(id, new Date().toISOString()); } catch { /* stockage indisponible */ }

@@ -8,7 +8,7 @@ import { e, entete, nouvelleRacine, surface, vide } from "../central/commun";
 export function renderTableauBordConformite(container: HTMLElement) {
   const racine = nouvelleRacine(container);
   racine.innerHTML = entete("Conformité · poste local", `Bonjour, ${sessionActive()?.nom ?? ""}`,
-    "Indicateurs calculés sur les bases du poste, y compris les jeux de démonstration éventuellement chargés.",
+    "Indicateurs calculés sur les données disponibles sur le poste.",
     '<button class="btn" id="actualiser">Actualiser</button>') + '<div id="synthese" aria-live="polite"></div>';
   const bouton = racine.querySelector<HTMLButtonElement>("#actualiser")!;
   const zone = racine.querySelector<HTMLElement>("#synthese")!;

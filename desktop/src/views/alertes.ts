@@ -1,15 +1,14 @@
-import { alertes, type Gravite } from "../data/mock";
-import { exemplesAutorises } from "../mode";
-import { clientParAlerteId, clientParProfilageId } from "../data/clients";
+import { type Gravite } from "../data/mock";
+import { clientParProfilageId } from "../data/clients";
 import { severityBadge } from "../components/severity";
-import { selectionnerAlerte, selectionnerClient } from "../selection";
+import { selectionnerClient } from "../selection";
 import { navigate } from "../router";
 import { detecterProfils, listerAlertesProfil, proposerReevaluations, type AlerteProfil } from "../profilage-api";
 import { evaluerRegles, listerAlertesRegles, type AlerteRegle } from "../regles-api";
 import { FAMILLES, familleDe, pastilleFamille, type Famille } from "../familles";
 
 type Filtre = "toutes" | "non_lues" | "critique" | "elevee" | "reseau" | "profil" | "moi";
-type SourceAlerte = "demo" | "profilage" | "regle";
+type SourceAlerte = "profilage" | "regle";
 
 interface AlerteFile {
   id: string;
@@ -27,13 +26,6 @@ interface AlerteFile {
   clientLocalId?: string;
   famille: Famille;
 }
-
-const FAMILLE_DEMO: Record<AlerteFile["categorie"], Famille> = {
-  compte_mule: "compte_mule",
-  reseau: "reseau",
-  sanctions: "identification",
-  profil: "comportement",
-};
 
 /** Famille d'une alerte du moteur de profilage, d'après son type. */
 function familleProfil(alerte: AlerteProfil): Famille {
@@ -65,26 +57,6 @@ function libelleCategorie(alerte: AlerteFile): string {
   if (alerte.source === "regle") return "Règle Coopec";
   if (alerte.source === "profilage") return alerte.categorie === "profil" ? "Profilage" : "Profilage réglementaire";
   return alerte.categorie === "compte_mule" ? "Compte mule" : alerte.categorie === "reseau" ? "Réseau" : alerte.categorie === "sanctions" ? "Sanctions / PPE" : "Profil inhabituel";
-}
-
-function depuisDemo(): AlerteFile[] {
-  // Exemples écrits dans le code : jamais montrés hors démonstration.
-  if (!exemplesAutorises()) return [];
-  return alertes.map((alerte) => ({
-    id: alerte.id,
-    source: "demo",
-    gravite: alerte.gravite,
-    client: alerte.client,
-    categorie: alerte.categorie,
-    statut: alerte.statut,
-    assignee: alerte.assignee,
-    motifs: alerte.motifs,
-    recueA: alerte.recueA,
-    luePar: alerte.luePar,
-    echeance: alerte.echeance,
-    typeReseau: alerte.typeReseau,
-    famille: FAMILLE_DEMO[alerte.categorie],
-  }));
 }
 
 function graviteProfil(alerte: AlerteProfil): Gravite {
@@ -135,23 +107,12 @@ function depuisRegles(alertesRegles: AlerteRegle[]): AlerteFile[] {
 }
 
 function ouvrirAlerte(alerte: AlerteFile) {
-  if (alerte.source !== "demo") {
-    if (alerte.clientLocalId && exemplesAutorises()) {
-      selectionnerClient(alerte.clientLocalId, false, "profil");
-      navigate("/client");
-      return;
-    }
-    // Sans fiche d'exemple : l'écran du moteur qui a produit l'alerte,
-    // où se lisent la baseline, le seuil et le motif calculés.
-    navigate(alerte.source === "regle" ? "/regles" : "/profilage");
+  if (alerte.clientLocalId) {
+    selectionnerClient(alerte.clientLocalId, false, "profil");
+    navigate("/client");
     return;
   }
-  const alerteDemo = alertes.find((item) => item.id === alerte.id);
-  if (!alerteDemo) return;
-  const client = clientParAlerteId(alerteDemo.id);
-  if (client) selectionnerClient(client.id, alerteDemo.typeReseau === true);
-  selectionnerAlerte(alerteDemo.id);
-  navigate("/alerte");
+  navigate(alerte.source === "regle" ? "/regles" : "/profilage");
 }
 
 export function renderAlertes(container: HTMLElement) {
@@ -184,7 +145,7 @@ export function renderAlertes(container: HTMLElement) {
   }
 
   function repeindre() {
-    const toutes = [...depuisDemo(), ...dynamiques];
+    const toutes = [...dynamiques];
     const visibles = toutes.filter((alerte) => {
       const texte = `${alerte.client} ${alerte.categorie} ${alerte.motifs.join(" ")}`.toLowerCase();
       return correspond(alerte, filtreActif) && (famille === "toutes" || alerte.famille === famille) && texte.includes(recherche.toLowerCase());
@@ -251,7 +212,7 @@ export function renderAlertes(container: HTMLElement) {
                       <div class="queue-row__deadline">
                         ${alerte.echeance ? `<strong>${alerte.echeance}</strong><span>avant échéance</span>` : `<strong>Sans délai</strong><span>réglementaire</span>`}
                       </div>
-                      <button class="btn btn--sm" data-button="${alerte.id}" data-source="${alerte.source}">${alerte.source === "demo" ? "Instruire" : "Voir profil"}</button>
+                      <button class="btn btn--sm" data-button="${alerte.id}" data-source="${alerte.source}">Voir le dossier</button>
                     </article>`
                 )
                 .join("")
@@ -273,14 +234,14 @@ export function renderAlertes(container: HTMLElement) {
     });
     container.querySelectorAll<HTMLElement>("[data-ouvrir]").forEach((row) => {
       row.addEventListener("click", () => {
-        const alerte = [...depuisDemo(), ...dynamiques].find((item) => item.id === row.dataset.ouvrir);
+        const alerte = dynamiques.find((item) => item.id === row.dataset.ouvrir);
         if (alerte) ouvrirAlerte(alerte);
       });
     });
     container.querySelectorAll<HTMLButtonElement>("[data-button]").forEach((button) => {
       button.addEventListener("click", (event) => {
         event.stopPropagation();
-        const alerte = [...depuisDemo(), ...dynamiques].find((item) => item.id === button.dataset.button);
+        const alerte = dynamiques.find((item) => item.id === button.dataset.button);
         if (alerte) ouvrirAlerte(alerte);
       });
     });

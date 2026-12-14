@@ -161,7 +161,7 @@ export function renderPpeCentral(container: HTMLElement) {
     if (!racine.isConnected) return;
     const aExaminer = (cas ?? []).filter((c) => c.statut === "a_examiner" || c.aReevaluer);
     const decides = (cas ?? []).filter((c) => !aExaminer.includes(c));
-    racine.innerHTML = `${entete("Base centrale · partagée avec les téléphones", "Personnes politiquement exposées",
+    racine.innerHTML = `${entete("Listes de référence", "Personnes politiquement exposées",
       "Une PPE n'est jamais bloquée : autorisez la relation en établissant l'origine du patrimoine et des fonds, ou écartez la qualification. Réévaluation à 3 ans.")}
       ${bandeau(info, erreur)}
       ${listes === null ? "" : surface("Rechercher une personne politiquement exposée", blocRecherche(), true)}

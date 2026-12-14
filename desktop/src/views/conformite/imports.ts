@@ -224,8 +224,8 @@ export function renderImports(container: HTMLElement) {
       <div class="content__header">
         <div class="content__title">
           <span class="content__eyebrow">Alimentation locale</span>
-          <h1>Import core banking</h1>
-          <p class="content__subtitle">Pour les structures sans API, Vigie Coop accepte des fichiers batch. Après chaque import, le graphe réseau est recalculé, les opérations sont versées au profilage comportemental, dont la détection est relancée, puis les règles locales sont réévaluées.</p>
+          <h1>Import des opérations</h1>
+          <p class="content__subtitle">Importez les fichiers d'activité. Après chaque import, le graphe réseau est recalculé, le profilage comportemental est actualisé et les règles locales sont réévaluées.</p>
         </div>
       </div>
 
@@ -251,7 +251,7 @@ export function renderImports(container: HTMLElement) {
             <div><strong>Conversion</strong><span>Un montant écrit en texte (« 1 500 000 FCFA ») devient un nombre, les dates sont mises au même format. Une valeur incomprise fait rejeter sa ligne, avec le motif.</span></div>
             <div><strong>Réseau</strong><span>Les transactions importées alimentent les liens E1, E2 et E3.</span></div>
             <div><strong>Profilage</strong><span>Un dossier par compte. Dépôt rattaché au compte crédité, retrait et virement au compte débité ; sans type_operation, l'opération est lue comme un virement. Les alertes apparaissent dans Profilage et Alertes.</span></div>
-            <div><strong>Temps réel</strong><span>Sans API core banking, les traitements démarrent dès que le fichier est reçu.</span></div>
+            <div><strong>Traitement</strong><span>Les traitements démarrent dès que le fichier est reçu.</span></div>
           </div>
         </div>
       </section>
@@ -259,16 +259,15 @@ export function renderImports(container: HTMLElement) {
       <section class="surface import-guide">
         <div class="surface__header">
           <div>
-            <div class="surface__title">Import automatique depuis le core banking</div>
-            <div class="surface__meta">Les fichiers déposés dans ce dossier sont importés tout seuls (toutes les 30 secondes) ; la lecture directe de la base du core banking se règle dans connecteur.json.</div>
+            <div class="surface__title">Réception automatique des fichiers</div>
+            <div class="surface__meta">Les fichiers reçus sont traités automatiquement.</div>
           </div>
         </div>
         <div class="surface__body">
-          ${depot ? `<p>Dossier de dépôt : <code style="word-break:break-all;">${echapper(depot.dossier)}</code><br><span class="surface__meta">Sous-dossiers <code>comptes</code> et <code>transactions</code> ; les fichiers traités passent dans <code>traites</code>, les illisibles dans <code>rejetes</code> avec un rapport.</span></p>
+          ${depot ? `<p><span class="surface__meta">Les fichiers traités sont archivés ; les fichiers illisibles sont signalés avec un rapport.</span></p>
           ${depot.derniers.length ? `<table class="table"><thead><tr><th>Fichier</th><th>Nature</th><th>Résultat</th><th>Reçu</th></tr></thead><tbody>${depot.derniers.map((r) => `<tr><td>${echapper(r.fichier)}</td><td>${echapper(r.nature)}</td><td>${r.reussi ? "" : "❌ "}${echapper(r.message)}</td><td>${echapper(new Date(r.le).toLocaleString("fr-FR"))}</td></tr>`).join("")}</tbody></table>` : `<p class="surface__meta">Aucun fichier reçu depuis le démarrage.</p>`}` : "Lecture de l'état…"}
         </div>
       </section>
-
 
     `;
 
@@ -351,7 +350,6 @@ export function renderImports(container: HTMLElement) {
   }
 
   repeindre();
-
   const suivreDepot = () =>
     void lireEtatDepot()
       .then((etat) => {
