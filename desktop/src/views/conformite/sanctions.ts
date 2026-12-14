@@ -58,7 +58,7 @@ function sourcesHtml(_sources: WatchlistHealth[], messageImport: string): string
       <span>${messageImport ? echapper(messageImport) : ""}</span>
       <div>
         <input type="file" accept=".xml" id="fichier-onu" hidden />
-        <button class="btn btn--sm" id="charger-onu">Mettre à jour la liste ONU (XML)</button>
+        <button class="btn btn--sm" id="charger-onu">Importer une liste de sanctions</button>
       </div>
     </div>`;
 }
