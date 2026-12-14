@@ -67,12 +67,6 @@ test("rapport : registre nominatif à l’écran, export agrégé sans noms",asy
     URL.revokeObjectURL(lien.href);
   }
 });
-test("performance : matrice, taux et dénominateurs nuls",()=>{
-  const {bilan}=charger("conformite/performance",{});
-  const lignes=[ [true,true], [false,true], [true,false], [false,false] ].map(([attendu,fixe])=>({attendu,fixe}));
-  assert.deepEqual(bilan(lignes,"fixe").slice(1),[1,1,1,1,"50 %","50 %","50 %"]);
-  assert.equal(bilan([],"fixe")[7],"Non calculable");
-});
 test("ONU : publication vieille de 7 jours puis 8 jours, même après synchronisation",()=>{
   const {statutOnu}=charger("etat",{});
   const liste=[{versionListe:"ONU-2026-10-01",synchroniseLe:"2026-10-09"}];

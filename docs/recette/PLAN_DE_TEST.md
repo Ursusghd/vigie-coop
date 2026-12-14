@@ -31,7 +31,6 @@ Les jeux de données se régénèrent à l'identique avec
 | 1.1 | Installer le `.exe` (SmartScreen : « Exécuter quand même ») | VIGIE-Coop dans le menu Démarrer |
 | 1.2 | Lancer | Écran de connexion unique (pas de choix « local / central »), aucun mode démonstration |
 | 1.4 | Fermer l'application, ouvrir `%APPDATA%\com.cif.vigiecoop\vigie-coop-profilage.sqlite` avec *DB Browser for SQLite* | **Refusé** : « file is not a database » (la base est chiffrée) |
-| 1.5 | En `conformite.test`, ouvrir **À propos / état** | Version, schéma, SQLite, API en écoute sur 4737, état de la liste ONU |
 
 ## 2. Connexion, rôles, sessions
 
@@ -79,7 +78,6 @@ Résultats attendus (vérifiés dans le moteur le 13/12/2026) :
 |---|---|---|
 | 3.6 | Ouvrir l'alerte de RC-0002 | La phrase donne la période, la **médiane**, le **seuil** (Q3 + 3 × IQR), le **montant observé**, la **confiance** et le verdict d'un seuil fixe |
 | 3.7 | Importer `transactions_annulation.csv` (le dépôt de 500 000 d'AGBO est annulé par la caisse) | 1 opération retirée ; l'alerte de RC-0002 passe à **traitée**, motif « opération annulée par la Coopec » |
-| 3.8 | Écran **Performance du moteur** | Trois lignes : profilage seul, seuil fixe 500 000, combiné ; précision, rappel, F1 ; export CSV |
 
 ### 3 bis. Import automatique depuis le core banking
 

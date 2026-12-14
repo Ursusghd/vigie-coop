@@ -41,8 +41,7 @@ import { renderRapprochements } from "./views/conformite/rapprochements";
 import { renderRapports } from "./views/conformite/rapports";
 import { renderJournal } from "./views/conformite/journal";
 import { renderImports } from "./views/conformite/imports";
-import { renderPerformance } from "./views/conformite/performance";
-import { renderEtat, statutOnu } from "./views/etat";
+import { statutOnu } from "./views/etat";
 import { renderProfilage } from "./views/conformite/profilage";
 import { renderRegles } from "./views/conformite/regles";
 import { renderCatalogue } from "./views/conformite/catalogue";
@@ -51,14 +50,12 @@ import { oublierAnalyse, renderAccueilCentral, renderAlerteCentrale, renderAlert
 import { renderClientCentral, renderClientsCentraux } from "./views/central/clients";
 import { renderDossierCentral, renderDossiersCentraux, renderPiecesCentrales } from "./views/central/dossiers";
 import { renderLogin } from "./views/login";
-import { alertes, dossiers } from "./data/mock";
 import { seDeconnecter, sessionActive, synchroniserSession, type Role, type Session } from "./auth";
 import { surveillerInactivite, arreterSurveillance } from "./verrouillage";
 import logoUrl from "./assets/icon-source.svg";
 import { etatSources } from "./identity-api";
 import { changerHorsLigne, chargerEtatApplication } from "./mode";
 import { installerProtections } from "./erreurs";
-import { renderPoste } from "./views/poste";
 
 interface NavItem {
   path: string;
@@ -66,24 +63,17 @@ interface NavItem {
   badge?: () => number;
 }
 
+// Compte local du poste (secours) : uniquement les écrans branchés sur les
+// moteurs du poste. Les dossiers membres et la file commune des alertes
+// demandent un compte de la base centrale.
 const NAV_PAR_ROLE: Record<Role, NavItem[]> = {
-  front: [
-    { path: "/front/tableau-bord", label: "Accueil · démo" },
-    { path: "/front/membres", label: "Nouveaux membres · démo", badge: () => dossiers.filter((d) => d.statut === "a_completer").length },
-    { path: "/front/historique", label: "Mes dossiers transmis · démo" },
-  ],
+  front: [{ path: "/front/tableau-bord", label: "Dossiers membres" }],
   conformite: [
-    { path: "/conformite/tableau-bord", label: "Tableau de bord" },
-    { path: "/alertes", label: "Alertes · démo", badge: () => alertes.filter((a) => !a.luePar).length },
-    { path: "/validation", label: "Validation · démo", badge: () => dossiers.filter((d) => d.statut === "en_attente_validation").length },
-    { path: "/clients", label: "Clients · démo" },
     { path: "/sanctions", label: "Listes" },
     { path: "/rapprochements", label: "Rapprochements" },
     { path: "/profilage", label: "Profilage" },
-    { path: "/performance", label: "Performance du moteur" },
     { path: "/regles", label: "Règles Coopec" },
     { path: "/imports", label: "Import données" },
-    { path: "/rapports", label: "Rapports" },
   ],
   superadmin: [
     { path: "/journal", label: "Journal des actions" },
@@ -108,7 +98,6 @@ const NAV_CENTRALE: Record<Role, NavItem[]> = {
     { path: "/ppe", label: "PPE" },
     { path: "/rapprochements", label: "Rapprochements" },
     { path: "/profilage", label: "Profilage" },
-    { path: "/performance", label: "Performance du moteur" },
     { path: "/regles", label: "Règles Coopec" },
     { path: "/imports", label: "Import données" },
   ],
@@ -320,7 +309,7 @@ async function majBarreEtat(racine: HTMLElement) {
 }
 
 let demoActive = false;
-const routesDemo = new Set(["/alertes", "/alerte", "/clients", "/client", "/validation", "/validation/dossier",
+const routesDemo = new Set(["/conformite/tableau-bord", "/rapports", "/alertes", "/alerte", "/clients", "/client", "/validation", "/validation/dossier",
   "/front/tableau-bord", "/front/membre", "/front/membres", "/front/historique", "/declaration",
   "/fiche-analyse", "/declaration-centif", "/assistant"]);
 
@@ -329,7 +318,6 @@ function renderNav({ role, centrale }: Session, activePath: string) {
   if (!navEl) return;
 
   navEl.innerHTML = (centrale ? NAV_CENTRALE : NAV_PAR_ROLE)[role]
-    .concat(role === "superadmin" ? [] : [{ path: "/etat", label: "À propos / état" }])
     .filter(item => centrale || demoActive || !routesDemo.has(item.path))
     .map(
       (item) => `
@@ -371,8 +359,6 @@ function afficherApplication(session: Session) {
   registerRoute("/sanctions", renderSanctions);
   registerRoute("/rapprochements", renderRapprochements);
   registerRoute("/imports", renderImports);
-  registerRoute("/etat", renderEtat);
-  registerRoute("/performance", renderPerformance);
   registerRoute("/profilage", renderProfilage);
   registerRoute("/regles", renderRegles);
   registerRoute("/catalogue", renderCatalogue);
@@ -381,7 +367,6 @@ function afficherApplication(session: Session) {
   registerRoute("/journal", renderJournal);
   registerRoute("/comptes", renderAdministrationLocale);
   registerRoute("/rapport-activite", renderAdministrationLocale);
-  registerRoute("/poste", renderPoste);
 
   // Routes front officer
   registerRoute("/front/tableau-bord", renderTableauBord);
@@ -418,7 +403,12 @@ function afficherApplication(session: Session) {
   onRouteChange((path) => renderNav(session, path));
 
   const content = document.getElementById("content")!;
-  navigate(!session.centrale && session.role === "superadmin" ? "/comptes" : ACCUEIL_PAR_ROLE[session.role]);
+  navigate(
+    session.centrale ? ACCUEIL_PAR_ROLE[session.role]
+      : session.role === "superadmin" ? "/comptes"
+      : session.role === "conformite" ? "/profilage"
+      : ACCUEIL_PAR_ROLE[session.role],
+  );
   startRouter(content);
   surveillerInactivite();
   if (session.avertissement) afficherAvertissement(session.avertissement);
