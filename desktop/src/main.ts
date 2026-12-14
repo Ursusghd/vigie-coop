@@ -1,5 +1,5 @@
 import { oublierInstruction } from "./views/central/instruction";
-import { verifierSession } from "./central-api";
+import { lireDossiers, verifierSession } from "./central-api";
 // Sous-ensembles latin uniquement (langue de l'interface : français).
 // Les autres alphabets embarqués par défaut (cyrillique, grec, vietnamien...)
 // n'ont aucun usage ici et alourdissent l'application pour rien.
@@ -83,13 +83,13 @@ const NAV_PAR_ROLE: Record<Role, NavItem[]> = {
 // parcours réservés au compte central ne sont pas proposés aux comptes locaux.
 const NAV_CENTRALE: Record<Role, NavItem[]> = {
   front: [
-    { path: "/front/tableau-bord", label: "Dossiers membres" },
+    { path: "/front/tableau-bord", label: "Dossiers membres", badge: () => compteurs.retours },
     { path: "/front/pieces", label: "Pièces des clients" },
   ],
   conformite: [
     { path: "/conformite/tableau-bord", label: "Tableau de bord" },
     { path: "/alertes", label: "Alertes" },
-    { path: "/validation", label: "Validation" },
+    { path: "/validation", label: "Validation", badge: () => compteurs.validation },
     { path: "/clients", label: "Clients" },
     { path: "/sanctions", label: "Listes des sanctions" },
     { path: "/ppe", label: "PPE" },
@@ -104,6 +104,42 @@ const NAV_CENTRALE: Record<Role, NavItem[]> = {
     { path: "/rapport-activite", label: "Rapport d'activité" },
   ],
 };
+
+// Pastilles des onglets, comme pour de nouveaux messages :
+// - conformité : dossiers transmis par les front officers, à valider ;
+// - front officer : dossiers validés ou renvoyés depuis sa dernière visite.
+const compteurs = { validation: 0, retours: 0 };
+let minuterieCompteurs: number | undefined;
+const cleVus = (s: Session) => `vigiecoop.dossiers-vus.${s.identifiant}`;
+
+async function actualiserCompteurs(session: Session, cheminCourant: () => string) {
+  if (!session.centrale || session.role === "superadmin") return;
+  try {
+    const dossiers = await lireDossiers(true);
+    if (session.role === "conformite") {
+      compteurs.validation = dossiers.filter((d) => d.statut === "transmis").length;
+    } else {
+      const decides = dossiers.filter((d) => (d.statut === "valide" || d.statut === "renvoye") && d.decide_le);
+      const dernier = decides.reduce((max, d) => (d.decide_le! > max ? d.decide_le! : max), "");
+      if (cheminCourant().startsWith("/front/tableau-bord")) {
+        if (dernier) localStorage.setItem(cleVus(session), dernier);
+        compteurs.retours = 0;
+      } else {
+        const vu = localStorage.getItem(cleVus(session));
+        // Première connexion sur ce poste : rien n'est « nouveau ».
+        if (vu === null) {
+          localStorage.setItem(cleVus(session), dernier);
+          compteurs.retours = 0;
+        } else {
+          compteurs.retours = decides.filter((d) => d.decide_le! > vu).length;
+        }
+      }
+    }
+    renderNav(session, cheminCourant());
+  } catch {
+    // Sans réseau ni copie : les pastilles gardent leur dernière valeur.
+  }
+}
 
 const ACCUEIL_PAR_ROLE: Record<Role, string> = {
   front: "/front/tableau-bord",
@@ -396,7 +432,14 @@ function afficherApplication(session: Session) {
     else if (pile[pile.length - 1] !== path) pile.push(path);
     if (retour) retour.hidden = pile.length < 2;
     renderNav(session, path);
+    if (path.startsWith("/front/tableau-bord") || path.startsWith("/validation")) void actualiserCompteurs(session, chemin);
   });
+  const chemin = () => window.location.hash.replace(/^#/, "");
+  window.clearInterval(minuterieCompteurs);
+  compteurs.validation = 0;
+  compteurs.retours = 0;
+  void actualiserCompteurs(session, chemin);
+  minuterieCompteurs = window.setInterval(() => void actualiserCompteurs(session, chemin), 60_000);
 
   const content = document.getElementById("content")!;
   navigate(
