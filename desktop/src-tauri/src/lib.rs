@@ -1280,16 +1280,34 @@ async fn central_administrer(
 
 /// Rapport d'activité des agences mis en PDF, dans Documents/Vigie Coop.
 #[tauri::command(async)]
-fn exporter_rapport_activite(
+async fn exporter_rapport_activite(
     app: tauri::AppHandle,
     auth: State<'_, AuthState>,
     journal: State<'_, JournalState>,
     rapport: reports::RapportActivite,
-) -> Result<reports::AlertReportExport, String> {
+) -> Result<Option<reports::AlertReportExport>, String> {
     let acteur = auth.exiger_superadmin()?;
-    let export = reports::export_rapport_activite_pdf(&app, &acteur.nom, &rapport)?;
-    journal.tracer(&acteur, "export_rapport_activite", &export.file_name, &rapport.sous_titre)?;
-    Ok(export)
+    // Le superadmin choisit où enregistrer : fenêtre « Enregistrer sous » du
+    // système, ouverte ici (le chemin ne vient que de cette fenêtre). Rien
+    // n'est écrit s'il annule.
+    let fenetre = app.clone();
+    let choix = tauri::async_runtime::spawn_blocking(move || {
+        use tauri_plugin_dialog::DialogExt;
+        fenetre
+            .dialog()
+            .file()
+            .set_title("Enregistrer le rapport d'activité")
+            .set_file_name(reports::nom_rapport_activite())
+            .add_filter("Document PDF", &["pdf"])
+            .blocking_save_file()
+    })
+    .await
+    .map_err(|e| format!("Fenêtre d'enregistrement indisponible : {e}"))?;
+    let Some(choix) = choix else { return Ok(None) };
+    let chemin = choix.into_path().map_err(|e| format!("Emplacement inutilisable : {e}"))?;
+    let export = reports::export_rapport_activite_pdf(&chemin, &acteur.nom, &rapport)?;
+    journal.tracer(&acteur, "export_rapport_activite", &export.path, &rapport.sous_titre)?;
+    Ok(Some(export))
 }
 
 /// La session de ce poste est-elle toujours la session en cours du compte ?
@@ -1827,6 +1845,7 @@ fn renouveler_jeton_integration(
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
             let app_data_dir = app
                 .path()

@@ -465,4 +465,4 @@ export interface RapportActiviteCentral {
 export const lireRapportActivite = (du: string, au: string) =>
   administrer<RapportActiviteCentral>("vigie_sa_rapport", { p_du: du, p_au: au });
 export const exporterRapportActivite = (rapport: { titre: string; sousTitre: string; sections: { titre: string; lignes: string[] }[] }) =>
-  invoke<{ path: string; fileName: string }>("exporter_rapport_activite", { rapport });
+  invoke<{ path: string; fileName: string } | null>("exporter_rapport_activite", { rapport });

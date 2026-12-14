@@ -311,7 +311,8 @@ export function renderRapportActivite(container: HTMLElement) {
             : ["Rien sur la période."],
         })),
       });
-      info = `Rapport enregistré : ${fichier.path}`;
+      // null : la fenêtre « Enregistrer sous » a été fermée sans choisir.
+      info = fichier ? `Rapport enregistré : ${fichier.path}` : "Export annulé : aucun fichier enregistré.";
       erreur = "";
     } catch (x) {
       erreur = texteErreur(x);

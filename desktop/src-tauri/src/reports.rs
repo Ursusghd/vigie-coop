@@ -96,11 +96,19 @@ pub struct RapportActivite {
 
 /// Le contenu est mis en forme par l'écran (chiffres déjà lus dans la base
 /// centrale) ; ici, seulement la mise en page PDF.
-pub fn export_rapport_activite_pdf(app: &AppHandle, auteur: &str, rapport: &RapportActivite) -> Result<AlertReportExport, String> {
-    let dossier = dossier_exports(app, "Rapports d'activité")?;
-    let file_name = format!("rapport-activite-{}.pdf", Utc::now().format("%Y%m%d-%H%M%S"));
-    let path = dossier.join(&file_name);
+/// Nom proposé dans la fenêtre « Enregistrer sous ».
+pub fn nom_rapport_activite() -> String {
+    format!("rapport-activite-{}.pdf", Utc::now().format("%Y%m%d-%H%M%S"))
+}
+
+/// Écrit le rapport d'activité à l'endroit choisi par le superadmin.
+pub fn export_rapport_activite_pdf(chemin: &Path, auteur: &str, rapport: &RapportActivite) -> Result<AlertReportExport, String> {
+    let mut path = chemin.to_path_buf();
+    if path.extension().and_then(|e| e.to_str()).map(str::to_lowercase).as_deref() != Some("pdf") {
+        path.set_extension("pdf");
+    }
     render_rapport_activite(&path, auteur, rapport)?;
+    let file_name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
     Ok(AlertReportExport { path: path.to_string_lossy().to_string(), file_name })
 }
 
