@@ -3617,3 +3617,16 @@ button.metric-panel:hover {
 }
 .statusbar__retour:hover { background: rgba(0, 0, 0, 0.06); }
 .statusbar__retour[hidden] { display: none; }
+
+/* Mention d'une alerte apparue depuis la dernière visite. */
+.pastille-nouveau {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: #d92d20;
+  color: #fff;
+  font-size: 11px;
+  font-weight: 600;
+  vertical-align: middle;
+}

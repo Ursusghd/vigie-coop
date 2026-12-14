@@ -443,8 +443,13 @@ function dessinerFile(session: Session, options: OptionsFile) {
       dessinerFile(session, options);
     }));
 
+  // Nouvelles alertes (ni prises en charge ni lues) en tête, les plus récentes d'abord.
   liste.innerHTML = alertes
     .filter((a) => familleChoisie === "toutes" || familleDe(a.categorie) === familleChoisie)
+    .sort((a, b) =>
+      Number(!!a.priseEnChargePar) - Number(!!b.priseEnChargePar) ||
+      Number(!!a.luePar) - Number(!!b.luePar) ||
+      a.recueIlYaMinutes - b.recueIlYaMinutes)
     .map((a) => {
       const urgent = a.echeanceMinutes !== null && a.echeanceMinutes <= SEUIL_URGENCE_MINUTES;
       return `

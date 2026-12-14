@@ -21,6 +21,8 @@ function trier(alertes: AlerteCentrale[]): AlerteCentrale[] {
   return [...alertes].sort(
     (a, b) =>
       Number(!!a.prise_en_charge_nom) - Number(!!b.prise_en_charge_nom) ||
+      // Les nouvelles (pas encore lues) en tête, comme des messages.
+      Number(!!a.lue_par_nom) - Number(!!b.lue_par_nom) ||
       RANG[a.gravite] - RANG[b.gravite] ||
       (a.echeance ? Date.parse(a.echeance) : Infinity) - (b.echeance ? Date.parse(b.echeance) : Infinity) ||
       b.recue_le.localeCompare(a.recue_le),

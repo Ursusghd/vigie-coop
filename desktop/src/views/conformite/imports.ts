@@ -344,6 +344,8 @@ export function renderImports(container: HTMLElement) {
         });
         memoriserChoix(p);
         states[p.kind] = renderResult(resultat);
+        // Nouvelles alertes : les pastilles des onglets se mettent à jour.
+        window.dispatchEvent(new Event("vigie:compteurs"));
         preparation = null;
       }),
     );
@@ -354,6 +356,7 @@ export function renderImports(container: HTMLElement) {
     void lireEtatDepot()
       .then((etat) => {
         const change = JSON.stringify(etat) !== JSON.stringify(depot);
+        if (change && depot) window.dispatchEvent(new Event("vigie:compteurs"));
         depot = etat;
         if (container.isConnected && change && !preparation) repeindre();
       })

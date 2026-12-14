@@ -1,5 +1,7 @@
 import { oublierInstruction } from "./views/central/instruction";
-import { lireDossiers, verifierSession } from "./central-api";
+import { lireAlertes, lireDossiers, verifierSession } from "./central-api";
+import { listerAlertesProfil } from "./profilage-api";
+import { CLE_ALERTES_VUES } from "./views/conformite/profilage";
 // Sous-ensembles latin uniquement (langue de l'interface : français).
 // Les autres alphabets embarqués par défaut (cyrillique, grec, vietnamien...)
 // n'ont aucun usage ici et alourdissent l'application pour rien.
@@ -68,7 +70,7 @@ const NAV_PAR_ROLE: Record<Role, NavItem[]> = {
   conformite: [
     { path: "/sanctions", label: "Listes des sanctions" },
     { path: "/rapprochements", label: "Rapprochements" },
-    { path: "/profilage", label: "Profilage" },
+    { path: "/profilage", label: "Profilage", badge: () => compteurs.profilage },
     { path: "/regles", label: "Règles Coopec" },
     { path: "/imports", label: "Import données" },
   ],
@@ -88,13 +90,13 @@ const NAV_CENTRALE: Record<Role, NavItem[]> = {
   ],
   conformite: [
     { path: "/conformite/tableau-bord", label: "Tableau de bord" },
-    { path: "/alertes", label: "Alertes" },
+    { path: "/alertes", label: "Alertes", badge: () => compteurs.alertes },
     { path: "/validation", label: "Validation", badge: () => compteurs.validation },
     { path: "/clients", label: "Clients" },
     { path: "/sanctions", label: "Listes des sanctions" },
     { path: "/ppe", label: "PPE" },
     { path: "/rapprochements", label: "Rapprochements" },
-    { path: "/profilage", label: "Profilage" },
+    { path: "/profilage", label: "Profilage", badge: () => compteurs.profilage },
     { path: "/regles", label: "Règles Coopec" },
     { path: "/imports", label: "Import données" },
   ],
@@ -108,12 +110,32 @@ const NAV_CENTRALE: Record<Role, NavItem[]> = {
 // Pastilles des onglets, comme pour de nouveaux messages :
 // - conformité : dossiers transmis par les front officers, à valider ;
 // - front officer : dossiers validés ou renvoyés depuis sa dernière visite.
-const compteurs = { validation: 0, retours: 0 };
+const compteurs = { validation: 0, retours: 0, alertes: 0, profilage: 0 };
 let minuterieCompteurs: number | undefined;
+let signalCompteurs: () => void = () => undefined;
 const cleVus = (s: Session) => `vigiecoop.dossiers-vus.${s.identifiant}`;
 
 async function actualiserCompteurs(session: Session, cheminCourant: () => string) {
-  if (!session.centrale || session.role === "superadmin") return;
+  if (session.role === "superadmin") return;
+  if (session.role === "conformite") {
+    // Alertes du moteur du poste (imports) apparues depuis la dernière visite
+    // de l'écran Profilage.
+    try {
+      const vu = localStorage.getItem(CLE_ALERTES_VUES);
+      const locales = await listerAlertesProfil();
+      compteurs.profilage = cheminCourant().startsWith("/profilage") ? 0
+        : locales.filter((a) => a.statut === "ouverte" && (vu === null || a.detecteLe > vu)).length;
+    } catch { /* moteur indisponible : pastille inchangée */ }
+    if (session.centrale) {
+      try {
+        // File commune : alertes ni lues ni prises en charge.
+        const file = await lireAlertes(true);
+        compteurs.alertes = file.filter((a) => !a.lue_par_nom && !a.prise_en_charge_nom).length;
+      } catch { /* sans réseau ni copie */ }
+    }
+    renderNav(session, cheminCourant());
+  }
+  if (!session.centrale) return;
   try {
     const dossiers = await lireDossiers(true);
     if (session.role === "conformite") {
@@ -436,7 +458,7 @@ function afficherApplication(session: Session) {
     else if (pile[pile.length - 1] !== path) pile.push(path);
     if (retour) retour.hidden = pile.length < 2;
     renderNav(session, path);
-    if (path.startsWith("/front/tableau-bord") || path.startsWith("/validation")) void actualiserCompteurs(session, chemin);
+    if (/^\/(front\/tableau-bord|validation|alertes|alerte|profilage)/.test(path)) void actualiserCompteurs(session, chemin);
   });
   const chemin = () => window.location.hash.replace(/^#/, "");
   window.clearInterval(minuterieCompteurs);
@@ -444,6 +466,9 @@ function afficherApplication(session: Session) {
   compteurs.retours = 0;
   void actualiserCompteurs(session, chemin);
   minuterieCompteurs = window.setInterval(() => void actualiserCompteurs(session, chemin), 60_000);
+  window.removeEventListener("vigie:compteurs", signalCompteurs);
+  signalCompteurs = () => void actualiserCompteurs(session, chemin);
+  window.addEventListener("vigie:compteurs", signalCompteurs);
 
   const content = document.getElementById("content")!;
   navigate(

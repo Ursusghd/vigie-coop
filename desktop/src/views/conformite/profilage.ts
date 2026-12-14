@@ -49,7 +49,15 @@ function formaterDate(iso: string): string {
   return iso ? iso.replace("T", " ").slice(0, 16) : "";
 }
 
+/** Date de la dernière visite de l'écran Profilage (format des alertes). */
+export const CLE_ALERTES_VUES = "vigiecoop.profilage-vu";
+
 export function renderProfilage(container: HTMLElement) {
+  // Repère des alertes déjà vues (pastille de l'onglet, mention « Nouvelle »).
+  const alertesVuesJusqua = localStorage.getItem(CLE_ALERTES_VUES);
+  localStorage.setItem(CLE_ALERTES_VUES, new Date().toISOString().replace("T", " ").slice(0, 19));
+  window.dispatchEvent(new Event("vigie:compteurs"));
+
   const session = sessionActive();
   let clients: ProfilClient[] = [];
   let alertes: AlerteProfil[] = [];
@@ -129,14 +137,18 @@ export function renderProfilage(container: HTMLElement) {
         <p>Lancez une détection pour confronter les transactions connues aux baselines.</p>
       </div>`;
     }
+    // Ouvertes d'abord, les plus récentes en tête ; « Nouvelle » : détectée
+    // depuis la dernière visite de cet écran.
+    const vu = alertesVuesJusqua;
     return `
       <table class="table">
         <thead><tr><th>Client</th><th>Type</th><th>Étage</th><th>Motif</th><th>Détectée le</th><th>Statut</th></tr></thead>
         <tbody>
-          ${alertes
+          ${[...alertes]
+            .sort((a, b) => Number(a.statut !== "ouverte") - Number(b.statut !== "ouverte") || b.detecteLe.localeCompare(a.detecteLe))
             .map(
               (alerte) => `<tr class="table__row--cliquable" data-client="${alerte.clientId}">
-                <td>${echapper(alerte.clientNomComplet)}</td>
+                <td>${echapper(alerte.clientNomComplet)}${vu !== null && alerte.statut === "ouverte" && alerte.detecteLe > vu ? ' <span class="pastille-nouveau">Nouvelle</span>' : ""}</td>
                 <td>${echapper(LIBELLE_TYPE_ALERTE[alerte.typeAlerte] ?? alerte.typeAlerte)}</td>
                 <td><span class="severity ${CLASSE_ETAGE[alerte.etage]}"><span class="severity__mark">●</span>${LIBELLE_ETAGE[alerte.etage]}</span></td>
                 <td>${echapper(alerte.motif)}</td>
