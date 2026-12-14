@@ -237,6 +237,16 @@ impl NetworkState {
     fn in_memory() -> Result<Self, String> {
         let mut connection = Connection::open_in_memory().map_err(db_error)?;
         initialize(&mut connection, true)?;
+        // Les opérations de démonstration ont des dates fixes, alors que la
+        // projection ne garde que les 90 derniers jours : elles sont
+        // ramenées à hier pour que les tests ne dépendent pas de la date.
+        connection
+            .execute_batch(
+                "UPDATE transactions SET occurred_at = datetime(occurred_at,
+                    printf('%+d days', CAST(julianday('now', '-1 day') - (SELECT julianday(MAX(occurred_at)) FROM transactions) AS INTEGER)));",
+            )
+            .map_err(db_error)?;
+        rebuild_projection(&mut connection)?;
         Ok(Self {
             connection: Mutex::new(connection),
             comptes_centraux: Mutex::new(ComptesCentraux::SansControle),

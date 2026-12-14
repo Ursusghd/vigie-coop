@@ -58,7 +58,7 @@ class Profilage(unittest.TestCase):
 
     def test_requetes_calcul_et_rollback(self):
         lectures = [r for r in REQUETES if "FROM profil_operations_actives" in r]
-        self.assertEqual(len(lectures), 6)
+        self.assertEqual(len(lectures), 7)
         for sql in lectures:
             n = max(map(int, re.findall(r"\?(\d+)", sql)), default=0)
             self.db.execute("EXPLAIN " + sql, [None] * n)
