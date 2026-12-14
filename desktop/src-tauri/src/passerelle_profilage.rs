@@ -451,6 +451,69 @@ mod tests {
     }
 
     #[test]
+    fn un_depot_de_dix_millions_dans_la_journee_demande_une_identification_renforcee() {
+        let (network, profilage, regles) = bases();
+        let comptes = "numero_compte;identifiant_client;nom_client;type_personne;date_ouverture\n\
+                       CF-990002;9990009002;CUMUL Client;personne physique;2026-10-01\n";
+        let resultat = network
+            .import_core_file(&agent(), CoreImportKind::Accounts, "c.csv", comptes.as_bytes(), None)
+            .expect("import comptes");
+        alimenter_profilage(&resultat.lot, &profilage, &regles).expect("passerelle");
+        let operations = "reference;compte_source;compte_destination;montant;date_operation;type_operation\n\
+                          T-1;CF-990002;CF-990002;10 000 000;2026-10-02 10:00:00;dépôt espèces\n";
+        let resultat = network
+            .import_core_file(&agent(), CoreImportKind::Transactions, "t.csv", operations.as_bytes(), None)
+            .expect("import transactions");
+        let bilan = alimenter_profilage(&resultat.lot, &profilage, &regles).expect("passerelle");
+        assert_eq!(bilan.transactions_transmises, 1);
+        let alertes = profilage.alertes().expect("alertes");
+        let types: Vec<_> = alertes.iter().map(|a| a.type_alerte.clone()).collect();
+        assert!(types.iter().any(|t| t == "cumul_consolide_identification_renforcee"), "{types:?}");
+    }
+
+    /// Lot d'essai docs/recette/lots/lot1, importé comme sur le poste, avec la
+    /// base centrale qui connaît les comptes de 0_comptes.csv.
+    #[test]
+    fn le_lot_dessai_1_donne_les_resultats_annonces() {
+        let lire = |nom: &str| {
+            let chemin: PathBuf = [env!("CARGO_MANIFEST_DIR"), "..", "..", "docs", "recette", "lots", "lot1", nom].iter().collect();
+            std::fs::read(&chemin).unwrap_or_else(|e| panic!("lecture de {}: {e}", chemin.display()))
+        };
+        let (network, profilage, regles) = bases();
+        let comptes = lire("0_comptes.csv");
+        let connus = String::from_utf8(comptes.clone()).unwrap().lines().skip(1)
+            .map(|l| l.split(';').next().unwrap().to_string()).collect();
+        network.definir_comptes_centraux(crate::network::ComptesCentraux::Connus(connus));
+        let importer = |kind, nom: &str| {
+            let resultat = network.import_core_file(&agent(), kind, nom, &lire(nom), None).expect(nom);
+            alimenter_profilage(&resultat.lot, &profilage, &regles).expect("passerelle");
+            resultat
+        };
+        assert_eq!(importer(CoreImportKind::Accounts, "0_comptes.csv").rejected_rows, 0);
+        assert_eq!(importer(CoreImportKind::Transactions, "1_comptes_mules.csv").rejected_rows, 0);
+        let max = importer(CoreImportKind::Transactions, "2_import_max.csv");
+        assert_eq!((max.total_rows, max.rejected_rows), (10_000, 0));
+        assert_eq!(importer(CoreImportKind::Transactions, "3_seuil_journalier.csv").rejected_rows, 0);
+        let inconnu = importer(CoreImportKind::Transactions, "4_compte_inexistant.csv");
+        assert_eq!(inconnu.rejected_rows, 1);
+        assert!(inconnu.errors[0].message.contains("L1-INCONNU-01 absent de la base centrale"));
+
+        let alertes = profilage.alertes().expect("alertes");
+        assert!(alertes.iter().any(|a| a.type_alerte == "cumul_consolide_identification_renforcee"
+            && a.client_id == identifiant_dossier("L1-SEUIL-01")));
+        let (operations, titulaires) = profilage.operations_pour_reseaux(PREFIXE_IMPORT).expect("opérations");
+        let reseaux = crate::synchro_centrale::reseaux_import(&operations, &titulaires);
+        let mule = reseaux.iter().find(|r| r.compte == "L1-MULE-01").expect("compte mule détecté");
+        assert_eq!(mule.regles, ["M01", "M02", "M04", "M07"]);
+        assert_eq!(mule.gravite, "critique");
+        let a_deposer = crate::synchro_centrale::regrouper_import(&alertes, &reseaux);
+        let depot_mule = a_deposer.iter().find(|a| a.compte == "L1-MULE-01").expect("alerte mule à déposer");
+        assert!(depot_mule.categorie.contains("mule"), "{}", depot_mule.categorie);
+        println!("réseaux : {:?}", reseaux.iter().map(|r| (&r.compte, &r.regles)).collect::<Vec<_>>());
+        println!("alertes à déposer : {}", a_deposer.len());
+    }
+
+    #[test]
     fn un_type_doperation_inconnu_rejette_la_ligne_sans_creer_de_compte() {
         let (network, _, _) = bases();
         let operations = "reference;compte_source;compte_destination;montant;date_operation;type_operation\n\

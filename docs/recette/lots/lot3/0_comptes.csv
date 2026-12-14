@@ -1,0 +1,74 @@
+account_number;owner_identifier;owner_name;party_type;opened_at;status;city;profession;activity;monthly_income
+L3-MULE-01;9300000000001;FANOU Ulrich;personne physique;2026-09-14;actif;Cotonou;Étudiant;Études universitaires;40000
+L3-EM-01;9300000000002;BOKO Odilon;personne physique;2024-03-04;actif;Lokossa;Couturière;Atelier de couture;150000
+L3-EM-02;9300000000003;TOFFA Kévin;personne physique;2024-03-04;actif;Lokossa;Couturière;Atelier de couture;150000
+L3-EM-03;9300000000004;MEDEGAN Ulrich;personne physique;2024-03-04;actif;Abomey-Calavi;Restauratrice;Maquis et restauration;260000
+L3-EM-04;9300000000005;VODOUNON Ines;personne physique;2024-03-04;actif;Bohicon;Commerçante;Vente de pagnes;350000
+L3-EM-05;9300000000006;LALEYE Sabine;personne physique;2024-03-04;actif;Ouidah;Vendeuse de vivriers;Marché Dantokpa;120000
+L3-EM-06;9300000000007;AHOUANSOU Zacharie;personne physique;2024-03-04;actif;Abomey-Calavi;Transporteur;Transport de marchandises;400000
+L3-BEN-01;9300000000008;NOUDEHOU Rodolphe;personne physique;2026-10-02;actif;Cotonou;Sans emploi;Petits travaux;30000
+L3-BEN-02;9300000000009;ZOUNON Honorat;personne physique;2026-10-03;actif;Cotonou;Sans emploi;Petits travaux;30000
+L3-BEN-03;9300000000010;GNANSOUNOU Honorat;personne physique;2026-10-07;actif;Cotonou;Sans emploi;Petits travaux;30000
+L3-BEN-04;9300000000011;KIKI Yollande;personne physique;2026-10-05;actif;Cotonou;Sans emploi;Petits travaux;30000
+L3-BEN-05;9300000000012;DAGBA Edwige;personne physique;2026-10-05;actif;Cotonou;Sans emploi;Petits travaux;30000
+L3-SEUIL-01;9300000000013;KIKI Prudence;personne physique;2024-06-10;actif;Cotonou;Commerçante;Vente de pagnes;450000
+L3-MAX-001;9300000000014;TOSSOU Prudence;personne physique;2025-04-01;actif;Lokossa;Menuisier;Atelier de menuiserie;220000
+L3-MAX-002;9300000000015;DJIDONOU Mathias;personne physique;2025-04-01;actif;Lokossa;Menuisier;Atelier de menuiserie;220000
+L3-MAX-003;9300000000016;SOSSA Ines;personne physique;2025-04-01;actif;Ouidah;Restauratrice;Maquis et restauration;260000
+L3-MAX-004;9300000000017;DJIDONOU Bienvenu;personne physique;2025-04-01;actif;Ouidah;Transporteur;Transport de marchandises;400000
+L3-MAX-005;9300000000018;DOSSOU-YOVO Léontine;personne physique;2025-04-01;actif;Porto-Novo;Mécanicien;Garage automobile;200000
+L3-MAX-006;9300000000019;DAGBA Yollande;personne physique;2025-04-01;actif;Cotonou;Transporteur;Transport de marchandises;400000
+L3-MAX-007;9300000000020;GNANSOUNOU Ulrich;personne physique;2025-04-01;actif;Cotonou;Enseignant;Enseignement privé;180000
+L3-MAX-008;9300000000021;ZOUNON Gisèle;personne physique;2025-04-01;actif;Cotonou;Commerçante;Vente de pagnes;350000
+L3-MAX-009;9300000000022;LALEYE Mathias;personne physique;2025-04-01;actif;Ouidah;Vendeuse de vivriers;Marché Dantokpa;120000
+L3-MAX-010;9300000000023;GNANSOUNOU Fortuné;personne physique;2025-04-01;actif;Abomey-Calavi;Commerçante;Vente de pagnes;350000
+L3-MAX-011;9300000000024;ALLAGBE Noëlie;personne physique;2025-04-01;actif;Bohicon;Commerçante;Vente de pagnes;350000
+L3-MAX-012;9300000000025;HOUESSOU Edwige;personne physique;2025-04-01;actif;Porto-Novo;Enseignant;Enseignement privé;180000
+L3-MAX-013;9300000000026;GBAGUIDI Rodolphe;personne physique;2025-04-01;actif;Lokossa;Restauratrice;Maquis et restauration;260000
+L3-MAX-014;9300000000027;ASSOGBA Ulrich;personne physique;2025-04-01;actif;Ouidah;Transporteur;Transport de marchandises;400000
+L3-MAX-015;9300000000028;LALEYE Edwige;personne physique;2025-04-01;actif;Lokossa;Transporteur;Transport de marchandises;400000
+L3-MAX-016;9300000000029;AGBOTON Ulrich;personne physique;2025-04-01;actif;Abomey-Calavi;Transporteur;Transport de marchandises;400000
+L3-MAX-017;9300000000030;LALEYE Ulrich;personne physique;2025-04-01;actif;Porto-Novo;Menuisier;Atelier de menuiserie;220000
+L3-MAX-018;9300000000031;KIKI Ulrich;personne physique;2025-04-01;actif;Parakou;Restauratrice;Maquis et restauration;260000
+L3-MAX-019;9300000000032;GBAGUIDI Jocelyn;personne physique;2025-04-01;actif;Abomey-Calavi;Vendeuse de vivriers;Marché Dantokpa;120000
+L3-MAX-020;9300000000033;SOSSA Mathias;personne physique;2025-04-01;actif;Ouidah;Restauratrice;Maquis et restauration;260000
+L3-MAX-021;9300000000034;SEWADE Wilfried;personne physique;2025-04-01;actif;Parakou;Restauratrice;Maquis et restauration;260000
+L3-MAX-022;9300000000035;KIKI Honorat;personne physique;2025-04-01;actif;Ouidah;Commerçante;Vente de pagnes;350000
+L3-MAX-023;9300000000036;TOSSOU Victoire;personne physique;2025-04-01;actif;Bohicon;Menuisier;Atelier de menuiserie;220000
+L3-MAX-024;9300000000037;DAGBA Jocelyn;personne physique;2025-04-01;actif;Cotonou;Vendeuse de vivriers;Marché Dantokpa;120000
+L3-MAX-025;9300000000038;FANOU Chimène;personne physique;2025-04-01;actif;Parakou;Mécanicien;Garage automobile;200000
+L3-MAX-026;9300000000039;HOUNGBEDJI Odilon;personne physique;2025-04-01;actif;Cotonou;Commerçante;Vente de pagnes;350000
+L3-MAX-027;9300000000040;HOUNSA Noëlie;personne physique;2025-04-01;actif;Cotonou;Vendeuse de vivriers;Marché Dantokpa;120000
+L3-MAX-028;9300000000041;VODOUNON Déo-Gratias;personne physique;2025-04-01;actif;Porto-Novo;Restauratrice;Maquis et restauration;260000
+L3-MAX-029;9300000000042;TOSSOU Aurore;personne physique;2025-04-01;actif;Porto-Novo;Enseignant;Enseignement privé;180000
+L3-MAX-030;9300000000043;TOFFA Yollande;personne physique;2025-04-01;actif;Abomey-Calavi;Couturière;Atelier de couture;150000
+L3-MAX-031;9300000000044;SEWADE Aurore;personne physique;2025-04-01;actif;Porto-Novo;Restauratrice;Maquis et restauration;260000
+L3-MAX-032;9300000000045;GBAGUIDI Yollande;personne physique;2025-04-01;actif;Cotonou;Enseignant;Enseignement privé;180000
+L3-MAX-033;9300000000046;DAGBA Prudence;personne physique;2025-04-01;actif;Cotonou;Mécanicien;Garage automobile;200000
+L3-MAX-034;9300000000047;GNANSOUNOU Fortuné;personne physique;2025-04-01;actif;Parakou;Menuisier;Atelier de menuiserie;220000
+L3-MAX-035;9300000000048;NOUDEHOU Yollande;personne physique;2025-04-01;actif;Bohicon;Restauratrice;Maquis et restauration;260000
+L3-MAX-036;9300000000049;ASSOGBA Prudence;personne physique;2025-04-01;actif;Ouidah;Restauratrice;Maquis et restauration;260000
+L3-MAX-037;9300000000050;AKPLOGAN Déo-Gratias;personne physique;2025-04-01;actif;Cotonou;Enseignant;Enseignement privé;180000
+L3-MAX-038;9300000000051;SEWADE Bienvenu;personne physique;2025-04-01;actif;Lokossa;Commerçante;Vente de pagnes;350000
+L3-MAX-039;9300000000052;KIKI Victoire;personne physique;2025-04-01;actif;Lokossa;Restauratrice;Maquis et restauration;260000
+L3-MAX-040;9300000000053;HOUESSOU Noëlie;personne physique;2025-04-01;actif;Abomey-Calavi;Restauratrice;Maquis et restauration;260000
+L3-MAX-041;9300000000054;KIKI Zacharie;personne physique;2025-04-01;actif;Porto-Novo;Couturière;Atelier de couture;150000
+L3-MAX-042;9300000000055;OGOUBIYI Ines;personne physique;2025-04-01;actif;Ouidah;Commerçante;Vente de pagnes;350000
+L3-MAX-043;9300000000056;TOFFA Aurore;personne physique;2025-04-01;actif;Abomey-Calavi;Transporteur;Transport de marchandises;400000
+L3-MAX-044;9300000000057;GANDONOU Prudence;personne physique;2025-04-01;actif;Porto-Novo;Enseignant;Enseignement privé;180000
+L3-MAX-045;9300000000058;AGBOTON Kévin;personne physique;2025-04-01;actif;Cotonou;Vendeuse de vivriers;Marché Dantokpa;120000
+L3-MAX-046;9300000000059;KOUTON Victoire;personne physique;2025-04-01;actif;Bohicon;Couturière;Atelier de couture;150000
+L3-MAX-047;9300000000060;SEWADE Rodolphe;personne physique;2025-04-01;actif;Abomey-Calavi;Restauratrice;Maquis et restauration;260000
+L3-MAX-048;9300000000061;KIKI Léontine;personne physique;2025-04-01;actif;Lokossa;Restauratrice;Maquis et restauration;260000
+L3-MAX-049;9300000000062;DJIDONOU Fortuné;personne physique;2025-04-01;actif;Cotonou;Menuisier;Atelier de menuiserie;220000
+L3-MAX-050;9300000000063;BOKO Yollande;personne physique;2025-04-01;actif;Cotonou;Couturière;Atelier de couture;150000
+L3-MAX-051;9300000000064;OGOUBIYI Gisèle;personne physique;2025-04-01;actif;Cotonou;Enseignant;Enseignement privé;180000
+L3-MAX-052;9300000000065;NOUDEHOU Noëlie;personne physique;2025-04-01;actif;Bohicon;Commerçante;Vente de pagnes;350000
+L3-MAX-053;9300000000066;NOUDEHOU Noëlie;personne physique;2025-04-01;actif;Ouidah;Enseignant;Enseignement privé;180000
+L3-MAX-054;9300000000067;TOFFA Léontine;personne physique;2025-04-01;actif;Abomey-Calavi;Mécanicien;Garage automobile;200000
+L3-MAX-055;9300000000068;ALLAGBE Bienvenu;personne physique;2025-04-01;actif;Porto-Novo;Vendeuse de vivriers;Marché Dantokpa;120000
+L3-MAX-056;9300000000069;VODOUNON Rodolphe;personne physique;2025-04-01;actif;Bohicon;Menuisier;Atelier de menuiserie;220000
+L3-MAX-057;9300000000070;AGBOTON Chimène;personne physique;2025-04-01;actif;Cotonou;Vendeuse de vivriers;Marché Dantokpa;120000
+L3-MAX-058;9300000000071;KOUTON Mathias;personne physique;2025-04-01;actif;Porto-Novo;Couturière;Atelier de couture;150000
+L3-MAX-059;9300000000072;KOUTON Sabine;personne physique;2025-04-01;actif;Abomey-Calavi;Mécanicien;Garage automobile;200000
+L3-MAX-060;9300000000073;NOUDEHOU Léontine;personne physique;2025-04-01;actif;Cotonou;Mécanicien;Garage automobile;200000

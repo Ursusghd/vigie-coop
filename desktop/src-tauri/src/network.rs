@@ -202,7 +202,24 @@ pub struct LotImporte {
 
 pub struct NetworkState {
     connection: Mutex<Connection>,
+    comptes_centraux: Mutex<ComptesCentraux>,
 }
+
+/// Comptes connus de la base centrale. Une opération importée sur un compte
+/// qu'elle ignore est rejetée : son alerte ne pourrait pas y être déposée et
+/// resterait invisible des autres postes et des téléphones.
+#[derive(Debug, Clone, Default)]
+pub enum ComptesCentraux {
+    /// Pas de base centrale configurée (tests, poste autonome) : aucun contrôle.
+    #[default]
+    SansControle,
+    /// Base centrale configurée, liste jamais reçue sur ce poste.
+    Inconnus,
+    Connus(std::collections::HashSet<String>),
+}
+
+pub const LISTE_COMPTES_ABSENTE: &str =
+    "Liste des comptes de la base centrale pas encore reçue sur ce poste : l'import d'opérations nécessite Internet une première fois.";
 
 impl NetworkState {
     /// `donnees_demo` : amorce le jeu fictif (002_demo_seed.sql) dans une
@@ -212,6 +229,7 @@ impl NetworkState {
         initialize(&mut connection, donnees_demo)?;
         Ok(Self {
             connection: Mutex::new(connection),
+            comptes_centraux: Mutex::new(ComptesCentraux::SansControle),
         })
     }
 
@@ -221,6 +239,7 @@ impl NetworkState {
         initialize(&mut connection, true)?;
         Ok(Self {
             connection: Mutex::new(connection),
+            comptes_centraux: Mutex::new(ComptesCentraux::SansControle),
         })
     }
 
@@ -259,11 +278,27 @@ impl NetworkState {
         if actor.role != "conformite" {
             return Err("Import réservé aux agents de conformité".to_string());
         }
+        let comptes = self.comptes_centraux.lock().map(|c| c.clone()).unwrap_or_default();
+        if matches!(kind, CoreImportKind::Transactions) && matches!(comptes, ComptesCentraux::Inconnus) {
+            return Err(LISTE_COMPTES_ABSENTE.to_string());
+        }
+        let connus = match &comptes {
+            ComptesCentraux::Connus(liste) => Some(liste),
+            _ => None,
+        };
         let mut connection = self
             .connection
             .lock()
             .map_err(|_| "La base réseau est indisponible".to_string())?;
-        import_core_file(&mut connection, actor, kind, file_name, bytes, correspondance)
+        import_core_file(&mut connection, actor, kind, file_name, bytes, correspondance, connus)
+    }
+
+    /// Fixe le référentiel des comptes de la base centrale (au démarrage,
+    /// depuis la copie du poste, puis à chaque liste reçue du serveur).
+    pub fn definir_comptes_centraux(&self, comptes: ComptesCentraux) {
+        if let Ok(mut garde) = self.comptes_centraux.lock() {
+            *garde = comptes;
+        }
     }
 }
 
@@ -476,6 +511,7 @@ fn import_core_file(
     file_name: &str,
     bytes: &[u8],
     correspondance: Option<&Correspondance>,
+    comptes_centraux: Option<&std::collections::HashSet<String>>,
 ) -> Result<CoreImportResult, String> {
     let sheet = convertir(kind, file_name, bytes, correspondance)?;
     let batch_id = format!("batch_{}", Uuid::new_v4().simple());
@@ -487,7 +523,7 @@ fn import_core_file(
     let transaction = connection.transaction().map_err(db_error)?;
     let mut counters = match kind {
         CoreImportKind::Accounts => import_accounts(&transaction, &sheet)?,
-        CoreImportKind::Transactions => import_transactions(&transaction, &sheet)?,
+        CoreImportKind::Transactions => import_transactions(&transaction, &sheet, comptes_centraux)?,
     };
     let status = if counters.errors.is_empty() {
         "completed"
@@ -799,6 +835,7 @@ fn import_accounts(connection: &Connection, sheet: &LotConverti) -> Result<Impor
 fn import_transactions(
     connection: &Connection,
     sheet: &LotConverti,
+    comptes_centraux: Option<&std::collections::HashSet<String>>,
 ) -> Result<ImportCounters, String> {
     let reference_idx = header_index(
         &sheet.en_tetes,
@@ -873,6 +910,20 @@ fn import_transactions(
             // créer aucun compte d'office.
             let operation_type = normalize_operation_type(row_value(row, operation_type_idx))?;
             let channel = normalize_channel(row_value(row, channel_idx))?;
+            // Compte qui porte l'opération (le même que dans la passerelle de
+            // profilage) : il doit exister dans la base centrale. La
+            // contrepartie, souvent externe, n'est pas contrôlée.
+            if let Some(connus) = comptes_centraux {
+                let compte = match operation_type {
+                    Some("depot") => &destination_account,
+                    _ => &source_account,
+                };
+                if !connus.contains(compte.trim()) {
+                    return Err(format!(
+                        "Compte {compte} absent de la base centrale : opération rejetée (son alerte n'y serait pas suivie)"
+                    ));
+                }
+            }
             let optional = |index: Option<usize>| {
                 Some(row_value(row, index).to_string()).filter(|value| !value.is_empty())
             };
@@ -1245,6 +1296,35 @@ mod tests {
             .iter()
             .map(|edge| edge.relation_code.as_str())
             .collect()
+    }
+
+    fn importer_operations(etat: &NetworkState, contenu: &str) -> Result<CoreImportResult, String> {
+        let acteur = CoreImportActor { nom: "Test".into(), role: "conformite".into() };
+        etat.import_core_file(&acteur, CoreImportKind::Transactions, "t.csv", contenu.as_bytes(), None)
+    }
+
+    #[test]
+    fn une_operation_sur_un_compte_absent_de_la_base_centrale_est_rejetee() {
+        let etat = NetworkState::in_memory().unwrap();
+        etat.definir_comptes_centraux(ComptesCentraux::Connus(["CF-CONNU".to_string()].into_iter().collect()));
+        let contenu = "reference;compte_source;compte_destination;montant;date_operation;type_operation\n\
+                       T-1;CF-CONNU;CF-CONNU;10 000 000;2026-10-02 10:00:00;dépôt espèces\n\
+                       T-2;CF-INCONNU;CF-INCONNU;10 000 000;2026-10-02 11:00:00;dépôt espèces\n\
+                       T-3;CF-CONNU;EXTERNE-1;50 000;2026-10-02 12:00:00;virement\n";
+        let resultat = importer_operations(&etat, contenu).unwrap();
+        assert_eq!(resultat.inserted_rows, 2);
+        assert_eq!(resultat.rejected_rows, 1);
+        assert!(resultat.errors[0].message.contains("CF-INCONNU absent de la base centrale"), "{}", resultat.errors[0].message);
+        assert_eq!(resultat.lot.operations.len(), 2);
+    }
+
+    #[test]
+    fn sans_liste_des_comptes_centraux_limport_doperations_attend_internet() {
+        let etat = NetworkState::in_memory().unwrap();
+        etat.definir_comptes_centraux(ComptesCentraux::Inconnus);
+        let contenu = "reference;compte_source;compte_destination;montant;date_operation;type_operation\n\
+                       T-1;CF-1;CF-1;1000;2026-10-02 10:00:00;dépôt espèces\n";
+        assert_eq!(importer_operations(&etat, contenu).unwrap_err(), LISTE_COMPTES_ABSENTE);
     }
 
     #[test]

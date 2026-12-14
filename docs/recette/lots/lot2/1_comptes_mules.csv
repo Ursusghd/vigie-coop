@@ -1,0 +1,20 @@
+reference;source_account_number;destination_account_number;amount;currency;occurred_at;status;operation_type;channel;city;counterparty_country
+L2-MU-00001;L2-MULE-01;L2-MULE-01;34000;XOF;2026-09-18 15:35:00;posted;depot;guichet;Cotonou;
+L2-MU-00002;L2-MULE-01;L2-MULE-01;31500;XOF;2026-10-24 09:11:00;posted;depot;guichet;Cotonou;
+L2-MU-00003;L2-MULE-01;L2-MULE-01;19000;XOF;2026-11-20 13:27:00;posted;depot;guichet;Cotonou;
+L2-MU-00004;L2-EM-01;L2-MULE-01;400000;XOF;2026-12-10 08:45:00;posted;virement;mobile;Cotonou;
+L2-MU-00005;L2-EM-02;L2-MULE-01;415000;XOF;2026-12-10 09:39:00;posted;virement;mobile;Cotonou;
+L2-MU-00006;L2-EM-03;L2-MULE-01;380000;XOF;2026-12-10 10:37:00;posted;virement;mobile;Cotonou;
+L2-MU-00007;L2-EM-04;L2-MULE-01;380000;XOF;2026-12-10 11:30:00;posted;virement;mobile;Cotonou;
+L2-MU-00008;L2-EM-05;L2-MULE-01;395000;XOF;2026-12-10 12:21:00;posted;virement;mobile;Cotonou;
+L2-MU-00009;L2-EM-06;L2-MULE-01;430000;XOF;2026-12-10 13:31:00;posted;virement;mobile;Cotonou;
+L2-MU-00010;L2-MULE-01;L2-BEN-01;455000;XOF;2026-12-11 09:05:00;posted;virement;mobile;Cotonou;
+L2-MU-00011;L2-BEN-01;L2-BEN-01;450000;XOF;2026-12-11 11:30:00;posted;retrait;guichet;Cotonou;
+L2-MU-00012;L2-MULE-01;L2-BEN-02;455000;XOF;2026-12-11 10:05:00;posted;virement;mobile;Cotonou;
+L2-MU-00013;L2-BEN-02;L2-BEN-02;450000;XOF;2026-12-11 12:30:00;posted;retrait;guichet;Cotonou;
+L2-MU-00014;L2-MULE-01;L2-BEN-03;455000;XOF;2026-12-11 11:05:00;posted;virement;mobile;Cotonou;
+L2-MU-00015;L2-BEN-03;L2-BEN-03;450000;XOF;2026-12-11 13:30:00;posted;retrait;guichet;Cotonou;
+L2-MU-00016;L2-MULE-01;L2-BEN-04;455000;XOF;2026-12-11 12:05:00;posted;virement;mobile;Cotonou;
+L2-MU-00017;L2-BEN-04;L2-BEN-04;450000;XOF;2026-12-11 14:30:00;posted;retrait;guichet;Cotonou;
+L2-MU-00018;L2-MULE-01;L2-BEN-05;455000;XOF;2026-12-11 13:05:00;posted;virement;mobile;Cotonou;
+L2-MU-00019;L2-BEN-05;L2-BEN-05;450000;XOF;2026-12-11 15:30:00;posted;retrait;guichet;Cotonou;

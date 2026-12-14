@@ -421,16 +421,29 @@ begin
 end
 $$;
 
+-- Numéros de compte connus de la base centrale. Le poste rejette à l'import
+-- une opération sur un compte absent : vigie_deposer_alertes ignorerait son
+-- alerte, qui resterait invisible des autres postes et des téléphones.
+create or replace function public.vigie_comptes_connus()
+returns jsonb
+language plpgsql security definer set search_path = ''
+as $$
+begin
+  perform public.vigie__exiger_role('conformite');
+  return coalesce((select jsonb_agg(a.account_number order by a.account_number) from public.accounts a), '[]'::jsonb);
+end
+$$;
+
 revoke all on function
   public.vigie__reprendre_alerte(public.aml_alerts), public.vigie__sur_aml_alerte(), public.vigie__ouvrir_client(),
   public.vigie_liste_clients(), public.vigie_client(bigint), public.vigie_pieces(),
   public.vigie_renouveler_piece(bigint, date, date), public.vigie_export_moteur(), public.vigie_deposer_alertes(jsonb),
-  public.vigie_reseau(uuid)
+  public.vigie_reseau(uuid), public.vigie_comptes_connus()
 from public, anon, authenticated;
 grant execute on function
   public.vigie_liste_clients(), public.vigie_client(bigint), public.vigie_pieces(),
   public.vigie_renouveler_piece(bigint, date, date), public.vigie_export_moteur(), public.vigie_deposer_alertes(jsonb),
-  public.vigie_reseau(uuid)
+  public.vigie_reseau(uuid), public.vigie_comptes_connus()
 to authenticated;
 
 notify pgrst, 'reload schema';

@@ -1,0 +1,2 @@
+reference;source_account_number;destination_account_number;amount;currency;occurred_at;status;operation_type;channel;city;counterparty_country
+L1-CI-00001;L1-INCONNU-01;L1-INCONNU-01;750000;XOF;2026-12-12 11:00:00;posted;depot;guichet;Cotonou;

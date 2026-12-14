@@ -198,7 +198,10 @@ fn date_fr(horodatage: &str) -> Option<String> {
 /// de démonstration et d'import du poste n'en font pas partie.
 /// Un réseau détecté autour d'un compte passe en tête de son alerte.
 pub fn regrouper(alertes: &[AlerteProfilView], reseaux: &[ReseauDetecte]) -> Vec<AlerteADeposer> {
-    let mut a_deposer = regrouper_profils(alertes, PREFIXE);
+    fusionner_reseaux(regrouper_profils(alertes, PREFIXE), reseaux)
+}
+
+fn fusionner_reseaux(mut a_deposer: Vec<AlerteADeposer>, reseaux: &[ReseauDetecte]) -> Vec<AlerteADeposer> {
     for r in reseaux {
         let fondement = format!(
             "Indicateurs de risque {} du catalogue, sans obligation légale propre : ils orientent l'analyse de l'agent.",
@@ -237,8 +240,40 @@ pub fn regrouper(alertes: &[AlerteProfilView], reseaux: &[ReseauDetecte]) -> Vec
 /// Alertes des clients venus d'un import du core banking (fichier ou API
 /// `POST /api/v1/transactions`), à déposer dans la file commune. La base
 /// centrale ne garde que celles dont le compte y est connu.
-pub fn regrouper_import(alertes: &[AlerteProfilView]) -> Vec<AlerteADeposer> {
-    regrouper_profils(alertes, crate::passerelle_profilage::PREFIXE_IMPORT)
+pub fn regrouper_import(alertes: &[AlerteProfilView], reseaux: &[ReseauDetecte]) -> Vec<AlerteADeposer> {
+    fusionner_reseaux(regrouper_profils(alertes, crate::passerelle_profilage::PREFIXE_IMPORT), reseaux)
+}
+
+/// Réseaux de comptes (comptes mules : M01, M02, M04, M07) dans les
+/// opérations importées du core banking. Un virement importé n'est rattaché
+/// qu'au compte émetteur : le versement reçu par le bénéficiaire est
+/// reconstitué ici, sinon la convergence vers un compte mule passerait
+/// inaperçue. Seuls les comptes importés comme dossiers sont signalés.
+#[allow(clippy::type_complexity)]
+pub fn reseaux_import(
+    operations: &[(String, String, String, f64, Option<String>)],
+    titulaires: &[(String, String, Option<String>)],
+) -> Vec<ReseauDetecte> {
+    let titulaires: HashMap<String, Titulaire> = titulaires
+        .iter()
+        .map(|(compte, nom, identifiant)| (compte.clone(), Titulaire { nom: nom.clone(), identifiant: identifiant.clone() }))
+        .collect();
+    let mut liste = Vec::new();
+    for (compte, horodatage, type_operation, montant, contrepartie) in operations {
+        let Ok(le) = NaiveDateTime::parse_from_str(horodatage, "%Y-%m-%dT%H:%M:%S%.f") else { continue };
+        let contrepartie = contrepartie.as_deref().map(str::trim).filter(|c| !c.is_empty()).map(str::to_string);
+        match type_operation.as_str() {
+            "depot" => liste.push(Operation { compte: compte.clone(), le, nature: Nature::Depot, montant: *montant, contrepartie: None }),
+            "retrait" => liste.push(Operation { compte: compte.clone(), le, nature: Nature::Retrait, montant: *montant, contrepartie: None }),
+            _ => {
+                liste.push(Operation { compte: compte.clone(), le, nature: Nature::VirementEmis, montant: *montant, contrepartie: contrepartie.clone() });
+                if let Some(beneficiaire) = contrepartie.filter(|c| c != compte) {
+                    liste.push(Operation { compte: beneficiaire, le, nature: Nature::VirementRecu, montant: *montant, contrepartie: Some(compte.clone()) });
+                }
+            }
+        }
+    }
+    reseaux::detecter(&liste, &titulaires).into_iter().filter(|r| titulaires.contains_key(&r.compte)).collect()
 }
 
 fn regrouper_profils(alertes: &[AlerteProfilView], prefixe: &str) -> Vec<AlerteADeposer> {

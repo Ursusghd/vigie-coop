@@ -132,6 +132,10 @@ async fn import_core_banking_file(
     correspondance: Option<Correspondance>,
 ) -> Result<CoreImportResult, String> {
     let acteur = auth.exiger_conformite()?;
+    if matches!(kind, CoreImportKind::Transactions) {
+        let _ = progression.send("Vérification des comptes auprès de la base centrale…".to_owned());
+        rafraichir_comptes_centraux(&app.state::<CentralState>(), &app.state::<CacheCentral>(), &app.state::<NetworkState>()).await;
+    }
     tauri::async_runtime::spawn_blocking(move || {
     let informer = |texte: &str| {
         let _ = progression.send(texte.to_owned());
@@ -785,14 +789,22 @@ async fn deverrouiller_session(
     auth: State<'_, AuthState>,
     central: State<'_, CentralState>,
     journal: State<'_, JournalState>,
+    cache: State<'_, CacheCentral>,
     mot_de_passe: String,
 ) -> Result<SessionView, String> {
     // Session ouverte par la base centrale : le mot de passe est revérifié
-    // par le serveur. Sans réseau, le poste reste verrouillé.
+    // par le serveur. Sans réseau, il est vérifié sur le poste avec
+    // l'empreinte gardée à la dernière connexion complète, comme à la
+    // connexion hors ligne.
     let resultat = match auth.email_session_centrale()? {
         Some(email) => match central.verifier_mot_de_passe(&email, &mot_de_passe).await {
             Ok(true) => auth.lever_verrou_central(),
             Ok(false) => Err(central::ERREUR_IDENTIFIANTS.to_string()),
+            Err(erreur) if erreur_de_reseau(&erreur) => match cache.identite_par_email(&email)? {
+                Some(identite) if auth::verifier_empreinte(&identite.empreinte, &mot_de_passe) => auth.lever_verrou_central(),
+                Some(_) => Err(central::ERREUR_IDENTIFIANTS.to_string()),
+                None => Err("Déverrouillage impossible sans réseau : aucune connexion complète de ce compte sur ce poste.".to_string()),
+            },
             Err(erreur) => Err(erreur),
         },
         None => auth.deverrouiller(&mot_de_passe),
@@ -1100,6 +1112,40 @@ fn cle_fonction(fonction: &str, parametres: &serde_json::Value) -> String {
     format!("fn:{fonction}:{parametres}")
 }
 
+const CLE_COMPTES_CENTRAUX: &str = "comptes_centraux";
+
+fn vers_comptes_centraux(valeur: &serde_json::Value) -> Option<network::ComptesCentraux> {
+    let liste = valeur.as_array()?;
+    Some(network::ComptesCentraux::Connus(
+        liste.iter().filter_map(|v| v.as_str()).map(|n| n.trim().to_string()).collect(),
+    ))
+}
+
+/// Dernière liste des comptes de la base centrale gardée sur ce poste.
+fn comptes_centraux_du_poste(cache: &CacheCentral) -> network::ComptesCentraux {
+    cache
+        .copie(CLE_COMPTES_CENTRAUX)
+        .ok()
+        .flatten()
+        .and_then(|(valeur, _)| vers_comptes_centraux(&valeur))
+        .unwrap_or(network::ComptesCentraux::Inconnus)
+}
+
+/// Liste des comptes reçue du serveur, gardée pour l'import sans réseau. En
+/// cas d'échec (pas de réseau, rôle autre que conformité), la liste gardée
+/// reste en vigueur.
+async fn rafraichir_comptes_centraux(central: &CentralState, cache: &CacheCentral, network: &NetworkState) {
+    if !central.session_ouverte() {
+        return;
+    }
+    if let Ok(valeur) = central.fonction("vigie_comptes_connus", serde_json::json!({})).await {
+        if let Some(comptes) = vers_comptes_centraux(&valeur) {
+            let _ = cache.garder(CLE_COMPTES_CENTRAUX, &valeur);
+            network.definir_comptes_centraux(comptes);
+        }
+    }
+}
+
 /// Lecture d'une liste commune (alertes, dossiers).
 #[tauri::command]
 async fn central_lire(
@@ -1128,7 +1174,9 @@ pub const FILE_DU_POSTE: &str = "poste";
 /// serveur ignore les comptes qu'il ne connaît pas et met à jour une alerte
 /// déjà déposée pour le même compte (pas de doublon).
 pub fn deposer_alertes_import(cache: &CacheCentral, profilage: &ProfilageState) -> Result<usize, String> {
-    let a_deposer = synchro_centrale::regrouper_import(&profilage.alertes()?);
+    let (operations, titulaires) = profilage.operations_pour_reseaux(passerelle_profilage::PREFIXE_IMPORT)?;
+    let reseaux = synchro_centrale::reseaux_import(&operations, &titulaires);
+    let a_deposer = synchro_centrale::regrouper_import(&profilage.alertes()?, &reseaux);
     if a_deposer.is_empty() {
         return Ok(0);
     }
@@ -1640,6 +1688,7 @@ async fn suivre_centrale(app: AppHandle) {
             if let Ok(acteur) = auth.exiger_en_fond() {
                 let mut file = cache.file(&acteur.identifiant).unwrap_or_default();
                 if acteur.role == Role::Conformite {
+                    rafraichir_comptes_centraux(&central, &cache, &app.state::<NetworkState>()).await;
                     file.extend(cache.file(FILE_DU_POSTE).unwrap_or_default());
                     if let Ok(alertes) = central.lire("alertes").await {
                         let _ = cache.garder("lire:alertes", &alertes);
@@ -1967,6 +2016,11 @@ pub fn run() {
             let database_path = app_data_dir.join("vigie-coop-network.sqlite");
             let network_state = NetworkState::open(&database_path, donnees_demo)
                 .map_err(|error| format!("Initialisation du réseau impossible : {error}"))?;
+            // Comptes de la base centrale : dernière liste gardée sur le poste,
+            // rafraîchie dès qu'un agent de conformité est connecté au réseau.
+            if app.state::<CentralState>().disponible() {
+                network_state.definir_comptes_centraux(comptes_centraux_du_poste(&app.state::<CacheCentral>()));
+            }
             app.manage(network_state);
 
             let identity_database_path = app_data_dir.join("vigie-coop-identity.sqlite");

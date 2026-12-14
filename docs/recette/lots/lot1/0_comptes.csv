@@ -1,0 +1,74 @@
+account_number;owner_identifier;owner_name;party_type;opened_at;status;city;profession;activity;monthly_income
+L1-MULE-01;9100000000001;DOSSOU-YOVO Noëlie;personne physique;2026-09-14;actif;Cotonou;Étudiant;Études universitaires;40000
+L1-EM-01;9100000000002;AKPLOGAN Ines;personne physique;2024-03-04;actif;Abomey-Calavi;Couturière;Atelier de couture;150000
+L1-EM-02;9100000000003;AHOUANSOU Jocelyn;personne physique;2024-03-04;actif;Lokossa;Transporteur;Transport de marchandises;400000
+L1-EM-03;9100000000004;TOFFA Kévin;personne physique;2024-03-04;actif;Porto-Novo;Enseignant;Enseignement privé;180000
+L1-EM-04;9100000000005;KIKI Gisèle;personne physique;2024-03-04;actif;Porto-Novo;Couturière;Atelier de couture;150000
+L1-EM-05;9100000000006;DOSSOU-YOVO Aurore;personne physique;2024-03-04;actif;Parakou;Enseignant;Enseignement privé;180000
+L1-EM-06;9100000000007;KIKI Jocelyn;personne physique;2024-03-04;actif;Porto-Novo;Transporteur;Transport de marchandises;400000
+L1-BEN-01;9100000000008;SOSSA Déo-Gratias;personne physique;2026-10-08;actif;Cotonou;Sans emploi;Petits travaux;30000
+L1-BEN-02;9100000000009;AKPLOGAN Léontine;personne physique;2026-10-05;actif;Cotonou;Sans emploi;Petits travaux;30000
+L1-BEN-03;9100000000010;HOUNGBEDJI Zacharie;personne physique;2026-10-07;actif;Cotonou;Sans emploi;Petits travaux;30000
+L1-BEN-04;9100000000011;GBAGUIDI Fortuné;personne physique;2026-10-06;actif;Cotonou;Sans emploi;Petits travaux;30000
+L1-BEN-05;9100000000012;SEWADE Odilon;personne physique;2026-10-09;actif;Cotonou;Sans emploi;Petits travaux;30000
+L1-SEUIL-01;9100000000013;SOSSA Prudence;personne physique;2024-06-10;actif;Cotonou;Commerçante;Vente de pagnes;450000
+L1-MAX-001;9100000000014;ZOUNON Zacharie;personne physique;2025-04-01;actif;Cotonou;Restauratrice;Maquis et restauration;260000
+L1-MAX-002;9100000000015;TOFFA Sabine;personne physique;2025-04-01;actif;Bohicon;Enseignant;Enseignement privé;180000
+L1-MAX-003;9100000000016;ASSOGBA Chimène;personne physique;2025-04-01;actif;Parakou;Enseignant;Enseignement privé;180000
+L1-MAX-004;9100000000017;LALEYE Sabine;personne physique;2025-04-01;actif;Ouidah;Mécanicien;Garage automobile;200000
+L1-MAX-005;9100000000018;KOUTON Déo-Gratias;personne physique;2025-04-01;actif;Porto-Novo;Transporteur;Transport de marchandises;400000
+L1-MAX-006;9100000000019;OGOUBIYI Ines;personne physique;2025-04-01;actif;Lokossa;Menuisier;Atelier de menuiserie;220000
+L1-MAX-007;9100000000020;AKPLOGAN Aurore;personne physique;2025-04-01;actif;Lokossa;Enseignant;Enseignement privé;180000
+L1-MAX-008;9100000000021;DOSSOU-YOVO Noëlie;personne physique;2025-04-01;actif;Porto-Novo;Enseignant;Enseignement privé;180000
+L1-MAX-009;9100000000022;HOUNSA Honorat;personne physique;2025-04-01;actif;Abomey-Calavi;Commerçante;Vente de pagnes;350000
+L1-MAX-010;9100000000023;KOUTON Aurore;personne physique;2025-04-01;actif;Lokossa;Mécanicien;Garage automobile;200000
+L1-MAX-011;9100000000024;HOUESSOU Thierry;personne physique;2025-04-01;actif;Lokossa;Vendeuse de vivriers;Marché Dantokpa;120000
+L1-MAX-012;9100000000025;TOFFA Jocelyn;personne physique;2025-04-01;actif;Bohicon;Vendeuse de vivriers;Marché Dantokpa;120000
+L1-MAX-013;9100000000026;TOFFA Honorat;personne physique;2025-04-01;actif;Ouidah;Vendeuse de vivriers;Marché Dantokpa;120000
+L1-MAX-014;9100000000027;GBAGUIDI Bienvenu;personne physique;2025-04-01;actif;Parakou;Restauratrice;Maquis et restauration;260000
+L1-MAX-015;9100000000028;DOSSOU-YOVO Aurore;personne physique;2025-04-01;actif;Bohicon;Couturière;Atelier de couture;150000
+L1-MAX-016;9100000000029;HOUNGBEDJI Rodolphe;personne physique;2025-04-01;actif;Porto-Novo;Mécanicien;Garage automobile;200000
+L1-MAX-017;9100000000030;KOUDJO Jocelyn;personne physique;2025-04-01;actif;Ouidah;Menuisier;Atelier de menuiserie;220000
+L1-MAX-018;9100000000031;ASSOGBA Chimène;personne physique;2025-04-01;actif;Bohicon;Mécanicien;Garage automobile;200000
+L1-MAX-019;9100000000032;BOKO Honorat;personne physique;2025-04-01;actif;Cotonou;Transporteur;Transport de marchandises;400000
+L1-MAX-020;9100000000033;HOUNSA Edwige;personne physique;2025-04-01;actif;Ouidah;Enseignant;Enseignement privé;180000
+L1-MAX-021;9100000000034;DJIDONOU Victoire;personne physique;2025-04-01;actif;Abomey-Calavi;Transporteur;Transport de marchandises;400000
+L1-MAX-022;9100000000035;GNANSOUNOU Prudence;personne physique;2025-04-01;actif;Lokossa;Menuisier;Atelier de menuiserie;220000
+L1-MAX-023;9100000000036;DAGBA Edwige;personne physique;2025-04-01;actif;Abomey-Calavi;Couturière;Atelier de couture;150000
+L1-MAX-024;9100000000037;KOUDJO Wilfried;personne physique;2025-04-01;actif;Porto-Novo;Menuisier;Atelier de menuiserie;220000
+L1-MAX-025;9100000000038;ASSOGBA Edwige;personne physique;2025-04-01;actif;Ouidah;Enseignant;Enseignement privé;180000
+L1-MAX-026;9100000000039;MIGNANWANDE Bienvenu;personne physique;2025-04-01;actif;Parakou;Menuisier;Atelier de menuiserie;220000
+L1-MAX-027;9100000000040;GANDONOU Thierry;personne physique;2025-04-01;actif;Lokossa;Couturière;Atelier de couture;150000
+L1-MAX-028;9100000000041;MIGNANWANDE Ulrich;personne physique;2025-04-01;actif;Lokossa;Mécanicien;Garage automobile;200000
+L1-MAX-029;9100000000042;HOUNGBEDJI Ulrich;personne physique;2025-04-01;actif;Parakou;Commerçante;Vente de pagnes;350000
+L1-MAX-030;9100000000043;ZOUNON Ulrich;personne physique;2025-04-01;actif;Cotonou;Menuisier;Atelier de menuiserie;220000
+L1-MAX-031;9100000000044;ASSOGBA Thierry;personne physique;2025-04-01;actif;Cotonou;Vendeuse de vivriers;Marché Dantokpa;120000
+L1-MAX-032;9100000000045;TOFFA Léontine;personne physique;2025-04-01;actif;Ouidah;Enseignant;Enseignement privé;180000
+L1-MAX-033;9100000000046;ZOUNON Bienvenu;personne physique;2025-04-01;actif;Ouidah;Couturière;Atelier de couture;150000
+L1-MAX-034;9100000000047;KOUTON Thierry;personne physique;2025-04-01;actif;Lokossa;Restauratrice;Maquis et restauration;260000
+L1-MAX-035;9100000000048;ZOUNON Gisèle;personne physique;2025-04-01;actif;Lokossa;Menuisier;Atelier de menuiserie;220000
+L1-MAX-036;9100000000049;ZOUNON Mathias;personne physique;2025-04-01;actif;Parakou;Couturière;Atelier de couture;150000
+L1-MAX-037;9100000000050;MIGNANWANDE Gisèle;personne physique;2025-04-01;actif;Cotonou;Transporteur;Transport de marchandises;400000
+L1-MAX-038;9100000000051;AGBOTON Wilfried;personne physique;2025-04-01;actif;Bohicon;Couturière;Atelier de couture;150000
+L1-MAX-039;9100000000052;LALEYE Gisèle;personne physique;2025-04-01;actif;Ouidah;Menuisier;Atelier de menuiserie;220000
+L1-MAX-040;9100000000053;HOUESSOU Ines;personne physique;2025-04-01;actif;Porto-Novo;Couturière;Atelier de couture;150000
+L1-MAX-041;9100000000054;TOSSOU Sabine;personne physique;2025-04-01;actif;Porto-Novo;Transporteur;Transport de marchandises;400000
+L1-MAX-042;9100000000055;TOSSOU Léontine;personne physique;2025-04-01;actif;Abomey-Calavi;Transporteur;Transport de marchandises;400000
+L1-MAX-043;9100000000056;DAGBA Gisèle;personne physique;2025-04-01;actif;Porto-Novo;Vendeuse de vivriers;Marché Dantokpa;120000
+L1-MAX-044;9100000000057;SOSSA Aurore;personne physique;2025-04-01;actif;Cotonou;Transporteur;Transport de marchandises;400000
+L1-MAX-045;9100000000058;DJIDONOU Edwige;personne physique;2025-04-01;actif;Bohicon;Couturière;Atelier de couture;150000
+L1-MAX-046;9100000000059;HOUNSA Thierry;personne physique;2025-04-01;actif;Bohicon;Menuisier;Atelier de menuiserie;220000
+L1-MAX-047;9100000000060;AHOUANSOU Edwige;personne physique;2025-04-01;actif;Bohicon;Mécanicien;Garage automobile;200000
+L1-MAX-048;9100000000061;ALLAGBE Rodolphe;personne physique;2025-04-01;actif;Parakou;Restauratrice;Maquis et restauration;260000
+L1-MAX-049;9100000000062;NOUDEHOU Kévin;personne physique;2025-04-01;actif;Porto-Novo;Commerçante;Vente de pagnes;350000
+L1-MAX-050;9100000000063;SOSSA Sabine;personne physique;2025-04-01;actif;Bohicon;Restauratrice;Maquis et restauration;260000
+L1-MAX-051;9100000000064;VODOUNON Ulrich;personne physique;2025-04-01;actif;Bohicon;Vendeuse de vivriers;Marché Dantokpa;120000
+L1-MAX-052;9100000000065;AGBOTON Kévin;personne physique;2025-04-01;actif;Lokossa;Menuisier;Atelier de menuiserie;220000
+L1-MAX-053;9100000000066;KIKI Ulrich;personne physique;2025-04-01;actif;Lokossa;Mécanicien;Garage automobile;200000
+L1-MAX-054;9100000000067;VODOUNON Odilon;personne physique;2025-04-01;actif;Lokossa;Enseignant;Enseignement privé;180000
+L1-MAX-055;9100000000068;TOFFA Jocelyn;personne physique;2025-04-01;actif;Bohicon;Commerçante;Vente de pagnes;350000
+L1-MAX-056;9100000000069;VODOUNON Honorat;personne physique;2025-04-01;actif;Lokossa;Vendeuse de vivriers;Marché Dantokpa;120000
+L1-MAX-057;9100000000070;TOSSOU Thierry;personne physique;2025-04-01;actif;Abomey-Calavi;Couturière;Atelier de couture;150000
+L1-MAX-058;9100000000071;AKPLOGAN Thierry;personne physique;2025-04-01;actif;Lokossa;Couturière;Atelier de couture;150000
+L1-MAX-059;9100000000072;AKPLOGAN Ines;personne physique;2025-04-01;actif;Abomey-Calavi;Restauratrice;Maquis et restauration;260000
+L1-MAX-060;9100000000073;KIKI Edwige;personne physique;2025-04-01;actif;Bohicon;Enseignant;Enseignement privé;180000

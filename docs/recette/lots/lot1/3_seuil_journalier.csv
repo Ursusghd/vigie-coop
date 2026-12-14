@@ -1,0 +1,2 @@
+reference;source_account_number;destination_account_number;amount;currency;occurred_at;status;operation_type;channel;city;counterparty_country
+L1-SJ-00001;L1-SEUIL-01;L1-SEUIL-01;12000000;XOF;2026-12-12 10:30:00;posted;depot;guichet;Cotonou;

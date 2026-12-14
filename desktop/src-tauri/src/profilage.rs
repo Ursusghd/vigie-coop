@@ -1223,6 +1223,44 @@ impl ProfilageState {
     /// ce module et le module de règles indépendants l'un de l'autre :
     /// c'est la commande Tauri (lib.rs) qui relie les deux, jamais un accès
     /// direct entre bases.
+    /// Opérations et titulaires des dossiers dont l'identifiant commence par
+    /// `prefixe` (dossiers d'import), pour la détection de réseaux de comptes.
+    /// Opération : (compte, horodatage, type, montant, contrepartie) ;
+    /// titulaire : (compte, nom complet, identité consolidée).
+    #[allow(clippy::type_complexity)]
+    pub fn operations_pour_reseaux(
+        &self,
+        prefixe: &str,
+    ) -> Result<(Vec<(String, String, String, f64, Option<String>)>, Vec<(String, String, Option<String>)>), String> {
+        let connection = self.connection.lock().map_err(lock_error)?;
+        let motif = format!("{prefixe}%");
+        let mut statement = connection
+            .prepare(
+                "SELECT c.compte_numero, t.horodatage, t.type_operation, t.montant, t.compte_contrepartie
+                   FROM profil_operations_actives t
+                   JOIN profil_clients c ON c.id = t.client_id
+                  WHERE c.id LIKE ?1 AND c.compte_numero IS NOT NULL",
+            )
+            .map_err(db_error)?;
+        let operations = statement
+            .query_map([&motif], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?)))
+            .map_err(db_error)?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(db_error)?;
+        let mut statement = connection
+            .prepare(
+                "SELECT compte_numero, trim(nom || ' ' || COALESCE(prenoms, '')), identite_consolidee
+                   FROM profil_clients WHERE id LIKE ?1 AND compte_numero IS NOT NULL",
+            )
+            .map_err(db_error)?;
+        let titulaires = statement
+            .query_map([&motif], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
+            .map_err(db_error)?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(db_error)?;
+        Ok((operations, titulaires))
+    }
+
     pub fn toutes_transactions(&self) -> Result<Vec<TransactionExport>, String> {
         let connection = self.connection.lock().map_err(lock_error)?;
         let sql = "SELECT t.client_id, c.nom, c.prenoms, t.horodatage, t.montant
