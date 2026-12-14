@@ -772,7 +772,7 @@ pub struct IdentityState {
 impl IdentityState {
     /// `donnees_demo` : amorce les identités fictives (005_identity_matching_seed.sql)
     /// dans une base vide. La liste ONU embarquée et les sources de listes,
-    /// elles, sont toujours chargées. Voir `crate::demo_mode::donnees_demo_actives`.
+    /// elles, sont toujours chargées. L'application ne charge pas les identités fictives.
     pub fn open(path: &Path, donnees_demo: bool) -> Result<Self, String> {
         let mut connection = crate::base::ouvrir(path).map_err(db_error)?;
         initialize(&connection, donnees_demo)?;
@@ -2842,7 +2842,7 @@ mod tests_import_onu {
         assert!(chercher("ZINSOUVI", "Mahoutondji").is_empty());
     }
 
-    /// Installation de production (VIGIE_DONNEES_DEMO=0) : aucune identité,
+    /// Installation sans jeux fictifs : aucune identité,
     /// Coopec ni inscription fictive, mais la liste ONU embarquée et sa
     /// source sont bien chargées par le même chemin que l'application.
     #[test]

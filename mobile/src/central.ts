@@ -55,7 +55,7 @@ async function appel(chemin: string, options: { methode?: string; corps?: unknow
   const config = configCentrale();
   if (!config) throw new ErreurCentrale("Connexion indisponible. Contactez l'administrateur.", "config");
 
-  const signaler = suivi("central");
+  const signaler = suivi();
   const controleur = new AbortController();
   const delai = setTimeout(() => controleur.abort(), DELAI_MS);
   try {
@@ -232,7 +232,6 @@ export async function validerSecondFacteur(c: ConnexionEnCours, code: string): P
   const session = ouvrirSession({
     nom: profil.nom,
     role: profil.role,
-    mode: "central",
     agence: profil.agence,
     identifiant: profil.identifiant,
     email: c.email,
@@ -258,24 +257,6 @@ export async function validerSecondFacteur(c: ConnexionEnCours, code: string): P
   return session;
 }
 
-/** Connexion sans réseau : mot de passe vérifié sur le téléphone. La session
- * reprend toute seule avec le serveur au retour du réseau (jeton de
- * renouvellement gardé). */
-export async function connexionHorsLigne(identifiant: string, motDePasse: string): Promise<Session> {
-  const id = await verifierHorsLigne(identifiant, motDePasse);
-  return ouvrirSession({
-    nom: id.profil.nom,
-    role: id.profil.role as Role,
-    mode: "central",
-    agence: id.profil.agence,
-    identifiant: id.identifiant,
-    email: id.email,
-    jeton: "",
-    rafraichissement: id.rafraichissement,
-    expire: 0,
-  });
-}
-
 /** Ré-authentification : le mot de passe est revérifié par le serveur, pas
  * comparé sur le téléphone. Lève ErreurCentrale si le serveur est injoignable. */
 export async function verifierMotDePasseCentral(session: Session, motDePasse: string): Promise<boolean> {
@@ -293,7 +274,7 @@ export async function verifierMotDePasseCentral(session: Session, motDePasse: st
 /** Jeton valide de la session en cours, renouvelé s'il arrive à expiration. */
 async function jetonCourant(forcer = false): Promise<string> {
   const session = sessionActive();
-  if (!session || session.mode !== "central" || (!session.jeton && !session.rafraichissement)) {
+  if (!session || (!session.jeton && !session.rafraichissement)) {
     throw new ErreurCentrale("Session terminée. Reconnectez-vous.", "session");
   }
   if (!forcer && session.jeton && (session.expire ?? 0) - Date.now() > 60_000) return session.jeton;
@@ -360,7 +341,7 @@ export const appelerFonction = (fonction: string, parametres: Record<string, unk
 /** Déconnexion volontaire : libère la place de ce téléphone dans la base. */
 export function fermerSessionCentrale() {
   const session = sessionActive();
-  if (!session || session.mode !== "central" || !session.jeton) return;
+  if (!session || !session.jeton) return;
   void appel("/rest/v1/rpc/vigie_fermer_session", {
     methode: "POST",
     jeton: session.jeton,
@@ -370,7 +351,7 @@ export function fermerSessionCentrale() {
 
 export function tracerActe(type: string, objet: string, detail = "") {
   const session = sessionActive();
-  if (!session || session.mode !== "central" || !session.jeton) return;
+  if (!session || !session.jeton) return;
   const parametres = { p_identifiant: session.identifiant, p_type: type, p_objet: objet, p_detail: detail, p_origine: "telephone" };
   void appel("/rest/v1/rpc/vigie_tracer", { methode: "POST", jeton: session.jeton, corps: parametres }).catch((e) => {
     // Sans réseau, l'acte attend sur le téléphone (attente.ts).

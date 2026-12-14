@@ -556,7 +556,7 @@ pub struct PpeState {
 impl PpeState {
     /// `donnees_demo` : rejoue les clients fictifs de 007_ppe_seed.sql. Le
     /// référentiel des fonctions PPE est toujours chargé. Voir
-    /// `crate::demo_mode::donnees_demo_actives`.
+    /// L'application désactive toujours ce chargement.
     pub fn open(path: &Path, donnees_demo: bool) -> Result<Self, String> {
         let connection = crate::base::ouvrir(path).map_err(db_error)?;
         initialize(&connection, donnees_demo)?;
@@ -1248,7 +1248,7 @@ mod tests {
         assert!(!clients_demo.contains("fonction_ppe_reference"));
     }
 
-    /// Installation de production (VIGIE_DONNEES_DEMO=0) : le référentiel des
+    /// Installation sans jeux fictifs : le référentiel des
     /// fonctions PPE est chargé, aucun client fictif n'est inséré.
     #[test]
     fn sans_demo_la_base_ppe_ne_garde_que_le_referentiel_des_fonctions() {

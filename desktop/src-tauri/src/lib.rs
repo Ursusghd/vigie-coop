@@ -7,7 +7,6 @@ mod connecteur;
 mod declaration_soupcon;
 mod base;
 mod cache_central;
-mod demo_mode;
 mod depot;
 mod fiche_analyse;
 mod identity;
@@ -1669,39 +1668,8 @@ fn abandonner_connexion_centrale(central: State<'_, CentralState>) {
 }
 
 #[tauri::command]
-fn donnees_demo_actives() -> bool {
-    demo_mode::donnees_demo_actives()
-}
-
-#[tauri::command]
 fn comptes_existent(auth: State<'_, AuthState>) -> Result<bool, String> {
     auth.comptes_existent()
-}
-
-/// Mode de fonctionnement lu une fois au démarrage : sert à l'écran pour
-/// signaler la démonstration et masquer les exemples écrits dans le code
-/// quand les données de démonstration sont coupées.
-pub struct ModeApplication {
-    pub donnees_demo: bool,
-}
-
-#[derive(serde::Serialize)]
-#[serde(rename_all = "camelCase")]
-struct EtatApplication {
-    version: &'static str,
-    donnees_demo: bool,
-    construction_production: bool,
-    bases_chiffrees: bool,
-}
-
-#[tauri::command]
-fn etat_application(mode: State<'_, ModeApplication>) -> EtatApplication {
-    EtatApplication {
-        version: env!("CARGO_PKG_VERSION"),
-        donnees_demo: mode.donnees_demo,
-        construction_production: demo_mode::CONSTRUCTION_PRODUCTION,
-        bases_chiffrees: base::chiffrement_actif(),
-    }
 }
 
 #[tauri::command(rename_all = "camelCase")]
@@ -1852,12 +1820,8 @@ pub fn run() {
                 .app_data_dir()
                 .map_err(|error| format!("Répertoire de données indisponible : {error}"))?;
             std::fs::create_dir_all(&app_data_dir)?;
-            // Lue une seule fois : VIGIE_DONNEES_DEMO=0 démarre une
-            // installation de production sans aucune donnée fictive (README §16).
-            let donnees_demo = demo_mode::donnees_demo_actives();
-            if !donnees_demo {
-                eprintln!("Données de démonstration désactivées (VIGIE_DONNEES_DEMO)");
-            }
+            // Les données fictives ne sont plus amorcées dans les installations.
+            let donnees_demo = false;
             // Clé des bases chiffrées (construction « chiffrement ») : lue
             // ou créée avant la première ouverture de base.
             base::preparer_cle(&app_data_dir)
@@ -1865,7 +1829,6 @@ pub fn run() {
             let auth_state = AuthState::open(&app_data_dir.join("vigie-coop-auth.sqlite"), donnees_demo)
                 .map_err(|error| format!("Initialisation des comptes impossible : {error}"))?;
             app.manage(auth_state);
-            app.manage(ModeApplication { donnees_demo });
             // Copie locale de la base centrale : le poste continue sans réseau.
             let cache_central = cache_central::CacheCentral::open(&app_data_dir.join("vigie-coop-central-cache.sqlite"))
                 .map_err(|error| format!("Copie locale de la base centrale impossible : {error}"))?;
@@ -2000,9 +1963,7 @@ pub fn run() {
             session_courante,
             verrouiller_session,
             deverrouiller_session,
-            donnees_demo_actives,
             comptes_existent,
-            etat_application,
             etat_hors_ligne,
             etat_api,
             etat_depot,

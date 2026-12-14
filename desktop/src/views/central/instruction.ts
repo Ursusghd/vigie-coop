@@ -88,8 +88,7 @@ export function preparerInstruction(a: AlerteCentrale, c: FicheClient) {
   };
   oublierInstruction();
   // Les écrans partagés consultent la première entrée correspondante.
-  // Ne jamais écraser une fiche de démonstration ni conserver une fiche
-  // centrale en mémoire après changement de session.
+  // Ne pas conserver une fiche centrale en mémoire après changement de session.
   alertes.unshift(alerte);
   clients.unshift(client);
   restaurer = () => {

@@ -16,7 +16,7 @@ import { FAMILLES, familleDe, pastilleFamille } from "../../familles";
 // File d'alertes de la base centrale : la même que sur les téléphones.
 
 const RANG = { critique: 0, elevee: 1, moderee: 2 };
-const SOURCE = { base: "Système central", moteur: "Moteur de détection", demo: "Démonstration" };
+const SOURCE = { base: "Système central", moteur: "Moteur de détection" };
 
 function trier(alertes: AlerteCentrale[]): AlerteCentrale[] {
   return [...alertes].sort(
@@ -37,7 +37,7 @@ function ligne(a: AlerteCentrale): string {
         <p>${e(a.motifs[0])}</p>
         <div class="queue-row__meta">
           <span>${e(a.reference)}</span>
-          <span>${SOURCE[a.source]}</span>
+          <span>${SOURCE[a.source as "base" | "moteur"] ?? "Moteur de détection"}</span>
           <span>${a.prise_en_charge_nom ? `Prise en charge par ${e(a.prise_en_charge_nom)}` : "Non prise en charge"}</span>
           <span>${a.lue_par_nom ? `Lue par ${e(a.lue_par_nom)}` : "Non lue"}</span>
         </div>
@@ -225,7 +225,7 @@ export function renderAlerteCentrale(container: HTMLElement) {
     const a = alerte;
     const prises = new Set(a.vigie_actions.map((x) => x.code));
     racine.innerHTML = `
-      ${entete(`${a.reference} · ${a.categorie}`, a.client, `Reçue le ${instant(a.recue_le)} · ${SOURCE[a.source]}`,
+      ${entete(`${a.reference} · ${a.categorie}`, a.client, `Reçue le ${instant(a.recue_le)} · ${SOURCE[a.source as "base" | "moteur"] ?? "Moteur de détection"}`,
         `${severityBadge(a.gravite)} <button class="btn" id="retour">← File des alertes</button> <button class="btn btn--primary" id="fiche" ${client ? "" : "disabled"}>Fiche d'analyse</button>`)}
       ${bandeau(info, erreur)}
       ${surface("Pourquoi cette alerte", `

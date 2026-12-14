@@ -345,10 +345,10 @@ fn jeton_appairage(chemin: &Path) -> Result<String, String> {
 }
 
 /// `true` si `VIGIE_API_RESEAU` vaut "1", "true" ou "oui" (casse et espaces
-/// ignorés, comme `VIGIE_DONNEES_DEMO`). Absente ou toute autre valeur :
+/// ignorés). Absente ou toute autre valeur :
 /// boucle locale seulement.
 pub(crate) fn exposition_reseau_demandee(valeur: Option<&str>) -> bool {
-    crate::demo_mode::est_affirmatif(valeur)
+    valeur.is_some_and(|valeur| matches!(valeur.trim().to_lowercase().as_str(), "1" | "true" | "oui"))
 }
 
 /// Adresse d'écoute : 127.0.0.1 par défaut (joignable depuis ce poste

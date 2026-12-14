@@ -32,7 +32,7 @@ export async function renderRapports(container: HTMLElement) {
       ...liens.filter(l => l.decision).map(l => [l.decideLe, l.nomCompletA + " / " + l.nomCompletB, "identité", l.decision, l.decidePar]),
     ].sort((a,b) => (b[0] ?? "").localeCompare(a[0] ?? ""));
     racine.innerHTML = entete("Conformité · poste local", "Rapport d’activité",
-      `Situation au ${instant.toLocaleString("fr-FR")}. Toutes périodes, données de démonstration incluses si chargées. Export sans noms.`,
+      `Situation au ${instant.toLocaleString("fr-FR")}. Toutes périodes disponibles. Export sans noms.`,
       '<button class="btn" id="exporter">Exporter les indicateurs CSV</button>')
       + surface("Indicateurs du poste", `<table class="table"><thead><tr><th>Indicateur</th><th>Nombre</th></tr></thead>
         <tbody>${mesures.map(([nom, n]) => `<tr><td>${e(nom)}</td><td>${n}</td></tr>`).join("")}</tbody></table>`, true)

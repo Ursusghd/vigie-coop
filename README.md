@@ -36,7 +36,7 @@ sections plus anciennes là où elles divergent. Le §3 (API), le §13
 | **Intégration au core banking** | Import de fichiers à l'écran (choix des colonnes), **dossier de dépôt** surveillé (le core banking y dépose ses exports, importés tout seuls) et **connecteur direct** : deux requêtes SQL dans `connecteur.json` lisent la base du core banking (SQLite, ou ODBC pour SQL Server, Oracle, MySQL, PostgreSQL), à intervalle régulier, sans doublon. | `docs/IMPORT_CORE_BANKING.md` (fin), `desktop/src-tauri/src/depot.rs`, `connecteur.rs` |
 | **Plusieurs réseaux** | Chaque client, alerte et dossier de la base centrale est rattaché à un réseau ; un agent ne voit et ne modifie que le sien (règles d'accès restrictives, déclencheurs, fonctions filtrées). Réglages par réseau (seuils, délais). | `central/reseaux.sql` |
 | **Conformité métier** | Explication chiffrée de chaque alerte, IQR nul, saisonnalité, comptes dormants réactivés, conjoint PPE, annulation d'un rapprochement, personnes morales et bénéficiaires effectifs, recherche PPE tolérante aux fautes d'orthographe. | `RECETTE_A4_A5.md`, `central/personnes-morales.sql`, `central/ppe-listes.sql` |
-| **Mode démonstration retiré** | Plus de comptes, de données ni d'écrans fictifs : le poste et le téléphone démarrent vides et se connectent à la base centrale ; les anciens comptes de démo sont supprimés au démarrage. Les essais se font avec les jeux de `docs/recette/donnees/`. | `desktop/src-tauri/src/demo_mode.rs`, `docs/recette/PLAN_DE_TEST.md` |
+| **Connexion de test centralisée** | Le téléphone n'accepte que les comptes individuels de la base centrale. Le poste ne réamorce aucun compte ni jeu fictif au démarrage. Les essais utilisent les jeux de `docs/recette/donnees/`. | `mobile/src/main.ts`, `desktop/src-tauri/src/lib.rs`, `docs/recette/PLAN_DE_TEST.md` |
 
 **Base centrale** : scripts à jouer dans l'ordre de
 [`central/README.md`](central/README.md) (`schema` → `liaison` → `ppe` →
@@ -133,9 +133,8 @@ jamais** : c'est à vous de la lancer.
    incrémentaux (quelques secondes à une minute). Laisser ce terminal
    ouvert : le fermer arrête l'application.
 
-4. Se connecter avec un compte de démonstration. Les identifiants et mots
-   de passe sont dans [`desktop/IDENTIFIANTS_DEMO.md`](desktop/IDENTIFIANTS_DEMO.md)
-   (un compte front officer, un compte agent de conformité).
+4. Se connecter avec un compte agent créé sur la base de test ou avec le
+   premier compte administrateur local créé au lancement.
 
 5. *(Optionnel)* Lancer le mobile, dans un **second** terminal :
 
@@ -574,11 +573,10 @@ Service Worker et l'installation en PWA fonctionnent réellement, voir §10.
 
 ### Comptes individuels sur une base centrale (test)
 
-Par défaut, le mobile démarre en mode démonstration : un seul compte d'agent
-de conformité, mot de passe `demo`, données locales. Relié à la base centrale
-de test (`central/README.md`), il demande un identifiant et un mot de passe
-propres à chaque personne, vérifiés par le serveur, et ouvre les écrans du
-rôle du compte :
+Le mobile se connecte uniquement avec l'identifiant et le mot de passe du
+compte agent de la base centrale de test (`central/README.md`). Le serveur
+vérifie aussi le code à six chiffres demandé pour le second facteur. Le rôle
+du compte détermine les écrans ouverts :
 
 - **front officer** : dossiers membres à compléter puis à transmettre à la
   conformité (`mobile/src/dossiers.ts`) ; aucune alerte ne lui est visible ;
@@ -586,11 +584,11 @@ rôle du compte :
   dispositions attribuées à leur auteur, validation ou renvoi des dossiers
   transmis.
 
-La liaison (`mobile/src/central.ts`) n'utilise que l'adresse du projet et sa
-clé publique, saisies sur le téléphone (« Réglages de la base centrale ») ou
-fournies à la construction (`mobile/.env.example`). Les droits de chaque rôle
-sont imposés par la base (`central/schema.sql`), et chaque acte est inscrit
-dans un journal en ajout seul avec son auteur, son rôle et son agence.
+La configuration de connexion est intégrée à la construction du téléphone
+(`mobile/.env.example`) ; elle ne se saisit pas dans l'application. Les droits
+de chaque rôle sont imposés par la base (`central/schema.sql`), et chaque acte
+est inscrit dans un journal en ajout seul avec son auteur, son rôle et son
+agence.
 
 Le **desktop** accepte les mêmes comptes (`desktop/src-tauri/src/central.rs`) :
 mot de passe puis code à 6 chiffres vérifiés par la base centrale, rôle et
@@ -1262,7 +1260,7 @@ quel poste, avec `cargo test -- --ignored genere_un_exemplaire`.
 Côté frontend, `npx tsc --noEmit` (depuis `desktop/` ou `mobile/`) vérifie
 la cohérence des types TypeScript.
 
-## 16. Données d'entrée et jeu de démonstration
+## 16. Données d'entrée et jeux de recette
 
 **Import core banking** (`network.rs`, écran `/imports`) : fichier Excel
 (`.xlsx`/`.xls`) ou CSV, un import pour les comptes, un pour les
@@ -1288,65 +1286,12 @@ Aucun téléchargement automatique n'est fait par l'application, qui reste
 utilisable sans réseau ; la fraîcheur affichée à l'agent signale un
 instantané périmé.
 
-**Listes PPE et jeu de démonstration** : les clients PPE de
-`007_ppe_seed.sql` (seconde partie du fichier, la première étant le
-référentiel légal des fonctions PPE) et deux entrées de
-`005_identity_matching_seed.sql` sont **fictifs**, et leur source le dit explicitement (« Jeu de démonstration Vigie
-Coop (fictif) »). Ils servent à rejouer un cas de correspondance sur des noms
-béninois, qui ne figurent évidemment pas sur la liste de l'ONU. Aucune liste
-PPE nationale réelle n'est intégrée à ce stade. Les listes GAFI de
-`profilage.rs` portent leur date du 19 juin 2026 et ne se rafraîchissent pas
-automatiquement non plus.
-
-**Désactiver les données de démonstration** : par défaut, les bases réseau,
-identité (et PPE, qui partage son fichier) et profilage s'amorcent avec un
-jeu fictif lorsqu'elles sont vides, et les clients PPE fictifs sont même
-réinsérés à chaque démarrage. Supprimer un `.sqlite` ne suffit donc pas : la
-démo revient au lancement suivant. Une installation de production se démarre
-avec la variable d'environnement `VIGIE_DONNEES_DEMO` à `0` (`false` et
-`non` sont aussi acceptés ; absente ou toute autre valeur, la démo reste
-active). Elle est lue à chaque démarrage (`src/demo_mode.rs`) : elle doit
-donc rester définie de façon permanente, pas seulement au premier lancement.
-
-1. Fermer l'application.
-2. Définir la variable de façon permanente pour l'utilisateur qui lance
-   l'application :
-   - Windows (PowerShell), puis fermer la session ou rouvrir l'explorateur
-     pour que les nouveaux processus en héritent :
-     ```powershell
-     [Environment]::SetEnvironmentVariable("VIGIE_DONNEES_DEMO", "0", "User")
-     ```
-   - Linux : ajouter `export VIGIE_DONNEES_DEMO=0` au profil de session
-     (`~/.profile`), ou préfixer la commande de lancement
-     (`VIGIE_DONNEES_DEMO=0 <exécutable>`) ; en
-     développement, `VIGIE_DONNEES_DEMO=0 npm run tauri dev`.
-3. Supprimer les bases déjà amorcées (la variable n'efface rien : elle
-   empêche seulement l'amorçage) :
-   - Windows (PowerShell) :
-     ```powershell
-     Remove-Item "$env:APPDATA\com.cif.vigiecoop\vigie-coop-network.sqlite",
-                 "$env:APPDATA\com.cif.vigiecoop\vigie-coop-identity.sqlite",
-                 "$env:APPDATA\com.cif.vigiecoop\vigie-coop-profilage.sqlite"
-     ```
-   - Linux :
-     ```bash
-     rm ~/.local/share/com.cif.vigiecoop/vigie-coop-{network,identity,profilage}.sqlite
-     ```
-   `vigie-coop-regles.sqlite` ne contient aucune donnée de démonstration et
-   peut être conservé (il contient les règles locales déjà saisies).
-4. Relancer l'application ; la console affiche « Données de démonstration
-   désactivées (VIGIE_DONNEES_DEMO) ». Sur un poste vierge, créer le premier administrateur (12 caractères minimum), puis un agent de conformité dans Comptes. Se reconnecter avec cet agent et importer les données
-   via les écrans dédiés.
-
-Ce qui reste chargé sans démonstration, car c'est du référentiel : la liste
-récapitulative de l'ONU embarquée et son entrée dans l'état des sources, le
-référentiel des fonctions PPE (`fonction_ppe_reference`, onze fonctions,
-première partie de `007_ppe_seed.sql`), et les cinq catégories de
-rattachement du profilage (`profil_categories`), dont les valeurs de
-référence, issues du jeu de démonstration, sont à recalibrer sur l'activité
-réelle. Rien d'autre : ni Coopec, ni client, ni compte, ni transaction, ni
-inscription fictive. Rappel du §2 : aucune donnée personnelle réelle ne doit
-être chargée dans un contexte de démonstration ou de test partagé.
+**Données de recette** : les fichiers de `docs/recette/donnees/` sont des jeux
+fictifs réservés aux essais. Le poste et le téléphone ne créent plus de
+comptes, alertes ou clients fictifs au démarrage. Les utilisateurs du mobile
+se connectent avec leur compte central. Les anciennes installations peuvent
+conserver dans leurs bases locales des données déjà créées par une version
+précédente ; elles ne sont pas supprimées automatiquement.
 
 ## 17. Périmètre géographique
 

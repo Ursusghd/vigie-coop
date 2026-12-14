@@ -49,8 +49,7 @@ const EXPIRATION_INACTIVITE: Duration = Duration::from_secs(30 * 60);
 const LONGUEUR_MIN_MOT_DE_PASSE: usize = 12;
 
 /// Comptes de démonstration, créés uniquement si les données de démo sont
-/// actives (`VIGIE_DONNEES_DEMO`, README §16). Mot de passe documenté dans
-/// `desktop/IDENTIFIANTS_DEMO.md`.
+/// activées par l'application. Réservé aux tests unitaires.
 const COMPTES_DEMO: [(&str, &str, Role); 3] = [
     ("front.dantokpa", "AHOUANSOU Rachidatou", Role::Front),
     ("conformite.dantokpa", "KOSSOU A.", Role::Conformite),

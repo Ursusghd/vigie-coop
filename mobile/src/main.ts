@@ -4,7 +4,7 @@ import "./styles/app.css";
 import { installerProtections } from "./protections";
 import { ecrireSecret, lireSecret, ouvrirCoffre } from "./coffre";
 import { CLE_COPIES, CLE_IDENTITES, copieServie, libelleCopie } from "./horsligne";
-import { CLE_SESSION, ouvrirSession, sessionActive, seConnecterDemo, seDeconnecter, verifierCode, type Session } from "./auth";
+import { CLE_SESSION, ouvrirSession, sessionActive, seDeconnecter, type Session } from "./auth";
 import {
   alertes,
   ACTIONS,
@@ -19,7 +19,6 @@ import { ecranDeclaration } from "./declaration";
 import { brancherBoutonRetour, estNatif } from "./natif";
 import {
   arreterSynchronisationContinue,
-  demarrerSynchronisationContinue,
   CLE_JETON_POSTE,
 } from "./network-api";
 import {
@@ -27,9 +26,7 @@ import {
   chargerAlertes,
   chargerClient,
   compterDossiersTransmis,
-  configCentrale,
   connexionCentrale,
-  connexionHorsLigne,
   ErreurCentrale,
   chargerReseau,
   ouvrirAlerteCentrale,
@@ -59,17 +56,8 @@ function badgeGravite(g: Alerte["gravite"]): string {
 
 const SAISIE_SECRETE = 'type="password" autocomplete="current-password" autocapitalize="none" autocorrect="off" spellcheck="false"';
 
-// --- Écran de connexion ------------------------------------------------------
-//
-// Deux portes :
-//   - la base centrale, quand elle est configurée : chacun entre avec son
-//     identifiant et son mot de passe, vérifiés par le serveur, et arrive sur
-//     les écrans de son rôle (front officer ou agent de conformité) ;
-//   - le mode démonstration, hors base centrale : compte unique d'agent de
-//     conformité, mot de passe « demo », données locales au téléphone.
-// La ré-authentification reste exigée plus loin, avant l'ouverture d'une
-// alerte et pour toute disposition à effet réel : c'est elle qui protège
-// l'écran exposé, pas cet écran d'accueil.
+// --- Connexion au compte agent -----------------------------------------------
+// Les accès sont vérifiés par la base centrale.
 
 function quitter() {
   arreterSynchronisationContinue();
@@ -131,7 +119,7 @@ window.addEventListener("vigie:session-remplacee", () => {
  * l'application est au premier plan : une connexion ailleurs se voit aussitôt,
  * pas seulement à la prochaine action. */
 function verifierSessionMaintenant() {
-  if (decompteEnCours || document.hidden || sessionActive()?.mode !== "central") return;
+  if (decompteEnCours || document.hidden || !sessionActive()) return;
   void verifierSession().catch(() => undefined);
 }
 window.setInterval(verifierSessionMaintenant, 5000);
@@ -139,15 +127,13 @@ document.addEventListener("visibilitychange", verifierSessionMaintenant);
 
 /** Premier écran d'une session, selon le rôle. */
 function accueil(session: Session) {
-  if (session.mode === "central") {
-    demarrerEnvoiAutomatique((b) => {
-      const textes = [
-        b.envoyes ? `Réseau revenu : ${b.envoyes} enregistrement${b.envoyes > 1 ? "s" : ""} fait${b.envoyes > 1 ? "s" : ""} hors ligne ${b.envoyes > 1 ? "sont partis" : "est parti"}.` : "",
-        ...b.refus.map((r) => `Refusé par la base : ${r}`),
-      ].filter(Boolean);
-      alerteBreve(textes.join(" "));
-    });
-  }
+  demarrerEnvoiAutomatique((b) => {
+    const textes = [
+      b.envoyes ? `Réseau revenu : ${b.envoyes} enregistrement${b.envoyes > 1 ? "s" : ""} ${b.envoyes > 1 ? "sont partis" : "est parti"}.` : "",
+      ...b.refus.map((r) => `Refusé : ${r}`),
+    ].filter(Boolean);
+    alerteBreve(textes.join(" "));
+  });
   if (session.avertissement) {
     const texte = session.avertissement;
     ouvrirSession({ ...session, avertissement: undefined });
@@ -171,41 +157,22 @@ function accueil(session: Session) {
   }
 }
 
-// Mode démonstration retiré : la connexion se fait toujours par la base
-// centrale (une session de démonstration encore ouverte est fermée).
-function demoPermise(): boolean {
-  return false;
-}
-
-function ecranConnexion(message = "", mode: "central" | "demo" = demoPermise() ? "demo" : "central") {
+function ecranConnexion(message = "") {
   nouvelEcran();
-  if (mode === "demo" && !demoPermise()) mode = "central";
-  const central = mode === "central";
   app.innerHTML = `
     <form class="centre" id="form">
       <img src="/icone.svg" alt="" class="logo" />
       <h1 style="text-align:center;font-size:19px;margin-bottom:4px;">VIGIE-Coop</h1>
       <p style="text-align:center;font-size:13px;color:var(--gray-500);margin-bottom:22px;">
-        ${central ? "Compte agent · accès sécurisé" : "Mode démonstration · données locales"}
+        Compte agent · accès sécurisé
       </p>
       ${message ? `<div class="erreur">${echapper(message)}</div>` : ""}
-      ${
-        central
-          ? `<label class="champ" for="identifiant">Identifiant</label>
-             <input class="saisie" id="identifiant" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" />`
-          : ""
-      }
+      <label class="champ" for="identifiant">Identifiant</label>
+      <input class="saisie" id="identifiant" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" />
       <label class="champ" for="mdp">Mot de passe</label>
       <input class="saisie" id="mdp" ${SAISIE_SECRETE} />
       <div class="erreur" id="err" hidden></div>
       <button class="btn btn--primaire" type="submit" id="entrer">Continuer</button>
-      ${
-        central
-          ? ""
-          : configCentrale()
-            ? `<button class="lien" type="button" id="vers-central">Se connecter</button>`
-            : ""
-      }
     </form>
   `;
 
@@ -214,18 +181,9 @@ function ecranConnexion(message = "", mode: "central" | "demo" = demoPermise() ?
     erreur.textContent = texte;
     erreur.hidden = false;
   };
-  app.querySelector("#vers-demo")?.addEventListener("click", () => ecranConnexion("", "demo"));
-  app.querySelector("#vers-central")?.addEventListener("click", () => ecranConnexion("", "central"));
   app.querySelector<HTMLFormElement>("#form")!.addEventListener("submit", (e) => {
     e.preventDefault();
     const mdp = (app.querySelector("#mdp") as HTMLInputElement).value;
-
-    if (!central) {
-      if (!demoPermise()) return ecranConnexion("", "central");
-      if (verifierCode(mdp)) accueil(seConnecterDemo());
-      else afficherErreur("Mot de passe incorrect.");
-      return;
-    }
 
     const identifiant = (app.querySelector("#identifiant") as HTMLInputElement).value;
     if (!identifiant.trim() || !mdp) {
@@ -244,19 +202,7 @@ function ecranConnexion(message = "", mode: "central" | "demo" = demoPermise() ?
         }
         afficherErreur("Identifiant ou mot de passe incorrect.");
       })
-      .catch(async (e: unknown) => {
-        // Sans réseau : le mot de passe est vérifié sur le téléphone, si la
-        // dernière connexion avec code y date de moins de 7 jours.
-        if (e instanceof ErreurCentrale && e.nature === "reseau") {
-          try {
-            const session = await connexionHorsLigne(identifiant, mdp);
-            tracerActe("connexion", "session", "sans réseau, mot de passe vérifié sur le téléphone");
-            accueil(session);
-          } catch (h) {
-            afficherErreur(h instanceof Error ? h.message : "Connexion impossible sans réseau.");
-          }
-          return;
-        }
+      .catch((e: unknown) => {
         afficherErreur(e instanceof ErreurCentrale ? e.message : "Connexion impossible.");
       })
       .finally(() => {
@@ -340,11 +286,9 @@ function ecranSecondFacteur(enCours: ConnexionEnCours) {
   });
 }
 
-/** Ré-authentification. Mode démonstration : code local. Base centrale : le
- * mot de passe de la personne, revérifié par le serveur. */
+/** Ré-authentification par le mot de passe du compte agent. */
 async function confirmerIdentite(session: Session, saisie: string): Promise<boolean> {
-  if (session.mode === "central") return verifierMotDePasseCentral(session, saisie);
-  return verifierCode(saisie);
+  return verifierMotDePasseCentral(session, saisie);
 }
 
 function texteErreur(e: unknown): string {
@@ -364,11 +308,8 @@ function texteErreur(e: unknown): string {
 // Aucun nom de client n'apparaît ici : c'est l'écran consulté d'un coup d'oeil,
 // au guichet ou dans la rue, donc celui qui reste exposé aux regards.
 
-type StatutSync = "inconnu" | "direct" | "local";
-
 function ecranFile(session: Session) {
-  if (session.mode === "central") ecranFileCentrale(session);
-  else ecranFileLocale(session);
+  ecranFileCentrale(session);
 }
 
 interface OptionsFile {
@@ -383,7 +324,6 @@ interface OptionsFile {
 let familleChoisie: Famille | "toutes" = "toutes";
 
 function dessinerFile(session: Session, options: OptionsFile) {
-  const central = session.mode === "central";
   const enAttente = alertes.filter((a) => !a.priseEnChargePar);
 
   app.innerHTML = `
@@ -391,7 +331,7 @@ function dessinerFile(session: Session, options: OptionsFile) {
       <div class="barre">
         <div>
           <div class="barre__titre">Alertes</div>
-          <div class="barre__sous">${echapper(session.nom)}${central ? ` · conformité · ${echapper(session.agence)}` : ""}</div>
+          <div class="barre__sous">${echapper(session.nom)} · ${echapper(session.agence)}</div>
         </div>
         <div style="display:flex; gap:6px;">
           <button class="barre__retour" id="quitter" aria-label="Se déconnecter">Quitter</button>
@@ -401,17 +341,13 @@ function dessinerFile(session: Session, options: OptionsFile) {
         <div class="compteur">${enAttente.length} en attente sur ${alertes.length}</div>
         <div class="compteur" style="margin-top:-6px;">${echapper(options.statut)}</div>
         ${options.erreur ? `<div class="erreur">${echapper(options.erreur)}</div>` : ""}
-        ${
-          central
-            ? `<button class="carte" id="dossiers">
+        <button class="carte" id="dossiers">
                  <div class="carte__haut">
                    <span class="carte__titre">Dossiers membres à valider</span>
                    <span class="etat etat--transmis">${options.dossiersTransmis ?? "…"}</span>
                  </div>
                  <div class="carte__bas"><span>Transmis par les front officers</span></div>
-               </button>`
-            : ""
-        }
+               </button>
         <div class="familles" id="familles" role="group" aria-label="Familles d'alertes"></div>
         <div id="liste"></div>
       </div>
@@ -476,41 +412,6 @@ function dessinerFile(session: Session, options: OptionsFile) {
   });
 }
 
-// Mode démonstration : alertes locales, complétées par les correspondances de
-// sanctions du poste de conformité quand il est joignable.
-function ecranFileLocale(session: Session) {
-  nouvelEcran();
-  const libelle = (s: StatutSync) =>
-    s === "direct"
-      ? "Données en direct (poste de conformité)"
-      : s === "local"
-        ? "Données locales (poste non joignable)"
-        : "Données locales";
-
-  dessinerFile(session, { statut: libelle("inconnu") });
-
-  // Synchronisation continue tant que cette file reste affichée : un agent
-  // qui garde l'écran ouvert doit voir apparaître une nouvelle alerte sans
-  // avoir à quitter et revenir. Le statut (direct/local) est affiché à
-  // l'écran, jamais deviné silencieusement.
-  //
-  // La file n'est redessinée que si quelque chose a changé (statut, nombre
-  // d'alertes), et ce redessin ne relance PAS la synchronisation : sinon
-  // chaque résultat redessine, chaque redessin relance une tentative, et
-  // sans poste configuré (réponse immédiate) l'application se fige dans une
-  // boucle sans fin dès la connexion.
-  let statut: StatutSync = "inconnu";
-  let nombre = alertes.length;
-  demarrerSynchronisationContinue((enDirect) => {
-    if (!sessionActive()) return;
-    const nouveau: StatutSync = enDirect ? "direct" : "local";
-    if (nouveau === statut && alertes.length === nombre) return;
-    statut = nouveau;
-    nombre = alertes.length;
-    dessinerFile(session, { statut: libelle(nouveau) });
-  });
-}
-
 // Base centrale : la file est celle du serveur, commune à tous les agents de
 // conformité. Elle se réactualise seule pour montrer ce que font les autres
 // (lecture, prise en charge, dispositions).
@@ -539,8 +440,7 @@ function ecranFileCentrale(session: Session) {
     }
   };
 
-  // Les alertes locales de démonstration n'ont rien à faire dans une session
-  // sur la base centrale.
+  // La file mobile n'affiche que les alertes retournées par le compte connecté.
   alertes.splice(0, alertes.length);
   dessinerFile(session, { statut: "Chargement…" });
   void actualiser();
@@ -550,7 +450,6 @@ function ecranFileCentrale(session: Session) {
 // --- Ré-authentification avant ouverture -------------------------------------
 
 function demanderAcces(session: Session, alerteId: string) {
-  const central = session.mode === "central";
   const voile = document.createElement("div");
   voile.className = "voile";
   voile.innerHTML = `
@@ -559,7 +458,7 @@ function demanderAcces(session: Session, alerteId: string) {
       <p class="feuille__texte">
         Le détail d'une alerte nomme un client. Confirmez avant affichage.
       </p>
-      <label class="champ" for="code">${central ? "Votre mot de passe" : "Code"}</label>
+      <label class="champ" for="code">Votre mot de passe</label>
       <input class="saisie" id="code" ${SAISIE_SECRETE} />
       <div class="erreur" id="e" hidden></div>
       <div class="feuille__boutons">
@@ -582,7 +481,7 @@ function demanderAcces(session: Session, alerteId: string) {
     void (async () => {
       try {
         if (!(await confirmerIdentite(session, champ.value))) {
-          erreur.textContent = central ? "Mot de passe incorrect." : "Code incorrect.";
+          erreur.textContent = "Mot de passe incorrect.";
           erreur.hidden = false;
           champ.select();
           return;
@@ -597,16 +496,11 @@ function demanderAcces(session: Session, alerteId: string) {
           ecranFile(session);
           return;
         }
-        if (central) {
-          const dejaLue = alerte.luePar !== null;
-          alerte.luePar = (await ouvrirAlerteCentrale(alerteId)).luePar;
-          messageLecture = dejaLue
-            ? "Consultation portée au journal."
-            : `Lecture enregistrée à ${heureCourante()} et portée au journal.`;
-        } else if (!alerte.luePar) {
-          alerte.luePar = `${session.nom} à ${heureCourante()}`;
-          messageLecture = `Lecture enregistrée à ${heureCourante()} et portée au journal.`;
-        }
+        const dejaLue = alerte.luePar !== null;
+        alerte.luePar = (await ouvrirAlerteCentrale(alerteId)).luePar;
+        messageLecture = dejaLue
+          ? "Consultation portée au journal."
+          : `Lecture enregistrée à ${heureCourante()} et portée au journal.`;
         arreterSynchronisationContinue();
         voile.remove();
         ecranAlerte(session, alerteId, messageLecture);
@@ -678,7 +572,7 @@ function ecranAlerte(session: Session, alerteId: string, messageLecture = "") {
           <div class="fondement" style="margin-top:12px;">${echapper(alerte.fondement)}</div>
         </div>
 
-        ${session.mode === "central" && porteSurUnReseau(alerte.fondement) ? `<div id="reseau-central"><div class="bloc">Chargement du réseau de comptes…</div></div>` : ""}
+        ${porteSurUnReseau(alerte.fondement) ? `<div id="reseau-central"><div class="bloc">Chargement du réseau de comptes…</div></div>` : ""}
 
         ${
           alerte.actionsPrises.length > 0
@@ -694,7 +588,7 @@ function ecranAlerte(session: Session, alerteId: string, messageLecture = "") {
             : ""
         }
 
-        ${session.mode === "central" && alerte.clientId ? `<div id="client-central"><div class="bloc">Chargement de la fiche client…</div></div>` : ""}
+        ${alerte.clientId ? `<div id="client-central"><div class="bloc">Chargement de la fiche client…</div></div>` : ""}
 
         <div class="bloc">
           <div class="bloc__titre">Instruction du dossier</div>
@@ -768,7 +662,7 @@ function ecranAlerte(session: Session, alerteId: string, messageLecture = "") {
       });
   }
 
-  if (session.mode === "central" && alerte.clientId) {
+  if (alerte.clientId) {
     chargerClient(alerte.clientId)
       .then((c) => blocsClient(c))
       .catch((err: unknown) => `<div class="erreur">${echapper(texteErreur(err))}</div>`)
@@ -806,7 +700,6 @@ const MOTIFS_COURANTS = [
 ];
 
 function confirmerAction(session: Session, alerte: Alerte, action: Action) {
-  const central = session.mode === "central";
   const voile = document.createElement("div");
   voile.className = "voile";
   voile.innerHTML = `
@@ -824,7 +717,7 @@ function confirmerAction(session: Session, alerte: Alerte, action: Action) {
 
       ${
         action.effetReel
-          ? `<label class="champ" for="code">${central ? "Confirmez avec votre mot de passe" : "Confirmez votre identité"}</label>
+          ? `<label class="champ" for="code">Confirmez avec votre mot de passe</label>
              <input class="saisie" id="code" ${SAISIE_SECRETE} />`
           : ""
       }
@@ -852,7 +745,7 @@ function confirmerAction(session: Session, alerte: Alerte, action: Action) {
         if (action.effetReel) {
           const code = voile.querySelector<HTMLInputElement>("#code")!;
           if (!(await confirmerIdentite(session, code.value))) {
-            erreur.textContent = central ? "Mot de passe incorrect." : "Code incorrect.";
+            erreur.textContent = "Mot de passe incorrect.";
             erreur.hidden = false;
             code.select();
             return;
@@ -861,15 +754,11 @@ function confirmerAction(session: Session, alerte: Alerte, action: Action) {
 
         const motif = voile.querySelector<HTMLSelectElement>("#motif")!.value;
         let horodatage = heureCourante();
-        if (central) {
-          // Le serveur vérifie le rôle, refuse une disposition déjà prise par
-          // un autre agent, et l'inscrit au journal avec son auteur.
-          const prise = await agirCentrale(alerte.id, action, motif);
-          alerte.actionsPrises.push(prise);
-          horodatage = prise.horodatage;
-        } else {
-          alerte.actionsPrises.push({ code: action.code, libelle: action.libelle, horodatage, motif });
-        }
+        // Le serveur vérifie le rôle, refuse une disposition déjà prise par
+        // un autre agent, et l'inscrit au journal avec son auteur.
+        const prise = await agirCentrale(alerte.id, action, motif);
+        alerte.actionsPrises.push(prise);
+        horodatage = prise.horodatage;
         if (action.code === "prendre_en_charge") alerte.priseEnChargePar = session.nom;
 
         voile.remove();
@@ -906,12 +795,8 @@ function ecranConfirmation(
           <div class="recu__texte">${echapper(alerte.client)}</div>
           <div class="recu__texte">${echapper(motif)}</div>
           <div class="recu__trace">
-            ${session.mode === "central" ? echapper(horodatage) : `${echapper(horodatage)} · ${echapper(session.nom)}`}<br>
-            ${
-              session.mode === "central"
-                ? "Inscrite au journal commun"
-                : "Mention « prise depuis mobile » portée au journal du dossier"
-            }
+            ${echapper(horodatage)}<br>
+            Inscrite au journal commun
             ${action.fondement ? `<br>${action.fondement}` : ""}
           </div>
         </div>
@@ -977,10 +862,7 @@ void ouvrirCoffre([CLE_JETON_POSTE, CLE_ATTENTE, CLE_COPIES, CLE_IDENTITES], [CL
   // dans un navigateur).
   utiliserStockage({ getItem: (cle) => lireSecret(cle) || null, setItem: (cle, valeur) => ecrireSecret(cle, valeur) });
   const session = sessionActive();
-  if (session && session.mode === "demo" && !demoPermise()) {
-    seDeconnecter();
-    ecranConnexion();
-  } else if (session) accueil(session);
+  if (session) accueil(session);
   else ecranConnexion();
 });
 
