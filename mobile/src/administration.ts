@@ -86,7 +86,9 @@ function feuille(nav: NavigationAdmin, acte: Acte, compte: CompteCentral | null,
     champs = `${saisie("f-identifiant", "Identifiant (ex. : prenom.nom)")}${saisie("f-nom", "Nom affiché")}
       <label class="champ" for="f-role">Rôle</label>
       <select class="saisie" id="f-role"><option value="front">Front officer</option><option value="conformite">Agent de conformité</option><option value="superadmin">Superadmin</option></select>
-      ${saisie("f-agence", "Agence")}${saisie("f-nouveau", "Mot de passe provisoire (10 caractères au moins)")}`;
+      <label class="champ" for="f-agence">Agence (un agent ne traite que les dossiers de son agence)</label>
+      <select class="saisie" id="f-agence"><option value="">Chargement des agences…</option></select>
+      ${saisie("f-nouveau", "Mot de passe provisoire (10 caractères au moins)")}`;
   } else if (acte === "mot_de_passe") {
     champs = saisie("f-nouveau", "Nouveau mot de passe (10 caractères au moins)");
   } else if (acte !== "double_auth") {
@@ -110,6 +112,18 @@ function feuille(nav: NavigationAdmin, acte: Acte, compte: CompteCentral | null,
       </div>
     </form>`;
   document.body.appendChild(voile);
+  // Agences de la table `branches` (base centrale, vigie_sa_agences).
+  const listeAgences = voile.querySelector<HTMLSelectElement>("#f-agence");
+  if (listeAgences) {
+    void administrerCompte("vigie_sa_agences", {})
+      .then((agences) => {
+        listeAgences.innerHTML = `<option value="">Choisir l'agence…</option>` +
+          ((agences as string[]) ?? []).map((a) => `<option value="${echapper(a)}">${echapper(a)}</option>`).join("");
+      })
+      .catch(() => {
+        listeAgences.innerHTML = `<option value="">Liste des agences indisponible</option>`;
+      });
+  }
   const val = (id: string) => voile.querySelector<HTMLInputElement>(`#${id}`)?.value.trim() ?? "";
   voile.querySelector("#annuler")!.addEventListener("click", () => voile.remove());
   voile.querySelector<HTMLFormElement>("#f")!.addEventListener("submit", (ev) => {
@@ -124,6 +138,9 @@ function feuille(nav: NavigationAdmin, acte: Acte, compte: CompteCentral | null,
           throw new ErreurCentrale("Votre mot de passe est incorrect.", "refus");
         }
         const id = compte?.identifiant ?? "";
+        if (acte === "creer" && !val("f-agence") && val("f-role") !== "superadmin") {
+          throw new ErreurCentrale("Choisissez l'agence du compte.", "refus");
+        }
         if (acte === "supprimer" && val("f-confirmation").toLowerCase() !== id) {
           throw new ErreurCentrale("L'identifiant tapé ne correspond pas.", "refus");
         }

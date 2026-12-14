@@ -1270,7 +1270,7 @@ async fn central_administrer(
     let acteur = auth.exiger_superadmin()?;
     exiger_session_centrale(&auth)?;
     let reponse = central.administrer(&fonction, parametres.clone()).await?;
-    if fonction != "vigie_sa_comptes" {
+    if fonction != "vigie_sa_comptes" && fonction != "vigie_sa_agences" {
         let objet = parametres.get("p_identifiant").and_then(|v| v.as_str()).unwrap_or("comptes");
         let motif = parametres.get("p_motif").and_then(|v| v.as_str()).unwrap_or_default();
         journal.tracer(&acteur, &fonction, &format!("base centrale:{objet}"), motif)?;

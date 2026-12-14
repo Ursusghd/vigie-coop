@@ -16,7 +16,7 @@ résultats en fin de document. Compter environ 2 h 30 à deux personnes.
 |---|---|---|
 | 0.1 | GitHub → onglet **Actions** → branche `integration/finale` : CI, Installateur Windows, Paquet Linux, APK Android | Les quatre en vert. Sinon, s'arrêter et transmettre le journal de l'étape rouge. |
 | 0.2 | Télécharger l'artefact **VIGIE-Coop-installateur-windows** et **l'APK** | Un `.exe` et un `.apk` |
-| 0.3 | Supabase (projet de **test**) → SQL Editor : jouer dans l'ordre `schema`, `liaison`, `ppe`, `administration`, `ppe-listes`, `conflits`, `personnes-morales`, `reseaux` (toujours en dernier), puis `donnees-enrichies` et `donnees-demo` | Chaque script se termine sans erreur |
+| 0.3 | Supabase (projet de **test**) → SQL Editor : jouer dans l'ordre `schema`, `liaison`, `ppe`, `administration`, `ppe-listes`, `conflits`, `personnes-morales`, `reseaux`, `agences` (ces deux derniers toujours à la fin), puis `donnees-enrichies` et `donnees-demo` | Chaque script se termine sans erreur |
 | 0.4 | Jouer `docs/recette/donnees/dossiers_recette.sql` | 8 dossiers `DM-RC-01` à `DM-RC-08` « à compléter » |
 | 0.5 | Créer (superadmin) 4 comptes de test : `front.test`, `conformite.test`, `superadmin.test`, `conformite.reseau2` | Comptes visibles dans **Comptes** |
 | 0.6 | Préparer les fichiers de `docs/recette/donnees/` sur le poste de test | `comptes_recette.csv`, `transactions_recette.csv`, `transactions_annulation.csv`, `depot_api.json` |
@@ -244,6 +244,17 @@ curl.exe -H "x-vigie-token: faux" http://127.0.0.1:4737/api/v1/alertes
 | 12.1 | SQL : `update public.vigie_profils set reseau = 'Réseau B', coopec = 'Coopec B' where identifiant = 'conformite.reseau2';` | 1 ligne |
 | 12.2 | Se connecter en `conformite.reseau2` (poste ou téléphone) | **Aucune** alerte, aucun dossier, aucun client du réseau de démonstration |
 | 12.3 | Avec `conformite.test` | Tout reste visible |
+
+## 12 bis. Agences
+
+| # | Action | Résultat attendu |
+|---|---|---|
+| 12b.1 | Superadmin → Comptes → Nouveau compte | Le champ Agence est une **liste** (agences de la table `branches`) ; sans agence choisie, création refusée |
+| 12b.2 | Créer `front.bohicon` et `conformite.bohicon` (agence Bohicon), garder `front.test` / `conformite.test` (agence Dantokpa) | Comptes créés avec leur agence |
+| 12b.3 | `front.bohicon` : liste des dossiers | Seulement les dossiers de l'agence Bohicon |
+| 12b.4 | `conformite.bohicon` : Validation | Seulement les dossiers transmis de Bohicon ; ceux de Dantokpa n'apparaissent pas |
+| 12b.5 | `conformite.bohicon` : Alertes, Profilage, PPE | Toutes les alertes du réseau restent visibles |
+| 12b.6 | Superadmin → bouton **Agence** sur `conformite.bohicon` → Dantokpa | Il voit désormais les dossiers de Dantokpa et plus ceux de Bohicon ; changement inscrit au journal |
 
 ## 13. Superadmin et poste
 

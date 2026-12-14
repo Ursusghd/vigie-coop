@@ -410,6 +410,10 @@ const administrer = <T>(fonction: string, parametres: Record<string, unknown> = 
   invoke<T>("central_administrer", { fonction, parametres });
 
 export const lireComptes = () => administrer<CompteCentral[]>("vigie_sa_comptes");
+/** Agences de la table bancaire `branches` (liste du formulaire de compte). */
+export const lireAgences = () => administrer<string[]>("vigie_sa_agences");
+export const changerAgence = (identifiant: string, agence: string) =>
+  administrer<void>("vigie_sa_changer_agence", { p_identifiant: identifiant, p_agence: agence });
 export const creerCompte = (identifiant: string, nom: string, role: string, agence: string, motDePasse: string) =>
   administrer<void>("vigie_sa_creer_compte", { p_identifiant: identifiant, p_nom: nom, p_role: role, p_agence: agence, p_mot_de_passe: motDePasse });
 export const suspendreCompte = (identifiant: string, motif: string, jusqu: string | null) =>

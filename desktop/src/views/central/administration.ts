@@ -1,7 +1,7 @@
 import { exigerInternet } from "../../mode";
 import { invoke } from "@tauri-apps/api/core";
 import {
-  confirmerIdentite, creerCompte, exporterRapportActivite, lireComptes, lireRapportActivite, nouveauMotDePasse,
+  changerAgence, confirmerIdentite, creerCompte, exporterRapportActivite, lireAgences, lireComptes, lireRapportActivite, nouveauMotDePasse,
   reactiverCompte, reinitialiserDoubleAuth, supprimerCompte, suspendreCompte,
   type CompteCentral, type RapportActiviteCentral,
 } from "../../central-api";
@@ -21,10 +21,11 @@ const ROLES: Record<CompteCentral["role"], string> = { front: "Front officer", c
 const STATUTS: Record<CompteCentral["statut"], string> = { actif: "Actif", suspendu: "Suspendu", supprime: "Supprimé" };
 const APPAREILS = { poste: "poste", telephone: "téléphone" };
 
-type Action = "creer" | "suspendre" | "reactiver" | "supprimer" | "mot_de_passe" | "double_auth";
+type Action = "creer" | "agence" | "suspendre" | "reactiver" | "supprimer" | "mot_de_passe" | "double_auth";
 
 const TITRES: Record<Action, string> = {
   creer: "Nouveau compte",
+  agence: "Changer d'agence",
   suspendre: "Suspendre le compte",
   reactiver: "Réactiver le compte",
   supprimer: "Supprimer le compte",
@@ -33,7 +34,8 @@ const TITRES: Record<Action, string> = {
 };
 
 const EXPLICATIONS: Record<Action, string> = {
-  creer: "La personne se connectera avec cet identifiant et ce mot de passe, puis enregistrera son code à 6 chiffres (QR code) à sa première connexion. Remettez-lui le mot de passe en main propre.",
+  creer: "Choisissez l'agence du compte : un agent de conformité ne traitera que les dossiers des front officers de cette agence. La personne se connectera avec cet identifiant et ce mot de passe, puis enregistrera son code à 6 chiffres (QR code) à sa première connexion. Remettez-lui le mot de passe en main propre.",
+  agence: "Un agent ne traite que les dossiers de son agence : à changer lors d'une mutation. Les alertes restent visibles par toute la conformité.",
   suspendre: "La personne est déconnectée tout de suite, sur le poste comme sur le téléphone, et ne peut plus se connecter jusqu'à ce que vous réactiviez le compte. Rien n'est effacé. Exemple : le temps d'une enquête interne.",
   reactiver: "La personne pourra de nouveau se connecter, avec son mot de passe et son code habituels.",
   supprimer: "Définitif : la personne ne pourra plus jamais se connecter avec ce compte. Son nom reste dans le journal et sur les dispositions qu'elle a prises (conservation obligatoire). L'identifiant ne pourra pas être réutilisé.",
@@ -46,6 +48,7 @@ const EXPLICATIONS: Record<Action, string> = {
 export function renderComptes(container: HTMLElement) {
   const racine = nouvelleRacine(container);
   let comptes: CompteCentral[] | null = null;
+  let agences: string[] = [];
   let filtre: "tous" | CompteCentral["statut"] = "tous";
   let action: { type: Action; compte: CompteCentral | null } | null = null;
   let info = "";
@@ -54,6 +57,7 @@ export function renderComptes(container: HTMLElement) {
   const charger = async () => {
     try {
       comptes = await lireComptes();
+      agences = await lireAgences().catch(() => agences);
       erreur = "";
     } catch (x) {
       erreur = texteErreur(x);
@@ -70,6 +74,7 @@ export function renderComptes(container: HTMLElement) {
         ? ""
         : [
             c.statut === "actif" ? bouton("suspendre", "Suspendre") : bouton("reactiver", "Réactiver"),
+            bouton("agence", "Agence"),
             bouton("mot_de_passe", "Mot de passe"),
             bouton("double_auth", "Code 6 chiffres"),
             bouton("supprimer", "Supprimer", true),
@@ -93,6 +98,10 @@ export function renderComptes(container: HTMLElement) {
   function formulaire(): string {
     if (!action) return "";
     const { type, compte } = action;
+    // Agences de la table `branches` (base centrale, vigie_sa_agences).
+    const choixAgence = (actuelle: string | null) => `<label class="decision-field">Agence<select class="select-control" id="f-agence">
+          <option value="">Choisir l'agence…</option>
+          ${agences.map((a) => `<option value="${e(a)}" ${a === actuelle ? "selected" : ""}>${e(a)}</option>`).join("")}</select></label>`;
     const champTexte = (id: string, libelle: string, attributs = "") =>
       `<label class="decision-field">${libelle}<input class="login__input" id="${id}" ${attributs} /></label>`;
     let champs = "";
@@ -102,8 +111,10 @@ export function renderComptes(container: HTMLElement) {
         ${champTexte("f-nom", "Nom affiché (ex. : HOUNKPÈ Rose)")}
         <label class="decision-field">Rôle<select class="select-control" id="f-role">
           <option value="front">Front officer</option><option value="conformite">Agent de conformité</option><option value="superadmin">Superadmin</option></select></label>
-        ${champTexte("f-agence", "Agence")}
+        ${choixAgence(null)}
         ${champTexte("f-mdp-nouveau", "Mot de passe provisoire (10 caractères au moins)", 'type="text" autocomplete="off"')}`;
+    } else if (type === "agence") {
+      champs = choixAgence(compte?.agence ?? null);
     } else if (type === "mot_de_passe") {
       champs = champTexte("f-mdp-nouveau", "Nouveau mot de passe (10 caractères au moins)", 'type="text" autocomplete="off"');
     } else if (type !== "double_auth") {
@@ -128,7 +139,12 @@ export function renderComptes(container: HTMLElement) {
     if (!(await confirmerIdentite(val("f-mdp")))) throw new Error("Votre mot de passe est incorrect.");
     const id = compte?.identifiant ?? "";
     switch (type) {
+      case "agence":
+        if (!val("f-agence")) throw new Error("Choisissez l'agence.");
+        await changerAgence(id, val("f-agence"));
+        return `${compte!.nom} est maintenant rattaché(e) à l'agence ${val("f-agence")}.`;
       case "creer":
+        if (!val("f-agence") && val("f-role") !== "superadmin") throw new Error("Choisissez l'agence du compte.");
         await creerCompte(val("f-identifiant"), val("f-nom"), val("f-role"), val("f-agence"), val("f-mdp-nouveau"));
         return `Compte « ${val("f-identifiant").toLowerCase()} » créé. Remettez le mot de passe en main propre.`;
       case "suspendre":

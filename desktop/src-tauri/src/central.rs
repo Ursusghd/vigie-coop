@@ -180,6 +180,8 @@ const FONCTIONS: &[&str] = &[
 const FONCTIONS_ADMIN: &[&str] = &[
     "vigie_sa_comptes",
     "vigie_sa_creer_compte",
+    "vigie_sa_agences",
+    "vigie_sa_changer_agence",
     "vigie_sa_suspendre",
     "vigie_sa_reactiver",
     "vigie_sa_supprimer",
