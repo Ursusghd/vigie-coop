@@ -420,6 +420,10 @@ function afficherApplication(session: Session) {
     registerRoute("/front/pieces", renderPiecesCentrales);
     registerRoute("/comptes", renderComptes);
     registerRoute("/rapport-activite", renderRapportActivite);
+    // Instruction d'une alerte centrale : fiche d'analyse et déclaration
+    // CENTIF, préparées depuis le dossier (views/central/instruction.ts).
+    registerRoute("/fiche-analyse", renderFicheAnalyse);
+    registerRoute("/declaration-centif", renderDeclarationSoupcon);
   }
 
   // Flèche de retour : les écrans visités depuis la connexion, pour revenir
