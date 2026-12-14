@@ -325,9 +325,23 @@ async fn lire_lot(central: &CentralState) -> Result<Lot, String> {
 
 /// Réseau autour d'un compte, recalculé sur les opérations actuelles : le
 /// graphe n'est enregistré nulle part, il se déduit toujours des faits.
-pub async fn reseau(central: &CentralState, compte: &str) -> Result<Option<ReseauDetecte>, String> {
+pub async fn reseau(central: &CentralState, profilage: &ProfilageState, compte: &str) -> Result<Option<ReseauDetecte>, String> {
+    // Compte venu d'un import du core banking : ses opérations sont sur le
+    // poste, pas dans la base centrale ; le graphe est calculé sur elles.
+    if let Some(r) = reseau_importe(profilage, compte)? {
+        return Ok(Some(r));
+    }
     let lot = lire_lot(central).await?;
     Ok(chercher_reseaux(&lot).into_iter().find(|r| r.compte == compte))
+}
+
+/// Réseau autour d'un compte importé, calculé sur les opérations du poste.
+pub fn reseau_importe(profilage: &ProfilageState, compte: &str) -> Result<Option<ReseauDetecte>, String> {
+    let (operations, titulaires) = profilage.operations_pour_reseaux(crate::passerelle_profilage::PREFIXE_IMPORT)?;
+    if !titulaires.iter().any(|(c, _, _)| c == compte) {
+        return Ok(None);
+    }
+    Ok(reseaux_import(&operations, &titulaires).into_iter().find(|r| r.compte == compte))
 }
 
 /// Une seule analyse à la fois : celle lancée par l'agent et celle lancée

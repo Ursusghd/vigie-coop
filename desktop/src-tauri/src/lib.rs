@@ -1507,12 +1507,17 @@ async fn central_reseau(
     central: State<'_, CentralState>,
     etat: State<'_, Mutex<EtatHorsLigne>>,
     cache: State<'_, CacheCentral>,
+    profilage: State<'_, Arc<ProfilageState>>,
     compte: String,
 ) -> Result<serde_json::Value, String> {
     exiger_session_centrale(&auth)?;
     auth.exiger_conformite()?;
+    // Compte importé : graphe calculé sur le poste, même sans réseau.
+    if let Some(reseau) = synchro_centrale::reseau_importe(&profilage, &compte)? {
+        return serde_json::to_value(reseau).map_err(|e| e.to_string());
+    }
     let lecture = async {
-        let reseau = synchro_centrale::reseau(&central, &compte).await?;
+        let reseau = synchro_centrale::reseau(&central, &profilage, &compte).await?;
         serde_json::to_value(reseau).map_err(|e| e.to_string())
     };
     lire_avec_copie(&format!("reseau:{compte}"), &etat, &cache, lecture).await

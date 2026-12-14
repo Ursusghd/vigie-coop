@@ -509,6 +509,10 @@ mod tests {
         let a_deposer = crate::synchro_centrale::regrouper_import(&alertes, &reseaux);
         let depot_mule = a_deposer.iter().find(|a| a.compte == "L1-MULE-01").expect("alerte mule à déposer");
         assert!(depot_mule.categorie.contains("mule"), "{}", depot_mule.categorie);
+        // Graphe affiché par « Instruire » : calculé sur les opérations du poste.
+        let graphe = crate::synchro_centrale::reseau_importe(&profilage, "L1-MULE-01").expect("graphe").expect("réseau");
+        assert!(graphe.noeuds.len() >= 12, "{} noeuds", graphe.noeuds.len());
+        assert!(crate::synchro_centrale::reseau_importe(&profilage, "L1-SEUIL-01").expect("graphe").is_none());
         println!("réseaux : {:?}", reseaux.iter().map(|r| (&r.compte, &r.regles)).collect::<Vec<_>>());
         println!("alertes à déposer : {}", a_deposer.len());
     }
