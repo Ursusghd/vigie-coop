@@ -27,6 +27,9 @@ import {
   chargerClient,
   compterDossiersTransmis,
   connexionCentrale,
+  changerMotDePasse,
+  motDePasseConforme,
+  REGLE_MOT_DE_PASSE,
   connexionHorsLigne,
   ErreurCentrale,
   chargerReseau,
@@ -198,7 +201,7 @@ function ecranConnexion(message = "") {
     connexionCentrale(identifiant, mdp)
       .then((enCours) => {
         if (enCours) {
-          ecranSecondFacteur(enCours);
+          ecranSecondFacteur(enCours, !motDePasseConforme(mdp));
           return;
         }
         afficherErreur("Identifiant ou mot de passe incorrect.");
@@ -237,7 +240,51 @@ function grouper(cle: string): string {
   return cle.replace(/(.{4})/g, "$1 ").trim();
 }
 
-function ecranSecondFacteur(enCours: ConnexionEnCours) {
+// Mot de passe hors des règles : l'agent le remplace avant d'entrer.
+function ecranNouveauMotDePasse(session: Session) {
+  nouvelEcran();
+  app.innerHTML = `
+    <form class="centre" id="form">
+      <img src="/icone.svg" alt="" class="logo" />
+      <h1 style="text-align:center;font-size:19px;margin-bottom:4px;">Nouveau mot de passe</h1>
+      <p class="feuille__texte" style="margin-bottom:12px;">Votre mot de passe ne respecte pas les règles de sécurité. Choisissez-en un nouveau pour continuer.<br />${REGLE_MOT_DE_PASSE}</p>
+      <label class="champ" for="nouveau">Nouveau mot de passe</label>
+      <input class="saisie" id="nouveau" type="password" autocomplete="new-password" />
+      <label class="champ" for="confirmation">Confirmation</label>
+      <input class="saisie" id="confirmation" type="password" autocomplete="new-password" />
+      <div class="erreur" id="err" hidden></div>
+      <button class="btn btn--primaire" type="submit" id="valider">Enregistrer</button>
+    </form>
+  `;
+  const erreur = app.querySelector<HTMLElement>("#err")!;
+  const bouton = app.querySelector<HTMLButtonElement>("#valider")!;
+  const valeur = (id: string) => app.querySelector<HTMLInputElement>("#" + id)!.value;
+  app.querySelector<HTMLFormElement>("#form")!.addEventListener("submit", (e) => {
+    e.preventDefault();
+    erreur.hidden = true;
+    const nouveau = valeur("nouveau");
+    const message = !motDePasseConforme(nouveau) ? REGLE_MOT_DE_PASSE
+      : nouveau !== valeur("confirmation") ? "Les deux mots de passe diffèrent." : "";
+    if (message) {
+      erreur.textContent = message;
+      erreur.hidden = false;
+      return;
+    }
+    bouton.disabled = true;
+    changerMotDePasse(nouveau, session.identifiant ?? "")
+      .then(() => {
+        tracerActe("changement_mot_de_passe", "session", "Mot de passe mis aux règles");
+        accueil(session);
+      })
+      .catch((err: unknown) => {
+        erreur.textContent = err instanceof Error ? err.message : "Le mot de passe n'a pas pu être changé.";
+        erreur.hidden = false;
+        bouton.disabled = false;
+      });
+  });
+}
+
+function ecranSecondFacteur(enCours: ConnexionEnCours, motDePasseFaible = false) {
   nouvelEcran();
   app.innerHTML = `
     <form class="centre" id="form">
@@ -277,7 +324,8 @@ function ecranSecondFacteur(enCours: ConnexionEnCours) {
     validerSecondFacteur(enCours, champ.value)
       .then((session) => {
         if (session) {
-          accueil(session);
+          if (motDePasseFaible) ecranNouveauMotDePasse(session);
+          else accueil(session);
           return;
         }
         erreur.textContent = "Code incorrect ou expiré. Saisissez le code affiché en ce moment.";

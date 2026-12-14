@@ -118,6 +118,23 @@ pub struct SessionView {
     /// la session du même compte sur un autre poste vient d'être fermée).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub avertissement: Option<String>,
+    /// Le mot de passe ne respecte pas les règles : l'agent doit le changer
+    /// avant d'utiliser le poste.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub changer_mot_de_passe: bool,
+}
+
+/// Règles des mots de passe : 8 caractères au moins, une majuscule, une
+/// minuscule, un chiffre et un caractère spécial.
+pub const REGLE_MOT_DE_PASSE: &str =
+    "Le mot de passe doit contenir au moins 8 caractères, dont une majuscule, une minuscule, un chiffre et un caractère spécial.";
+
+pub fn mot_de_passe_conforme(mot_de_passe: &str) -> bool {
+    mot_de_passe.chars().count() >= 8
+        && mot_de_passe.chars().any(|c| c.is_uppercase())
+        && mot_de_passe.chars().any(|c| c.is_lowercase())
+        && mot_de_passe.chars().any(|c| c.is_ascii_digit())
+        && mot_de_passe.chars().any(|c| !c.is_alphanumeric())
 }
 
 /// L'agent authentifié, tel que le voit une commande après [`AuthState::exiger`].
@@ -243,6 +260,14 @@ impl AuthState {
         Ok(vue)
     }
 
+    /// Le mot de passe vient d'être changé : la session est utilisable.
+    pub fn mot_de_passe_change(&self) -> Result<(), String> {
+        if let Some(session) = self.session.lock().map_err(lock_error)?.as_mut() {
+            session.vue.changer_mot_de_passe = false;
+        }
+        Ok(())
+    }
+
     /// Adresse technique de la session si elle vient de la base centrale.
     pub fn email_session_centrale(&self) -> Result<Option<String>, String> {
         let mut garde = self.session.lock().map_err(lock_error)?;
@@ -329,6 +354,9 @@ impl AuthState {
         if session.verrouillee {
             return Err(ERREUR_VERROUILLEE.to_string());
         }
+        if session.vue.changer_mot_de_passe {
+            return Err(REGLE_MOT_DE_PASSE.to_string());
+        }
         if !roles.contains(&session.vue.role) {
             return Err("Action non autorisée pour votre rôle".to_string());
         }
@@ -401,6 +429,9 @@ impl AuthState {
                 "Le mot de passe doit compter au moins {LONGUEUR_MIN_MOT_DE_PASSE} caractères"
             ));
         }
+        if !mot_de_passe_conforme(mot_de_passe) {
+            return Err(REGLE_MOT_DE_PASSE.to_string());
+        }
         {
             let mut garde = self.connection.lock().map_err(lock_error)?;
             let connection = garde.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate).map_err(db_error)?;
@@ -424,6 +455,9 @@ impl AuthState {
         let id = identifiant.trim().to_lowercase();
         if id.is_empty() || nom.trim().is_empty() || secret.trim().chars().count() < LONGUEUR_MIN_MOT_DE_PASSE {
             return Err("Identifiant, nom et mot de passe de 12 caractères minimum requis.".into());
+        }
+        if !mot_de_passe_conforme(secret) {
+            return Err(REGLE_MOT_DE_PASSE.to_string());
         }
         let connexion = self.connection.lock().map_err(lock_error)?;
         inserer_compte(&connexion, &id, nom.trim(), Role::Conformite,
@@ -454,6 +488,7 @@ impl AuthState {
                         agence,
                         centrale: false,
                         avertissement: None,
+                        changer_mot_de_passe: false,
                     },
                     empreinte,
                 ))
@@ -772,18 +807,29 @@ mod tests {
             .creer_premier_compte("agent", "AGENT Test", Rattachement { reseau: "", coopec: "C", agence: "A" }, "un mot de passe long")
             .is_err());
         let session = etat
-            .creer_premier_compte("Agent", "AGENT Test", rattachement_test(), "un mot de passe long")
+            .creer_premier_compte("Agent", "AGENT Test", rattachement_test(), "Un mot de passe long 1")
             .expect("premier compte");
         assert_eq!(session.agence, "Agence test");
         assert_eq!(session.identifiant, "agent");
         assert_eq!(session.role, Role::Superadmin);
         assert!(etat.exiger_conformite().is_err());
         assert!(etat.creer_agent_local("conf", "Agent", "court").is_err());
-        etat.creer_agent_local("conf", "Agent", "mot de passe long").unwrap();
+        assert!(etat.creer_agent_local("conf", "Agent", "mot de passe long").is_err());
+        etat.creer_agent_local("conf", "Agent", "Mot de passe long 2").unwrap();
         assert!(etat.comptes_existent().unwrap());
         assert!(etat
             .creer_premier_compte("autre", "AUTRE", rattachement_test(), "un autre mot de passe")
             .is_err());
+    }
+
+    #[test]
+    fn regles_du_mot_de_passe() {
+        assert!(mot_de_passe_conforme("Vigie#2026"));
+        assert!(!mot_de_passe_conforme("Vig#2026".get(..7).unwrap()));
+        assert!(!mot_de_passe_conforme("vigie#2026"));
+        assert!(!mot_de_passe_conforme("VIGIE#2026"));
+        assert!(!mot_de_passe_conforme("Vigie2026"));
+        assert!(!mot_de_passe_conforme("Vigie#coop"));
     }
 
     fn vue_centrale(role: Role) -> SessionView {
@@ -796,6 +842,7 @@ mod tests {
             agence: "Agence".into(),
             centrale: true,
             avertissement: None,
+            changer_mot_de_passe: false,
         }
     }
 

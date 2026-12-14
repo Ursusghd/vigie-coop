@@ -223,8 +223,13 @@ vigie_dossiers validé ──(déclencheur)──> companies + accounts (nouveau
 
    ```sql
    select public.vigie_admin_creer_compte(
-     'prenom', 'NOM Prénom', 'front', 'Agence Dantokpa', 'un mot de passe long');
+     'prenom', 'NOM Prénom', 'front', 'Agence Dantokpa', 'Provisoire#2026');
    ```
+
+   Mot de passe : 8 caractères au moins, dont une majuscule, une minuscule,
+   un chiffre et un caractère spécial (`vigie__exiger_mot_de_passe`). Un
+   compte créé avant cette règle avec un mot de passe qui ne la respecte pas
+   doit en choisir un nouveau à sa prochaine connexion (poste et téléphone).
 
    Rôles : `front`, `conformite` ou `superadmin`.
 

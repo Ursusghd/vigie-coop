@@ -22,6 +22,7 @@ mod reseaux;
 mod schema_version;
 mod synchro_centrale;
 mod watchlist_onu;
+mod listes_sanctions;
 
 use auth::{AuthState, Rattachement, Role, SessionView};
 use central::{CentralState, ConfigCentrale, EtapeCode};
@@ -200,9 +201,23 @@ fn export_alert_report_pdf(
 ) -> Result<AlertReportExport, String> {
     let acteur = auth.exiger_conformite()?;
     let actor = ReportActor { nom: acteur.nom.clone(), role: acteur.role.code().to_string() };
-    let export = reports::export_alert_report_pdf(&app, &actor, &report)?;
+    let mut export = reports::export_alert_report_pdf(&app, &actor, &report)?;
+    export.path = enregistrer_sous(&app, "Enregistrer le rapport d'alerte", &export.path, &export.file_name);
     journal.tracer(&acteur, "export_rapport_alerte", &format!("alerte:{}", report.alerte_id), &export.file_name)?;
     Ok(export)
+}
+
+/// Le document est d'abord archivé dans le dossier des exports du poste,
+/// puis l'agent choisit où en enregistrer une copie (fenêtre « Enregistrer
+/// sous »). S'il annule, le chemin de l'archive est rendu.
+fn enregistrer_sous(app: &AppHandle, titre: &str, archive: &str, nom: &str) -> String {
+    use tauri_plugin_dialog::DialogExt;
+    let choix = app.dialog().file().set_title(titre).set_file_name(nom)
+        .add_filter("Document PDF", &["pdf"]).blocking_save_file();
+    match choix.and_then(|c| c.into_path().ok()) {
+        Some(chemin) if std::fs::copy(archive, &chemin).is_ok() => chemin.display().to_string(),
+        _ => archive.to_string(),
+    }
 }
 
 #[tauri::command(async, rename_all = "camelCase")]
@@ -214,7 +229,8 @@ fn export_fiche_analyse_pdf(
 ) -> Result<FicheAnalyseExport, String> {
     let acteur = auth.exiger_conformite()?;
     let actor = FicheAnalyseActor { nom: acteur.nom.clone(), role: acteur.role.code().to_string() };
-    let export = fiche_analyse::export_fiche_analyse_pdf(&app, &actor, &fiche)?;
+    let mut export = fiche_analyse::export_fiche_analyse_pdf(&app, &actor, &fiche)?;
+    export.path = enregistrer_sous(&app, "Enregistrer la fiche d'analyse", &export.path, &export.file_name);
     journal.tracer(&acteur, "export_fiche_analyse", &format!("alerte:{}", fiche.alerte_id), &export.file_name)?;
     Ok(export)
 }
@@ -228,7 +244,8 @@ fn export_declaration_soupcon_pdf(
 ) -> Result<DeclarationSoupconExport, String> {
     let acteur = auth.exiger_conformite()?;
     let actor = DeclarationSoupconActor { nom: acteur.nom.clone(), role: acteur.role.code().to_string() };
-    let export = declaration_soupcon::export_declaration_soupcon_pdf(&app, &actor, &declaration)?;
+    let mut export = declaration_soupcon::export_declaration_soupcon_pdf(&app, &actor, &declaration)?;
+    export.path = enregistrer_sous(&app, "Enregistrer la déclaration de soupçon", &export.path, &export.file_name);
     journal.tracer(&acteur, "export_declaration_soupcon", &format!("alerte:{}", declaration.alerte_id), &export.file_name)?;
     Ok(export)
 }
@@ -823,6 +840,9 @@ async fn se_connecter_central(
                     e.empreinte_en_attente = Some((identifiant_norme, empreinte));
                 }
             }
+            if let Ok(mut e) = etat.lock() {
+                e.mot_de_passe_faible = !auth::mot_de_passe_conforme(&mot_de_passe);
+            }
             Ok(ResultatConnexion { etape: Some(etape), session: None })
         }
         Err(erreur) if erreur == central::ERREUR_RESEAU => {
@@ -902,6 +922,7 @@ fn vue_depuis_profil(profil: &serde_json::Value) -> Result<SessionView, String> 
         agence: texte("agence"),
         centrale: true,
         avertissement: None,
+        changer_mot_de_passe: false,
     })
 }
 
@@ -932,6 +953,7 @@ async fn valider_code_central(
         agence: profil.agence,
         centrale: true,
         avertissement: None,
+        changer_mot_de_passe: false,
     };
     // Connexion complète : le poste garde de quoi reconnaître cet agent
     // sans réseau (empreinte, jeton de renouvellement, profil).
@@ -951,8 +973,10 @@ async fn valider_code_central(
             code_valide_le: chrono::Utc::now().to_rfc3339(),
         });
     }
+    let mut vue = vue;
     if let Ok(mut e) = etat.lock() {
         e.hors_ligne = false;
+        vue.changer_mot_de_passe = std::mem::take(&mut e.mot_de_passe_faible);
     }
     let mut session = auth.ouvrir_session_centrale(vue, email)?;
     journal.tracer(&auth.exiger_connecte()?, "connexion", "session", "base centrale, double authentification")?;
@@ -965,6 +989,34 @@ async fn valider_code_central(
     Ok(session)
 }
 
+/// Changement du mot de passe par l'agent lui-même (compte de la base
+/// centrale), imposé quand l'ancien ne respecte pas les règles.
+#[tauri::command]
+async fn central_changer_mot_de_passe(
+    auth: State<'_, AuthState>,
+    central: State<'_, CentralState>,
+    journal: State<'_, JournalState>,
+    cache: State<'_, CacheCentral>,
+    nouveau: String,
+) -> Result<(), String> {
+    if auth.email_session_centrale()?.is_none() {
+        return Err("Session de la base centrale requise.".into());
+    }
+    if !auth::mot_de_passe_conforme(&nouveau) {
+        return Err(auth::REGLE_MOT_DE_PASSE.into());
+    }
+    central.changer_mot_de_passe(&nouveau).await?;
+    auth.mot_de_passe_change()?;
+    let acteur = auth.exiger_connecte()?;
+    // La connexion sans réseau reconnaît désormais le nouveau mot de passe.
+    if let (Ok(Some(mut identite)), Ok(empreinte)) = (cache.identite(&acteur.identifiant), auth::calculer_empreinte(&nouveau)) {
+        identite.empreinte = empreinte;
+        let _ = cache.garder_identite(&identite);
+    }
+    journal.tracer(&acteur, "changement_mot_de_passe", "session", "Mot de passe mis aux règles")?;
+    Ok(())
+}
+
 /// État « sans réseau » du poste, lu par la barre d'état (`etat_hors_ligne`).
 #[derive(Default)]
 pub struct EtatHorsLigne {
@@ -975,6 +1027,9 @@ pub struct EtatHorsLigne {
     pub refuses: usize,
     /// Empreinte du mot de passe entre les deux étapes de connexion.
     pub empreinte_en_attente: Option<(String, String)>,
+    /// Le mot de passe saisi ne respecte pas les règles : à changer dès la
+    /// connexion complète.
+    pub mot_de_passe_faible: bool,
 }
 
 #[derive(serde::Serialize)]
@@ -1380,10 +1435,11 @@ async fn central_synchroniser(
     central: State<'_, CentralState>,
     journal: State<'_, JournalState>,
     profilage: State<'_, Arc<ProfilageState>>,
+    identites: State<'_, Arc<IdentityState>>,
 ) -> Result<synchro_centrale::BilanSynchro, String> {
     exiger_session_centrale(&auth)?;
     let acteur = auth.exiger_conformite()?;
-    let bilan = synchro_centrale::synchroniser(&central, &profilage).await?;
+    let bilan = synchro_centrale::synchroniser(&central, &profilage, &identites).await?;
     journal.tracer(
         &acteur,
         "analyse_base_centrale",
@@ -1642,7 +1698,7 @@ async fn suivre_centrale(app: AppHandle) {
                 let a_relancer = hors_ligne_avant || derniere_analyse.is_none_or(|d| d.elapsed() >= INTERVALLE_ANALYSE_AUTO);
                 if acteur.role == Role::Conformite && a_relancer {
                     let profilage = app.state::<Arc<ProfilageState>>();
-                    if let Some(resultat) = synchro_centrale::synchroniser_si_libre(&central, &profilage).await {
+                    if let Some(resultat) = synchro_centrale::synchroniser_si_libre(&central, &profilage, &app.state::<Arc<IdentityState>>()).await {
                         derniere_analyse = Some(std::time::Instant::now());
                         if let Ok(bilan) = resultat {
                             let texte = format!(
@@ -1760,15 +1816,6 @@ fn creer_agent_local(auth: State<'_, AuthState>, journal: State<'_, JournalState
     let admin = auth.exiger_superadmin()?;
     auth.creer_agent_local(&identifiant, &nom, &secret)?;
     journal.tracer(&admin, "creation_agent_local", &format!("compte:{}", identifiant.trim().to_lowercase()), "conformite")
-}
-
-#[tauri::command]
-fn consulter_aide(auth: State<'_, AuthState>, journal: State<'_, JournalState>, reference: String) -> Result<(), String> {
-    let agent = auth.exiger_conformite()?;
-    if reference.is_empty() || reference.len() > 100 || !reference.chars().all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c)) {
-        return Err("Référence d’alerte invalide".into());
-    }
-    journal.tracer(&agent, "consultation_aide", &format!("alerte:{reference}"), "Aide locale à l’analyse")
 }
 
 /// Remplace le jeton d'appairage de l'API mobile (après la perte d'un
@@ -1956,15 +2003,33 @@ pub fn run() {
             let suivi_onu = Arc::new(std::sync::Mutex::new(String::from("Vérification en cours…")));
             app.manage(SuiviOnu(suivi_onu.clone()));
             let identites_onu = identity_state.clone();
+            // Toutes les listes de sanctions téléchargeables (ONU, OFAC, UE,
+            // Royaume-Uni) : chaque matin à partir de 7 h, ou dès que le poste
+            // retrouve Internet s'il était hors ligne à cette heure-là.
             tauri::async_runtime::spawn(async move {
+                let mut prochain_essai: std::collections::HashMap<&'static str, std::time::Instant> = Default::default();
                 loop {
-                    let bilan = actualiser_onu(identites_onu.clone()).await;
-                    let succes = bilan.is_ok();
-                    if let Ok(mut etat) = suivi_onu.lock() {
-                        *etat = format!("{} UTC · {}", chrono::Utc::now().format("%Y-%m-%d %H:%M"),
-                            bilan.unwrap_or_else(|e| format!("{e}. Version précédente conservée.")));
+                    let mut lignes = Vec::new();
+                    for source in listes_sanctions::SOURCES.iter() {
+                        let due = identites_onu.dernier_telechargement(source.nom).ok().flatten()
+                            .is_none_or(|le| le < derniere_echeance_7h());
+                        let attendre = prochain_essai.get(source.nom).is_some_and(|t| std::time::Instant::now() < *t);
+                        if due && !attendre {
+                            match actualiser_liste(identites_onu.clone(), source).await {
+                                Ok(version) => { prochain_essai.remove(source.nom); lignes.push(format!("{} : {version}", source.nom)); }
+                                Err(e) => {
+                                    prochain_essai.insert(source.nom, std::time::Instant::now() + std::time::Duration::from_secs(900));
+                                    lignes.push(format!("{} : {e}. Version précédente conservée.", source.nom));
+                                }
+                            }
+                        }
                     }
-                    tokio::time::sleep(std::time::Duration::from_secs(if succes {86400} else {3600})).await;
+                    if !lignes.is_empty() {
+                        if let Ok(mut etat) = suivi_onu.lock() {
+                            *etat = format!("{} UTC · {}", chrono::Utc::now().format("%Y-%m-%d %H:%M"), lignes.join(" · "));
+                        }
+                    }
+                    tokio::time::sleep(std::time::Duration::from_secs(300)).await;
                 }
             });
             let api_identity = Arc::clone(&identity_state);
@@ -2063,11 +2128,11 @@ pub fn run() {
             historique_regle_locale,
             evaluer_regles_locales,
             list_regles_locales_alertes,
-            consulter_aide,
             performance_moteur,
             exporter_mesure,
             annuler_fusion,
             etat_poste,
+            central_changer_mot_de_passe,
             creer_agent_local,
         ])
         .run(tauri::generate_context!())
@@ -2103,19 +2168,42 @@ fn exporter_mesure(app: AppHandle, auth: State<'_, AuthState>, journal: State<'_
 
 struct SuiviOnu(Arc<std::sync::Mutex<String>>);
 
-async fn actualiser_onu(identites: Arc<IdentityState>) -> Result<String,String> {
-    let client = reqwest::Client::builder().https_only(true).timeout(std::time::Duration::from_secs(60))
-        .build().map_err(|e| e.to_string())?;
-    let mut reponse = client.get(watchlist_onu::URL_SOURCE_ONU).send().await
-        .and_then(|r| r.error_for_status()).map_err(|_| "Source ONU injoignable")?;
-    let mut bytes = Vec::new();
-    while let Some(chunk) = reponse.chunk().await.map_err(|_| "Téléchargement interrompu")? {
-        if bytes.len()+chunk.len() > 32*1024*1024 { return Err("Fichier ONU trop volumineux".into()); }
-        bytes.extend_from_slice(&chunk);
+/// Dernier passage de 7 h (heure du poste), en UTC, au format de
+/// `watchlist_sources.telecharge_le`.
+fn derniere_echeance_7h() -> String {
+    use chrono::{Local, TimeZone};
+    let maintenant = Local::now();
+    let mut jour = maintenant.date_naive();
+    if maintenant.time() < chrono::NaiveTime::from_hms_opt(7, 0, 0).unwrap() {
+        jour = jour.pred_opt().unwrap_or(jour);
+    }
+    let echeance = Local.from_local_datetime(&jour.and_hms_opt(7, 0, 0).unwrap()).earliest()
+        .map(|d| d.with_timezone(&chrono::Utc)).unwrap_or_else(chrono::Utc::now);
+    echeance.format("%Y-%m-%d %H:%M:%S").to_string()
+}
+
+async fn actualiser_liste(identites: Arc<IdentityState>, source: &'static listes_sanctions::SourceListe) -> Result<String,String> {
+    let client = reqwest::Client::builder().https_only(true).timeout(std::time::Duration::from_secs(600))
+        .user_agent("VIGIE-Coop").build().map_err(|e| e.to_string())?;
+    let mut fichiers = Vec::new();
+    for url in source.urls {
+        let mut reponse = client.get(*url).send().await
+            .and_then(|r| r.error_for_status()).map_err(|_| "Source injoignable")?;
+        let mut octets = Vec::new();
+        while let Some(morceau) = reponse.chunk().await.map_err(|_| "Téléchargement interrompu")? {
+            if octets.len()+morceau.len() > 160*1024*1024 { return Err("Fichier trop volumineux".into()); }
+            octets.extend_from_slice(&morceau);
+        }
+        fichiers.push(octets);
     }
     tauri::async_runtime::spawn_blocking(move || {
-        let xml = std::str::from_utf8(&bytes).map_err(|_| "Encodage ONU invalide")?;
-        identites.charger_onu_recente(xml)
+        let liste = listes_sanctions::analyser(source.format, &fichiers)?;
+        if source.format == listes_sanctions::Format::Onu {
+            let date = chrono::NaiveDate::parse_from_str(liste.version.trim_start_matches("ONU-"), "%Y-%m-%d")
+                .map_err(|_| "Date ONU invalide")?;
+            if date > chrono::Utc::now().date_naive() { return Err("Liste ONU invalide".to_string()); }
+        }
+        identites.charger_liste_recente(source, &liste)
     }).await.map_err(|e| e.to_string())?
 }
 

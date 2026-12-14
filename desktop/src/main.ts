@@ -44,11 +44,10 @@ import { renderImports } from "./views/conformite/imports";
 import { renderProfilage } from "./views/conformite/profilage";
 import { renderRegles } from "./views/conformite/regles";
 import { renderCatalogue } from "./views/conformite/catalogue";
-import { renderAssistant } from "./views/conformite/assistant";
 import { oublierAnalyse, renderAccueilCentral, renderAlerteCentrale, renderAlertesCentrales } from "./views/central/alertes";
 import { renderClientCentral, renderClientsCentraux } from "./views/central/clients";
 import { renderDossierCentral, renderDossiersCentraux, renderPiecesCentrales } from "./views/central/dossiers";
-import { renderLogin } from "./views/login";
+import { renderChangementMotDePasse, renderLogin } from "./views/login";
 import { seDeconnecter, sessionActive, synchroniserSession, type Role, type Session } from "./auth";
 import { surveillerInactivite, arreterSurveillance } from "./verrouillage";
 import logoUrl from "./assets/icon-source.svg";
@@ -67,7 +66,7 @@ interface NavItem {
 const NAV_PAR_ROLE: Record<Role, NavItem[]> = {
   front: [{ path: "/front/tableau-bord", label: "Dossiers membres" }],
   conformite: [
-    { path: "/sanctions", label: "Listes" },
+    { path: "/sanctions", label: "Listes des sanctions" },
     { path: "/rapprochements", label: "Rapprochements" },
     { path: "/profilage", label: "Profilage" },
     { path: "/regles", label: "Règles Coopec" },
@@ -92,7 +91,7 @@ const NAV_CENTRALE: Record<Role, NavItem[]> = {
     { path: "/alertes", label: "Alertes" },
     { path: "/validation", label: "Validation" },
     { path: "/clients", label: "Clients" },
-    { path: "/sanctions", label: "Listes" },
+    { path: "/sanctions", label: "Listes des sanctions" },
     { path: "/ppe", label: "PPE" },
     { path: "/rapprochements", label: "Rapprochements" },
     { path: "/profilage", label: "Profilage" },
@@ -183,6 +182,7 @@ function buildShell(session: Session): HTMLElement {
   app.innerHTML = `
     <div class="shell shell--${session.role}">
       <div class="statusbar">
+        <button class="statusbar__retour" id="retour-ecran" type="button" title="Revenir à l'écran précédent" aria-label="Revenir à l'écran précédent" hidden>←</button>
         <span class="statusbar__item statusbar__agence">VIGIE-Coop${session.agence ? ` · ${echapperHtml(session.agence)}` : ""}</span>
         <span class="statusbar__spacer"></span>
         <span class="statusbar__item" id="statut-reseau"></span>
@@ -292,7 +292,8 @@ async function majBarreEtat(racine: HTMLElement) {
 
 const routesLocalesIndisponibles = new Set(["/conformite/tableau-bord", "/rapports", "/alertes", "/alerte", "/clients", "/client", "/validation", "/validation/dossier",
   "/front/tableau-bord", "/front/membre", "/front/membres", "/front/historique", "/declaration",
-  "/fiche-analyse", "/declaration-centif", "/assistant"]);
+  "/fiche-analyse", "/declaration-centif"
+]);
 
 function renderNav({ role, centrale }: Session, activePath: string) {
   const navEl = document.getElementById("nav");
@@ -323,6 +324,14 @@ function estNavigationActive(itemPath: string, activePath: string): boolean {
 }
 
 function afficherApplication(session: Session) {
+  if (session.changerMotDePasse) {
+    const app = document.getElementById("app")!;
+    app.innerHTML = `<div id="login-root"></div>`;
+    renderChangementMotDePasse(app.querySelector("#login-root")!, () => {
+      afficherApplication({ ...session, changerMotDePasse: false });
+    });
+    return;
+  }
   oublierInstruction();
   buildShell(session);
 
@@ -343,7 +352,6 @@ function afficherApplication(session: Session) {
   registerRoute("/profilage", renderProfilage);
   registerRoute("/regles", renderRegles);
   registerRoute("/catalogue", renderCatalogue);
-  registerRoute("/assistant", renderAssistant);
   registerRoute("/rapports", renderRapports);
   registerRoute("/journal", renderJournal);
   registerRoute("/comptes", renderAdministrationLocale);
@@ -378,7 +386,17 @@ function afficherApplication(session: Session) {
     registerRoute("/rapport-activite", renderRapportActivite);
   }
 
-  onRouteChange((path) => renderNav(session, path));
+  // Flèche de retour : les écrans visités depuis la connexion, pour revenir
+  // au précédent quel que soit le chemin pris (menu, dossier, fiche…).
+  const pile: string[] = [];
+  const retour = document.getElementById("retour-ecran") as HTMLButtonElement | null;
+  retour?.addEventListener("click", () => { if (pile.length > 1) history.back(); });
+  onRouteChange((path) => {
+    if (pile.length > 1 && pile[pile.length - 2] === path) pile.pop();
+    else if (pile[pile.length - 1] !== path) pile.push(path);
+    if (retour) retour.hidden = pile.length < 2;
+    renderNav(session, path);
+  });
 
   const content = document.getElementById("content")!;
   navigate(

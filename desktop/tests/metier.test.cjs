@@ -74,18 +74,3 @@ test("ONU : publication vieille de 7 jours puis 8 jours, même après synchronis
   assert.equal(statutOnu(liste,Date.parse("2026-10-09")).alerte,true);
   assert.equal(statutOnu([]).alerte,true);
 });
-test("aide : seule la référence est transmise, refus si la trace échoue",async()=>{
-  const zone={};
-  const appels=[];
-  const {afficherAide}=charger("conformite/assistant",{
-    "@tauri-apps/api/core":{invoke:async (...args)=>{appels.push(args); if(appels.length===2) throw Error("journal indisponible");}},
-    "../central/commun":charger("central/commun",{}),
-  });
-  await afficherAide(zone,"AL-1","PPE 0123456789");
-  assert.deepEqual(appels,[["consulter_aide",{reference:"AL-1"}]]);
-  assert.doesNotMatch(zone.innerHTML,/0123456789/);
-  const autre={};
-  await afficherAide(autre,"AL-2");
-  assert.equal(autre.textContent,"journal indisponible");
-  assert.equal(autre.innerHTML,undefined);
-});

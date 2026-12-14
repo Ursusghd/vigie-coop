@@ -49,6 +49,9 @@ struct ClientCentral {
     activite: Option<String>,
     revenu: Option<f64>,
     identifiant: Option<String>,
+    /// Date de naissance (personnes physiques), pour le criblage des listes.
+    #[serde(default)]
+    naissance: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -99,6 +102,8 @@ pub struct BilanSynchro {
     pub reseaux: usize,
     pub nouvelles: u64,
     pub completees: u64,
+    /// Correspondances avec les listes de sanctions (membres criblés).
+    pub correspondances: usize,
 }
 
 /// Réseaux de comptes présents dans les opérations reçues.
@@ -295,18 +300,31 @@ pub async fn reseau(central: &CentralState, compte: &str) -> Result<Option<Resea
 static ANALYSE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 /// Analyse automatique : ne fait rien si une analyse est déjà en cours.
-pub async fn synchroniser_si_libre(central: &CentralState, profilage: &ProfilageState) -> Option<Result<BilanSynchro, String>> {
+pub async fn synchroniser_si_libre(central: &CentralState, profilage: &ProfilageState, identites: &crate::identity::IdentityState) -> Option<Result<BilanSynchro, String>> {
     let _garde = ANALYSE.try_lock().ok()?;
-    Some(analyser(central, profilage).await)
+    Some(analyser(central, profilage, identites).await)
 }
 
-pub async fn synchroniser(central: &CentralState, profilage: &ProfilageState) -> Result<BilanSynchro, String> {
+pub async fn synchroniser(central: &CentralState, profilage: &ProfilageState, identites: &crate::identity::IdentityState) -> Result<BilanSynchro, String> {
     let _garde = ANALYSE.lock().await;
-    analyser(central, profilage).await
+    analyser(central, profilage, identites).await
 }
 
-async fn analyser(central: &CentralState, profilage: &ProfilageState) -> Result<BilanSynchro, String> {
+async fn analyser(central: &CentralState, profilage: &ProfilageState, identites: &crate::identity::IdentityState) -> Result<BilanSynchro, String> {
     let lot = lire_lot(central).await?;
+    // Les membres (personnes physiques) sont criblés contre toutes les
+    // listes de sanctions : les correspondances arrivent dans l'onglet
+    // « Listes des sanctions », à instruire comme les autres.
+    let membres: Vec<crate::identity::ClientCentralIdentite> = lot.clients.iter().filter(|c| !c.morale).map(|c| {
+        crate::identity::ClientCentralIdentite {
+            id: format!("{PREFIXE}{}", c.compte),
+            nom: c.nom.clone(),
+            prenoms: c.prenoms.clone(),
+            date_naissance: c.naissance.clone(),
+            npi: c.identifiant.clone(),
+        }
+    }).collect();
+    let correspondances = identites.cribler_clients_centraux(&membres)?;
     let reseaux = chercher_reseaux(&lot);
     let (clients, operations) = traduire(lot);
     let ingestion = profilage.ingerer_import(&clients, &operations)?;
@@ -318,6 +336,7 @@ async fn analyser(central: &CentralState, profilage: &ProfilageState) -> Result<
         operations: ingestion.transactions_transmises,
         alertes: a_deposer.len(),
         reseaux: reseaux.len(),
+        correspondances,
         ..BilanSynchro::default()
     };
     if !a_deposer.is_empty() {

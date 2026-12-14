@@ -147,9 +147,7 @@ begin
      or exists (select 1 from auth.users where email = v_identifiant || '@vigiecoop.test') then
     raise exception 'Cet identifiant existe déjà (un compte supprimé garde le sien).' using errcode = '23505';
   end if;
-  if length(coalesce(p_mot_de_passe, '')) < 10 then
-    raise exception 'Mot de passe trop court (10 caractères au moins).' using errcode = '22023';
-  end if;
+  perform public.vigie__exiger_mot_de_passe(p_mot_de_passe);
   v_id := public.vigie_admin_creer_compte(v_identifiant, btrim(p_nom), p_role, v_agence, p_mot_de_passe);
   update public.vigie_profils
      set reseau = v_admin.reseau, coopec = v_admin.coopec, statut = 'actif', statut_le = now(),

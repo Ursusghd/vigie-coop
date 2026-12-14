@@ -13,7 +13,6 @@ const REGLES: Array<[RegExp, string]> = [
   [/unique constraint|duplicate key|23505/i, "Cet élément existe déjà : rien n'a été enregistré en double."],
   [/no such table|no such column|syntax error|malformed|not a database|file is not a database/i,
     "La base du poste est illisible ou d'une version différente. Prévenez l'administrateur (aucune donnée n'a été modifiée)."],
-  [/ollama/i, "L'assistant IA local est indisponible. Le reste de l'application fonctionne normalement."],
   [/supabase|\bsql\b|postgres|postgrest|\bapi\b|schema cache|http[s]?:\/\//i,
     "Service momentanément indisponible. Réessayez ou contactez l'administrateur."],
 ];

@@ -599,6 +599,25 @@ impl CentralState {
         }
     }
 
+    /// Nouveau mot de passe du compte connecté (Supabase Auth).
+    pub async fn changer_mot_de_passe(&self, nouveau: &str) -> Result<(), String> {
+        let jeton = self.jeton_courant().await?;
+        let (statut, corps) = self
+            .appel(reqwest::Method::PUT, "/auth/v1/user", Some(&jeton), Some(serde_json::json!({ "password": nouveau })))
+            .await?;
+        if statut == 200 {
+            return Ok(());
+        }
+        let detail = corps.get("msg").or_else(|| corps.get("message")).and_then(|v| v.as_str()).unwrap_or("");
+        Err(if detail.to_lowercase().contains("different") || detail.to_lowercase().contains("same") {
+            "Le nouveau mot de passe doit être différent de l'ancien.".to_string()
+        } else if detail.to_lowercase().contains("weak") || detail.to_lowercase().contains("password should") {
+            crate::auth::REGLE_MOT_DE_PASSE.to_string()
+        } else {
+            "Le mot de passe n'a pas pu être changé. Réessayez.".to_string()
+        })
+    }
+
     async fn jeton_courant(&self) -> Result<String, String> {
         let session = self
             .session
@@ -790,10 +809,11 @@ mod tests {
             }
             // Liaison des données : le compte d'essai doit être « conformite ».
             let profilage = crate::profilage::ProfilageState::open(Path::new(":memory:"), false).unwrap();
-            let bilan = crate::synchro_centrale::synchroniser(&etat, &profilage).await.unwrap();
+            let identites = crate::identity::IdentityState::in_memory().unwrap();
+            let bilan = crate::synchro_centrale::synchroniser(&etat, &profilage, &identites).await.unwrap();
             println!("{bilan:?}");
             assert!(bilan.operations > 1000 && bilan.alertes > 0);
-            let second = crate::synchro_centrale::synchroniser(&etat, &profilage).await.unwrap();
+            let second = crate::synchro_centrale::synchroniser(&etat, &profilage, &identites).await.unwrap();
             println!("second passage : {second:?}");
             assert_eq!((second.nouvelles, second.completees), (0, 0), "une analyse rejouée ne dépose rien");
             for a in etat.lire("alertes").await.unwrap().as_array().unwrap() {

@@ -317,7 +317,7 @@ begin
         'compte', a.account_number, 'nom', coalesce(m.nom, c.legal_name), 'prenoms', coalesce(m.prenoms, ''),
         'morale', m.company_id is null, 'ouverture', greatest(a.opened_on, h.debut), 'ville', c.city,
         'profession', m.profession, 'activite', c.sector, 'revenu', m.revenu_mensuel_declare,
-        'identifiant', coalesce(m.npi, c.registration_number)) order by a.id)
+        'identifiant', coalesce(m.npi, c.registration_number), 'naissance', m.date_naissance) order by a.id)
       from public.accounts a join public.companies c on c.id = a.company_id
       left join public.vigie_membres m on m.company_id = c.id
       left join lateral (select min(t.booking_date) debut from public.transactions t where t.account_id = a.id) h on true

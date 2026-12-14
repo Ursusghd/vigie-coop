@@ -171,13 +171,12 @@ function criblageHtml(
       ${champ("nom", "Nom", "Nom")}
       ${champ("prenoms", "Prénoms", "Prénoms")}
       ${champ("numeroPiece", "Numéro de pièce", "CNI, passeport...")}
-      ${champ("npi", "NPI", "Numéro personnel d'identification")}
       ${champ("dateNaissance", "Date de naissance", "", "date")}
       ${champ("lieuNaissance", "Lieu de naissance", "Lieu de naissance")}
       ${champ("nationalite", "Nationalité", "Nationalité")}
       ${champ("telephone", "Téléphone", "Téléphone")}
     </div>
-    <div class="screening-note">Seul le nom est obligatoire ; avec un compte de la base centrale, la recherche porte aussi sur les listes officielles de PPE (tolérante aux fautes). Numéro de pièce, NPI et téléphone sont conservés pour la trace de la recherche mais ne figurent quasiment jamais sur une liste réglementaire : ils n'affinent pas ce criblage précis (voir date de naissance, lieu de naissance et nationalité pour ça). Utile pour toute personne qui n'a pas encore de dossier client : visiteur, bénéficiaire d'un virement.</div>
+    <div class="screening-note">Seul le nom est obligatoire ; avec un compte de la base centrale, la recherche porte aussi sur les listes officielles de PPE (tolérante aux fautes). Numéro de pièce et téléphone sont conservés pour la trace de la recherche mais ne figurent quasiment jamais sur une liste réglementaire : ils n'affinent pas ce criblage précis (voir date de naissance, lieu de naissance et nationalité pour ça). Utile pour toute personne qui n'a pas encore de dossier client : visiteur, bénéficiaire d'un virement.</div>
     <div class="screening-actions">
       <span></span>
       <div><button class="btn btn--primary" id="lancer-criblage">Rechercher</button></div>
@@ -274,7 +273,7 @@ export function renderSanctions(container: HTMLElement) {
     container.innerHTML = `<div class="content__header">
       <div class="content__title">
         <span class="content__eyebrow">Conformité</span>
-        <h1>Filtrage réglementaire</h1>
+        <h1>Listes des sanctions</h1>
         <p class="content__subtitle">${avecCircuitPpe ? "Sanctions financières ciblées et personnes politiquement exposées." : "Sanctions financières ciblées. Les personnes politiquement exposées sont dans l'onglet « PPE »."}</p>
       </div>
       <span class="content__count">${enAttente.length + (avecCircuitPpe ? statutsPpe.filter((s) => s.statutValidation === "a_valider").length : 0)} à instruire</span>
@@ -375,7 +374,6 @@ export function renderSanctions(container: HTMLElement) {
         nom,
         prenoms,
         numeroPiece: optionnel("numeroPiece"),
-        npi: optionnel("npi"),
         dateNaissance: optionnel("dateNaissance"),
         lieuNaissance: optionnel("lieuNaissance"),
         nationalite: optionnel("nationalite"),

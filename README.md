@@ -1278,13 +1278,29 @@ de ce fichier est embarqué dans l'application
 (`desktop/src-tauri/assets/liste-onu-consolidee.xml`) et chargé à la première
 ouverture, pour que le criblage ne démarre jamais sur un référentiel vide :
 736 personnes, 275 entités, 3 820 noms et alias indexés. L'écran de filtrage
-permet de recharger à tout moment le fichier du jour, bouton « Mettre à jour
-la liste ONU (XML) ». Chaque import remplace le contenu de la liste, sauf les
+permet de charger un fichier à la main, bouton « Importer une liste de
+sanctions ». Chaque import remplace le contenu de la liste, sauf les
 inscriptions absentes du nouveau fichier, qui sont désactivées et non
 effacées : une radiation doit rester lisible dans les décisions déjà prises.
-Aucun téléchargement automatique n'est fait par l'application, qui reste
-utilisable sans réseau ; la fraîcheur affichée à l'agent signale un
-instantané périmé.
+
+**Téléchargement automatique de toutes les listes** (`listes_sanctions.rs`) :
+chaque matin à partir de 7 h (heure du poste), ou dès que le poste retrouve
+Internet s'il était hors ligne à cette heure-là, le poste télécharge :
+
+| Liste | Source officielle |
+|---|---|
+| ONU, liste récapitulative du Conseil de sécurité | `scsanctions.un.org` (XML) |
+| OFAC (États-Unis), liste SDN et alias | `sanctionslistservice.ofac.treas.gov` (SDN.CSV, ALT.CSV) |
+| Union européenne, sanctions financières consolidées | `webgate.ec.europa.eu/fsd/fsf` (CSV) |
+| Royaume-Uni, UK Sanctions List (FCDO) | `sanctionslist.fcdo.gov.uk` (CSV) |
+
+Un échec (pas de réseau, fichier incomplet) garde la version précédente et
+réessaie 15 minutes plus tard. Une liste deux fois plus courte que la
+précédente est refusée. Navires et aéronefs ne sont pas repris. Les membres de
+la base centrale (personnes physiques) sont criblés contre toutes ces listes
+à chaque analyse de la base centrale par un agent de conformité : les
+correspondances arrivent dans l'onglet « Listes des sanctions »
+(`docs/recette/donnees/clients_sanctionnes.sql` : trois membres de test.)
 
 **Données de recette** : les fichiers de `docs/recette/donnees/` sont des jeux
 fictifs réservés aux essais. Le poste et le téléphone ne créent plus de

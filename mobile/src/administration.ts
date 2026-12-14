@@ -8,7 +8,7 @@
 
 import type { Session } from "./auth";
 import {
-  administrerCompte, dateHeure, ErreurCentrale, lireComptes, lireRapport, tracerActe, verifierMotDePasseCentral,
+  administrerCompte, dateHeure, ErreurCentrale, lireComptes, lireRapport, motDePasseConforme, REGLE_MOT_DE_PASSE, tracerActe, verifierMotDePasseCentral,
   type CompteCentral, type RapportActivite,
 } from "./central";
 import { FAMILLES } from "./familles";
@@ -88,9 +88,9 @@ function feuille(nav: NavigationAdmin, acte: Acte, compte: CompteCentral | null,
       <select class="saisie" id="f-role"><option value="front">Front officer</option><option value="conformite">Agent de conformité</option><option value="superadmin">Superadmin</option></select>
       <label class="champ" for="f-agence">Agence (un agent ne traite que les dossiers de son agence)</label>
       <select class="saisie" id="f-agence"><option value="">Chargement des agences…</option></select>
-      ${saisie("f-nouveau", "Mot de passe provisoire (10 caractères au moins)")}`;
+      ${saisie("f-nouveau", "Mot de passe provisoire (8 caractères au moins : majuscule, minuscule, chiffre, caractère spécial)")}`;
   } else if (acte === "mot_de_passe") {
-    champs = saisie("f-nouveau", "Nouveau mot de passe (10 caractères au moins)");
+    champs = saisie("f-nouveau", "Nouveau mot de passe (8 caractères au moins : majuscule, minuscule, chiffre, caractère spécial)");
   } else if (acte !== "double_auth") {
     champs = `<label class="champ" for="f-motif">Motif (inscrit au journal)</label><textarea class="saisie" id="f-motif"></textarea>`;
     if (acte === "suspendre") champs += saisie("f-jusqu", "Fin prévue (facultatif)", 'type="date"');
@@ -140,6 +140,9 @@ function feuille(nav: NavigationAdmin, acte: Acte, compte: CompteCentral | null,
         const id = compte?.identifiant ?? "";
         if (acte === "creer" && !val("f-agence") && val("f-role") !== "superadmin") {
           throw new ErreurCentrale("Choisissez l'agence du compte.", "refus");
+        }
+        if ((acte === "creer" || acte === "mot_de_passe") && !motDePasseConforme(val("f-nouveau"))) {
+          throw new ErreurCentrale(REGLE_MOT_DE_PASSE, "refus");
         }
         if (acte === "supprimer" && val("f-confirmation").toLowerCase() !== id) {
           throw new ErreurCentrale("L'identifiant tapé ne correspond pas.", "refus");

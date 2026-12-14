@@ -98,7 +98,7 @@ begin
 
   -- SUPERADMIN (compte créé pour l'essai, annulé avec le reste)
   perform set_config('role', 'postgres', true);
-  v_sup := public.vigie_admin_creer_compte('essai.superadmin', 'Essai Superadmin', 'superadmin', 'Siège', 'motdepasse-essai');
+  v_sup := public.vigie_admin_creer_compte('essai.superadmin', 'Essai Superadmin', 'superadmin', 'Siège', 'Motdepasse-essai1');
   insert into public.vigie_sessions (profil_id, appareil, session_id) values (v_sup, 'poste', v_sup);
   perform set_config('role', 'authenticated', true);
   perform set_config('request.jwt.claims', json_build_object('sub', v_sup, 'role', 'authenticated', 'aal', 'aal1')::text, true);
@@ -129,7 +129,7 @@ begin
   insert into t_res(verif, resultat) values ('superadmin : effacer le journal', v_txt);
 
   -- SUPERADMIN : gestion des comptes et rapport
-  perform public.vigie_sa_creer_compte('essai.agent', 'ESSAI Agent', 'front', 'Agence Godomey', 'motdepasse-essai-2');
+  perform public.vigie_sa_creer_compte('essai.agent', 'ESSAI Agent', 'front', 'Agence Godomey', 'Motdepasse-essai-2');
   select count(*) into v_n from jsonb_array_elements(public.vigie_sa_comptes()) c where c ->> 'identifiant' = 'essai.agent';
   insert into t_res(verif, resultat) values ('superadmin : créer un compte (attendu 1)', v_n::text);
   begin perform public.vigie_sa_suspendre('essai.agent', ''); v_txt := 'ACCEPTÉ (anormal)';

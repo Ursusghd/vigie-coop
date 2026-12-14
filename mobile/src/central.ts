@@ -1,5 +1,5 @@
 import { mettreEnAttente } from "./attente";
-import { copie, garderCopie, garderIdentite, majRafraichissement, modifierCopie, preparerEmpreinte, verifierHorsLigne } from "./horsligne";
+import { copie, garderCopie, garderIdentite, majEmpreinte, majRafraichissement, modifierCopie, preparerEmpreinte, verifierHorsLigne } from "./horsligne";
 import { suivi } from "./connectivite";
 // Liaison avec la base centrale (Supabase : authentification + API REST sur
 // PostgreSQL). Schéma et règles d'accès : dossier central/ du dépôt.
@@ -152,6 +152,30 @@ export interface ConnexionEnCours {
    * main si le scan n'est pas possible. */
   qrCode?: string;
   cle?: string;
+}
+
+/** 8 caractères au moins, une majuscule, une minuscule, un chiffre, un caractère spécial. */
+export const REGLE_MOT_DE_PASSE =
+  "Au moins 8 caractères, dont une majuscule, une minuscule, un chiffre et un caractère spécial.";
+
+export function motDePasseConforme(m: string): boolean {
+  return [...m].length >= 8 && /\p{Lu}/u.test(m) && /\p{Ll}/u.test(m) && /[0-9]/.test(m) && /[^\p{L}\p{N}]/u.test(m);
+}
+
+/** Nouveau mot de passe du compte connecté. */
+export async function changerMotDePasse(nouveau: string, identifiant: string): Promise<void> {
+  if (!motDePasseConforme(nouveau)) throw new ErreurCentrale(REGLE_MOT_DE_PASSE, "refus");
+  const r = await appel("/auth/v1/user", { methode: "PUT", jeton: await jetonCourant(), corps: { password: nouveau } });
+  if (!r.ok) {
+    const detail = messageDuServeur(r.corps, "").toLowerCase();
+    throw new ErreurCentrale(
+      detail.includes("different") || detail.includes("same")
+        ? "Le nouveau mot de passe doit être différent de l'ancien."
+        : "Le mot de passe n'a pas pu être changé. Réessayez.",
+      "refus",
+    );
+  }
+  majEmpreinte(identifiant, await preparerEmpreinte(nouveau));
 }
 
 /** Étape 1 : vérifie le mot de passe. Renvoie `null` si l'identifiant ou le

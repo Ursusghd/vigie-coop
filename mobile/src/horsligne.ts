@@ -111,6 +111,17 @@ export function garderIdentite(identite: IdentiteHorsLigne) {
   ecrireSecret(CLE_IDENTITES, JSON.stringify(table));
 }
 
+/** Après un changement de mot de passe : la connexion sans réseau
+ * reconnaît le nouveau. */
+export function majEmpreinte(identifiant: string | undefined, e: { sel: string; empreinte: string } | null) {
+  if (!identifiant || !e) return;
+  const table = lireTable<IdentiteHorsLigne>(CLE_IDENTITES);
+  if (!table[identifiant]) return;
+  table[identifiant].sel = e.sel;
+  table[identifiant].empreinte = e.empreinte;
+  ecrireSecret(CLE_IDENTITES, JSON.stringify(table));
+}
+
 export function majRafraichissement(identifiant: string | undefined, rafraichissement: string | undefined) {
   if (!identifiant) return;
   const table = lireTable<IdentiteHorsLigne>(CLE_IDENTITES);

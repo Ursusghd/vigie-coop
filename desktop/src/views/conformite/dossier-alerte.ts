@@ -67,7 +67,6 @@ export function renderDossierAlerte(container: HTMLElement) {
         <div class="content__actions">
           ${severityBadge(alerte!.gravite)}
           <button class="btn btn--primary" id="fiche-analyse">Fiche d'analyse</button>
-          <button class="btn btn--primary" id="question-assistant">Aide à l’analyse</button>
           <button class="btn" id="exporter-rapport">Exporter PDF</button>
           <button class="btn" id="ouvrir-client">Fiche client</button>
         </div>
@@ -177,10 +176,6 @@ export function renderDossierAlerte(container: HTMLElement) {
 
     container.querySelector("#retour-alertes")?.addEventListener("click", () => navigate("/alertes"));
     container.querySelector("#fiche-analyse")?.addEventListener("click", () => navigate("/fiche-analyse"));
-    container.querySelector("#question-assistant")?.addEventListener("click", () => {
-      selectionnerClient(client!.id, false);
-      navigate("/assistant");
-    });
     container.querySelector("#exporter-rapport")?.addEventListener("click", async () => {
       const session = sessionActive();
       const bouton = container.querySelector<HTMLButtonElement>("#exporter-rapport")!;

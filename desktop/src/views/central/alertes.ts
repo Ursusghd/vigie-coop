@@ -1,4 +1,3 @@
-import { afficherAide } from "../conformite/assistant";
 import {
   agir, confirmerIdentite, DISPOSITIONS, lireAlertes, lireClient, lireDossiers, lireReseau, ouvrirAlerte, synchroniser,
   type AlerteCentrale, type FicheClient, type ReseauDetecte,
@@ -229,7 +228,7 @@ export function renderAlerteCentrale(container: HTMLElement) {
         `${severityBadge(a.gravite)} <button class="btn" id="retour">← File des alertes</button> <button class="btn btn--primary" id="fiche" ${client ? "" : "disabled"}>Fiche d'analyse</button>`)}
       ${bandeau(info, erreur)}
       ${surface("Pourquoi cette alerte", `
-        <button class="btn" id="aide-locale">Aide à l’analyse</button><div id="conseils"></div><ol style="margin:0;padding-left:1.2em;display:grid;gap:var(--space-2);">${a.motifs.map((m) => `<li>${e(m)}</li>`).join("")}</ol>
+        <ol style="margin:0;padding-left:1.2em;display:grid;gap:var(--space-2);">${a.motifs.map((m) => `<li>${e(m)}</li>`).join("")}</ol>
         <div class="screening-note" style="margin-top:var(--space-3);">${e(a.fondement)}</div>
         <div class="field-grid" style="margin-top:var(--space-4);">
           ${champ(porteSurUnReseau(a) ? "Fonds concernés" : "Montant le plus élevé", a.montant ? montant(a.montant) : "")}${champ("Comptes", a.comptes)}
@@ -253,8 +252,6 @@ export function renderAlerteCentrale(container: HTMLElement) {
 
     if (reseau) brancherGraphe(racine, reseau);
     racine.querySelector("#retour")!.addEventListener("click", () => navigate("/alertes"));
-    racine.querySelector("#aide-locale")!.addEventListener("click", () =>
-      afficherAide(racine.querySelector("#conseils")!, a.reference, a.categorie));
     racine.querySelector("#fiche")!.addEventListener("click", () => {
       try {
         preparerInstruction(a, client!);

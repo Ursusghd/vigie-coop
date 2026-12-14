@@ -1,3 +1,4 @@
+import { motDePasseConforme, REGLE_MOT_DE_PASSE } from "../../auth";
 import { exigerInternet } from "../../mode";
 import { invoke } from "@tauri-apps/api/core";
 import {
@@ -112,11 +113,11 @@ export function renderComptes(container: HTMLElement) {
         <label class="decision-field">Rôle<select class="select-control" id="f-role">
           <option value="front">Front officer</option><option value="conformite">Agent de conformité</option><option value="superadmin">Superadmin</option></select></label>
         ${choixAgence(null)}
-        ${champTexte("f-mdp-nouveau", "Mot de passe provisoire (10 caractères au moins)", 'type="text" autocomplete="off"')}`;
+        ${champTexte("f-mdp-nouveau", "Mot de passe provisoire (8 caractères au moins : majuscule, minuscule, chiffre, caractère spécial)", 'type="text" autocomplete="off"')}`;
     } else if (type === "agence") {
       champs = choixAgence(compte?.agence ?? null);
     } else if (type === "mot_de_passe") {
-      champs = champTexte("f-mdp-nouveau", "Nouveau mot de passe (10 caractères au moins)", 'type="text" autocomplete="off"');
+      champs = champTexte("f-mdp-nouveau", "Nouveau mot de passe (8 caractères au moins : majuscule, minuscule, chiffre, caractère spécial)", 'type="text" autocomplete="off"');
     } else if (type !== "double_auth") {
       champs = `<label class="decision-field">Motif (inscrit au journal)<textarea id="f-motif" rows="2"></textarea></label>`;
       if (type === "suspendre") champs += champTexte("f-jusqu", "Fin prévue (facultatif, simple rappel)", 'type="date"');
@@ -145,6 +146,7 @@ export function renderComptes(container: HTMLElement) {
         return `${compte!.nom} est maintenant rattaché(e) à l'agence ${val("f-agence")}.`;
       case "creer":
         if (!val("f-agence") && val("f-role") !== "superadmin") throw new Error("Choisissez l'agence du compte.");
+        if (!motDePasseConforme(val("f-mdp-nouveau"))) throw new Error(REGLE_MOT_DE_PASSE);
         await creerCompte(val("f-identifiant"), val("f-nom"), val("f-role"), val("f-agence"), val("f-mdp-nouveau"));
         return `Compte « ${val("f-identifiant").toLowerCase()} » créé. Remettez le mot de passe en main propre.`;
       case "suspendre":
@@ -158,6 +160,7 @@ export function renderComptes(container: HTMLElement) {
         await supprimerCompte(id, val("f-motif"));
         return `Compte de ${compte!.nom} supprimé.`;
       case "mot_de_passe":
+        if (!motDePasseConforme(val("f-mdp-nouveau"))) throw new Error(REGLE_MOT_DE_PASSE);
         await nouveauMotDePasse(id, val("f-mdp-nouveau"));
         return `Nouveau mot de passe enregistré pour ${compte!.nom}.`;
       case "double_auth":

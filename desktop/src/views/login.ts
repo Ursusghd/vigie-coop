@@ -1,5 +1,8 @@
 import {
   abandonnerConnexionCentrale,
+  changerMotDePasse,
+  motDePasseConforme,
+  REGLE_MOT_DE_PASSE,
   comptesExistent,
   connexionCentraleDisponible,
   creerPremierCompte,
@@ -160,6 +163,51 @@ function renderCode(container: HTMLElement, etape: EtapeCode, onSuccess: (sessio
       erreurEl.hidden = false;
       bouton.disabled = false;
       champ.select();
+    }
+  });
+}
+
+// Mot de passe hors des règles : l'agent le remplace avant d'entrer.
+export function renderChangementMotDePasse(container: HTMLElement, onSuccess: () => void) {
+  container.innerHTML = `
+    <div class="login">
+      <form class="login__card" id="mdp-form" novalidate>
+        <img src="${logoUrl}" alt="" class="login__logo" />
+        <h1 class="login__titre">Nouveau mot de passe</h1>
+        <p class="login__soustitre" style="text-align:left;">Votre mot de passe ne respecte pas les règles de sécurité. Choisissez-en un nouveau pour continuer.</p>
+        <p class="login__soustitre" style="text-align:left;">${REGLE_MOT_DE_PASSE}</p>
+        <label class="login__label" for="nouveau">Nouveau mot de passe</label>
+        <input class="login__input" id="nouveau" type="password" autocomplete="new-password" />
+        <label class="login__label" for="confirmation">Confirmation</label>
+        <input class="login__input" id="confirmation" type="password" autocomplete="new-password" />
+        <div class="login__erreur" id="mdp-erreur" hidden></div>
+        <button class="btn btn--primary login__submit" type="submit">Enregistrer</button>
+      </form>
+    </div>
+  `;
+  const valeur = (id: string) => container.querySelector<HTMLInputElement>("#" + id)!.value;
+  const erreurEl = container.querySelector<HTMLElement>("#mdp-erreur")!;
+  const bouton = container.querySelector<HTMLButtonElement>("button[type=submit]")!;
+  container.querySelector<HTMLInputElement>("#nouveau")!.focus();
+  container.querySelector<HTMLFormElement>("#mdp-form")!.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    erreurEl.hidden = true;
+    const nouveau = valeur("nouveau");
+    const message = !motDePasseConforme(nouveau) ? REGLE_MOT_DE_PASSE
+      : nouveau !== valeur("confirmation") ? "Les deux mots de passe diffèrent." : "";
+    if (message) {
+      erreurEl.textContent = message;
+      erreurEl.hidden = false;
+      return;
+    }
+    bouton.disabled = true;
+    try {
+      await changerMotDePasse(nouveau);
+      onSuccess();
+    } catch (erreur) {
+      erreurEl.textContent = String(erreur);
+      erreurEl.hidden = false;
+      bouton.disabled = false;
     }
   });
 }

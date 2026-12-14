@@ -532,6 +532,23 @@ $$;
 -- forme d'une adresse technique prenom.nom@vigiecoop.test, jamais utilisée
 -- pour envoyer un courriel. Rejouer la fonction sur un identifiant existant
 -- remplace son mot de passe, son nom, son rôle et son agence.
+-- Règles des mots de passe : 8 caractères au moins, une majuscule, une
+-- minuscule, un chiffre et un caractère spécial. Mêmes règles dans les
+-- applications (auth.rs, auth.ts, mobile/src/central.ts).
+create or replace function public.vigie__exiger_mot_de_passe(p_mot_de_passe text)
+returns void
+language plpgsql immutable set search_path = ''
+as $$
+begin
+  if char_length(coalesce(p_mot_de_passe, '')) < 8
+     or p_mot_de_passe !~ '[[:upper:]]' or p_mot_de_passe !~ '[[:lower:]]'
+     or p_mot_de_passe !~ '[0-9]' or p_mot_de_passe !~ '[^[:alnum:]]' then
+    raise exception 'Le mot de passe doit contenir au moins 8 caractères, dont une majuscule, une minuscule, un chiffre et un caractère spécial.'
+      using errcode = '22023';
+  end if;
+end
+$$;
+
 create or replace function public.vigie_admin_creer_compte(
   p_identifiant text, p_nom text, p_role text, p_agence text, p_mot_de_passe text)
 returns uuid
@@ -542,9 +559,7 @@ declare
   v_email text := v_identifiant || '@vigiecoop.test';
   v_id uuid;
 begin
-  if length(p_mot_de_passe) < 10 then
-    raise exception 'Mot de passe trop court (10 caractères au moins).';
-  end if;
+  perform public.vigie__exiger_mot_de_passe(p_mot_de_passe);
   select id into v_id from auth.users where email = v_email;
   if v_id is null then
     v_id := gen_random_uuid();

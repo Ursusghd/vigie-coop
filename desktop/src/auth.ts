@@ -19,6 +19,20 @@ export interface Session {
   centrale: boolean;
   /** Message à montrer une fois après la connexion. */
   avertissement?: string;
+  /** Mot de passe hors des règles : à changer avant d'utiliser le poste. */
+  changerMotDePasse?: boolean;
+}
+
+/** 8 caractères au moins, une majuscule, une minuscule, un chiffre, un caractère spécial. */
+export const REGLE_MOT_DE_PASSE =
+  "Au moins 8 caractères, dont une majuscule, une minuscule, un chiffre et un caractère spécial.";
+
+export function motDePasseConforme(m: string): boolean {
+  return [...m].length >= 8 && /\p{Lu}/u.test(m) && /\p{Ll}/u.test(m) && /[0-9]/.test(m) && /[^\p{L}\p{N}]/u.test(m);
+}
+
+export async function changerMotDePasse(nouveau: string): Promise<void> {
+  await invoke("central_changer_mot_de_passe", { nouveau });
 }
 
 export interface Rattachement {

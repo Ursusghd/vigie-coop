@@ -3598,3 +3598,22 @@ button.metric-panel:hover {
   100% { left: 100%; }
 }
 .barre-progression__texte { font-size: var(--text-sm, 13px); color: var(--gray-500, #6b7280); }
+
+/* Flèche de retour à l'écran précédent (barre du haut). */
+.statusbar__retour {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 24px;
+  border: 1px solid var(--gray-300, #cfd4dc);
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+}
+.statusbar__retour:hover { background: rgba(0, 0, 0, 0.06); }
+.statusbar__retour[hidden] { display: none; }

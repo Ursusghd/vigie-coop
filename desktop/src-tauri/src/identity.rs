@@ -785,7 +785,7 @@ impl IdentityState {
     }
 
     #[cfg(test)]
-    fn in_memory() -> Result<Self, String> {
+    pub(crate) fn in_memory() -> Result<Self, String> {
         let connection = Connection::open_in_memory().map_err(db_error)?;
         initialize(&connection, true)?;
         Ok(Self {
@@ -846,6 +846,73 @@ impl IdentityState {
         }
         importer_liste_onu_inner(&mut connexion, &liste)?;
         Ok(liste.version)
+    }
+
+    /// Charge une liste téléchargée (n'importe quelle source). Refuse une
+    /// version plus ancienne que celle en base, ou deux fois plus courte :
+    /// un fichier tronqué ne doit pas radier la moitié des inscrits.
+    pub fn charger_liste_recente(
+        &self,
+        source: &crate::listes_sanctions::SourceListe,
+        liste: &crate::watchlist_onu::ListeOnu,
+    ) -> Result<String, String> {
+        if liste.entrees.is_empty() {
+            return Err("Liste vide".into());
+        }
+        let mut connexion = self.connection.lock().map_err(lock_error)?;
+        let sources = watchlist_health_inner(&connexion)?;
+        let maintenant = Utc::now().format("%Y-%m-%d %H:%M:%S").to_string();
+        if let Some(existante) = sources.iter().find(|s| s.source == source.nom) {
+            if liste.version < existante.version_liste {
+                marquer_telechargement(&connexion, source.nom, &maintenant)?;
+                return Ok(format!("{} déjà à jour", existante.version_liste));
+            }
+            if (liste.entrees.len() as i64) < existante.nb_entrees / 2 {
+                return Err("Liste incomplète, dernière version conservée".into());
+            }
+        }
+        importer_liste_inner(&mut connexion, source, liste)?;
+        marquer_telechargement(&connexion, source.nom, &maintenant)?;
+        Ok(liste.version.clone())
+    }
+
+    /// Dernier téléchargement réussi d'une source (UTC, « AAAA-MM-JJ HH:MM:SS »).
+    pub fn dernier_telechargement(&self, source: &str) -> Result<Option<String>, String> {
+        let connexion = self.connection.lock().map_err(lock_error)?;
+        connexion
+            .query_row(
+                "SELECT telecharge_le FROM watchlist_sources WHERE id = ?1",
+                params![source],
+                |row| row.get::<_, Option<String>>(0),
+            )
+            .optional()
+            .map(|v| v.flatten())
+            .map_err(db_error)
+    }
+
+    /// Clients de la base centrale (personnes physiques) recopiés pour le
+    /// criblage, puis criblés contre toutes les listes. Renvoie le nombre de
+    /// correspondances signalées.
+    pub fn cribler_clients_centraux(&self, clients: &[ClientCentralIdentite]) -> Result<usize, String> {
+        let connexion = self.connection.lock().map_err(lock_error)?;
+        connexion
+            .execute(
+                "INSERT OR IGNORE INTO coopecs (id, display_name) VALUES ('central', 'Base centrale')",
+                [],
+            )
+            .map_err(db_error)?;
+        for c in clients {
+            connexion
+                .execute(
+                    "INSERT INTO client_identities (id, coopec_id, nom, prenoms, date_naissance, npi)
+                     VALUES (?1, 'central', ?2, ?3, ?4, ?5)
+                     ON CONFLICT(id) DO UPDATE SET nom = excluded.nom, prenoms = excluded.prenoms,
+                         date_naissance = excluded.date_naissance, npi = excluded.npi",
+                    params![c.id, c.nom, c.prenoms, c.date_naissance, c.npi],
+                )
+                .map_err(db_error)?;
+        }
+        detect_sanctions_matches_inner(&connexion)
     }
 
     pub fn watchlist_health(&self) -> Result<Vec<WatchlistHealthView>, String> {
@@ -1195,7 +1262,20 @@ fn initialize(connection: &Connection, seed_demo: bool) -> Result<(), String> {
         )
         .map_err(db_error)?;
     seed_watchlist_sources(connection)?;
-    rebuild_watchlist_name_index(connection)?;
+    ensure_column(connection, "watchlist_sources", "telecharge_le", "TEXT")?;
+    // L'index n'est reconstruit au démarrage que s'il manque des noms : avec
+    // toutes les listes chargées, le refaire à chaque ouverture serait long.
+    let sans_index: i64 = connection
+        .query_row(
+            "SELECT COUNT(*) FROM watchlist_entries e WHERE e.actif = 1
+               AND NOT EXISTS (SELECT 1 FROM watchlist_names n WHERE n.entry_id = e.id)",
+            [],
+            |row| row.get(0),
+        )
+        .map_err(db_error)?;
+    if sans_index > 0 {
+        rebuild_watchlist_name_index(connection)?;
+    }
     Ok(())
 }
 
@@ -1309,6 +1389,16 @@ fn importer_liste_onu_inner(
     connection: &mut Connection,
     liste: &crate::watchlist_onu::ListeOnu,
 ) -> Result<ResultatImportOnu, String> {
+    importer_liste_inner(connection, &crate::listes_sanctions::SOURCES[0], liste)
+}
+
+/// Écrit une liste de sanctions en base (ONU, OFAC, UE, Royaume-Uni), en
+/// une seule transaction.
+fn importer_liste_inner(
+    connection: &mut Connection,
+    source: &crate::listes_sanctions::SourceListe,
+    liste: &crate::watchlist_onu::ListeOnu,
+) -> Result<ResultatImportOnu, String> {
     let transaction = connection.transaction().map_err(db_error)?;
 
     // Tout ce qui vient de l'ONU est d'abord désactivé : ne seront réactivées
@@ -1317,7 +1407,7 @@ fn importer_liste_onu_inner(
     transaction
         .execute(
             "UPDATE watchlist_entries SET actif = 0 WHERE source = ?1",
-            params![crate::watchlist_onu::SOURCE_ONU],
+            params![source.nom],
         )
         .map_err(db_error)?;
 
@@ -1360,7 +1450,7 @@ fn importer_liste_onu_inner(
                 params![
                     entree.id,
                     entree.type_entite,
-                    crate::watchlist_onu::SOURCE_ONU,
+                    source.nom,
                     liste.version,
                     entree.reference_externe,
                     entree.regime,
@@ -1394,7 +1484,7 @@ fn importer_liste_onu_inner(
             "INSERT INTO watchlist_sources (
                  id, libelle, autorite, juridiction, type_liste, url_source,
                  version_liste, genere_le, synchronise_le, nb_entrees, statut
-             ) VALUES (?1, ?1, 'Conseil de sécurité des Nations Unies', 'International',
+             ) VALUES (?1, ?1, ?7, ?8,
                        'sanction', ?2, ?3, ?4, ?5, ?6, 'succes')
              ON CONFLICT(id) DO UPDATE SET
                  url_source = excluded.url_source,
@@ -1404,17 +1494,19 @@ fn importer_liste_onu_inner(
                  nb_entrees = excluded.nb_entrees,
                  statut = 'succes'",
             params![
-                crate::watchlist_onu::SOURCE_ONU,
-                crate::watchlist_onu::URL_SOURCE_ONU,
+                source.nom,
+                source.urls.first().copied().unwrap_or_default(),
                 liste.version,
                 liste.genere_le,
                 Utc::now().format("%Y-%m-%d %H:%M:%S").to_string(),
                 liste.entrees.len() as i64,
+                source.autorite,
+                source.juridiction,
             ],
         )
         .map_err(db_error)?;
 
-    rebuild_watchlist_name_index(&transaction)?;
+    reindexer_noms(&transaction, Some(source.nom))?;
     let noms_indexes: i64 = transaction
         .query_row("SELECT COUNT(*) FROM watchlist_names", [], |row| row.get(0))
         .map_err(db_error)?;
@@ -1430,17 +1522,59 @@ fn importer_liste_onu_inner(
     })
 }
 
-fn rebuild_watchlist_name_index(connection: &Connection) -> Result<(), String> {
+fn marquer_telechargement(connection: &Connection, source: &str, le: &str) -> Result<(), String> {
     connection
-        .execute_batch("DELETE FROM watchlist_name_components; DELETE FROM watchlist_names;")
+        .execute("UPDATE watchlist_sources SET telecharge_le = ?2 WHERE id = ?1", params![source, le])
         .map_err(db_error)?;
+    Ok(())
+}
+
+/// Client de la base centrale, tel que le poste le crible.
+pub struct ClientCentralIdentite {
+    pub id: String,
+    pub nom: String,
+    pub prenoms: String,
+    pub date_naissance: Option<String>,
+    pub npi: Option<String>,
+}
+
+fn rebuild_watchlist_name_index(connection: &Connection) -> Result<(), String> {
+    reindexer_noms(connection, None)
+}
+
+/// Reconstruit l'index des noms, pour une seule source ou pour toutes. Une
+/// source à la fois : réindexer les ~30 000 entrées de toutes les listes à
+/// chaque téléchargement serait inutilement long.
+fn reindexer_noms(connection: &Connection, source: Option<&str>) -> Result<(), String> {
+    match source {
+        None => connection
+            .execute_batch("DELETE FROM watchlist_name_components; DELETE FROM watchlist_names;")
+            .map_err(db_error)?,
+        Some(source) => {
+            connection
+                .execute(
+                    "DELETE FROM watchlist_name_components WHERE name_id IN (
+                         SELECT n.id FROM watchlist_names n JOIN watchlist_entries e ON e.id = n.entry_id
+                          WHERE e.source = ?1)",
+                    params![source],
+                )
+                .map_err(db_error)?;
+            connection
+                .execute(
+                    "DELETE FROM watchlist_names WHERE entry_id IN (SELECT id FROM watchlist_entries WHERE source = ?1)",
+                    params![source],
+                )
+                .map_err(db_error)?;
+        }
+    }
     let mut statement = connection
         .prepare(
-            "SELECT id, nom_complet, alias, qualite_alias FROM watchlist_entries WHERE actif = 1",
+            "SELECT id, nom_complet, alias, qualite_alias FROM watchlist_entries
+              WHERE actif = 1 AND (?1 IS NULL OR source = ?1)",
         )
         .map_err(db_error)?;
     let rows = statement
-        .query_map([], |row| {
+        .query_map(params![source], |row| {
             Ok((
                 row.get::<_, String>(0)?,
                 row.get::<_, String>(1)?,
@@ -1465,26 +1599,23 @@ fn rebuild_watchlist_name_index(connection: &Connection) -> Result<(), String> {
         }
         for (nom, principal, qualite) in noms {
             connection
-                .execute(
+                .prepare_cached(
                     "INSERT OR IGNORE INTO watchlist_names (entry_id, nom, est_principal, qualite)
                      VALUES (?1, ?2, ?3, ?4)",
-                    params![entry_id, nom, principal as i64, qualite],
                 )
+                .and_then(|mut st| st.execute(params![entry_id, nom, principal as i64, qualite]))
                 .map_err(db_error)?;
             let name_id: i64 = connection
-                .query_row(
-                    "SELECT id FROM watchlist_names WHERE entry_id = ?1 AND nom = ?2",
-                    params![entry_id, nom],
-                    |row| row.get(0),
-                )
+                .prepare_cached("SELECT id FROM watchlist_names WHERE entry_id = ?1 AND nom = ?2")
+                .and_then(|mut st| st.query_row(params![entry_id, nom], |row| row.get(0)))
                 .map_err(db_error)?;
             for composant in composants_nom_phonetique(&nom) {
                 connection
-                    .execute(
+                    .prepare_cached(
                         "INSERT OR IGNORE INTO watchlist_name_components (name_id, composant)
                          VALUES (?1, ?2)",
-                        params![name_id, composant],
                     )
+                    .and_then(|mut st| st.execute(params![name_id, composant]))
                     .map_err(db_error)?;
             }
         }
@@ -1705,6 +1836,10 @@ fn cribler_identite_inner(
         .collect();
 
     resultats.sort_by(|a, b| b.similarite.partial_cmp(&a.similarite).unwrap());
+    // Une inscription trouvée par plusieurs de ses noms n'est montrée qu'une
+    // fois, avec son meilleur score.
+    let mut vues = std::collections::HashSet::new();
+    resultats.retain(|r| vues.insert(r.watchlist_entry_id.clone()));
     Ok(resultats)
 }
 
