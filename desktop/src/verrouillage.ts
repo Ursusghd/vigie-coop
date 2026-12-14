@@ -55,6 +55,13 @@ function afficherVoile(session: Session) {
       verrouille = false;
       armer();
     } catch (erreur) {
+      // Session réellement fermée (application relancée, déconnexion
+      // forcée) : retour à l'écran de connexion plutôt qu'un verrou sans issue.
+      if (/session expir/i.test(String(erreur))) {
+        arreterSurveillance();
+        location.reload();
+        return;
+      }
       const zone = voile.querySelector<HTMLElement>("#erreur-verrou")!;
       zone.textContent = String(erreur);
       zone.hidden = false;

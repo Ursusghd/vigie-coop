@@ -533,8 +533,13 @@ impl AuthState {
     }
 }
 
+/// Une session verrouillée n'expire pas : le verrou refuse déjà toute
+/// commande, et seul le bon mot de passe le lève. L'expiration ne sert que si
+/// l'écran ne s'est pas verrouillé. Sans cela, un agent absent plus de
+/// trente minutes restait bloqué devant l'écran verrouillé : même le bon mot
+/// de passe répondait « Session expirée ».
 fn expirer_si_inactive(session: &mut Option<Session>) {
-    if session.as_ref().is_some_and(|s| s.derniere_activite.elapsed() > EXPIRATION_INACTIVITE) {
+    if session.as_ref().is_some_and(|s| !s.verrouillee && s.derniere_activite.elapsed() > EXPIRATION_INACTIVITE) {
         *session = None;
     }
 }
@@ -776,6 +781,27 @@ mod tests {
         assert!(etat.exiger_conformite().is_err());
         etat.deverrouiller("demo").unwrap();
         assert!(etat.exiger_conformite().is_ok());
+    }
+
+    #[test]
+    fn une_session_verrouillee_se_deverrouille_meme_apres_une_longue_absence() {
+        let etat = etat_demo();
+        etat.se_connecter("conformite.dantokpa", "demo").unwrap();
+        etat.verrouiller().unwrap();
+        let il_y_a_une_heure = Instant::now().checked_sub(Duration::from_secs(60 * 60)).unwrap();
+        etat.session.lock().unwrap().as_mut().unwrap().derniere_activite = il_y_a_une_heure;
+        assert!(etat.session_courante().unwrap().is_some());
+        etat.deverrouiller("demo").unwrap();
+        assert!(etat.exiger_conformite().is_ok());
+    }
+
+    #[test]
+    fn une_session_ouverte_non_verrouillee_expire_apres_trente_minutes() {
+        let etat = etat_demo();
+        etat.se_connecter("conformite.dantokpa", "demo").unwrap();
+        let il_y_a_une_heure = Instant::now().checked_sub(Duration::from_secs(60 * 60)).unwrap();
+        etat.session.lock().unwrap().as_mut().unwrap().derniere_activite = il_y_a_une_heure;
+        assert!(etat.session_courante().unwrap().is_none());
     }
 
     #[test]
