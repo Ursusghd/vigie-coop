@@ -3,6 +3,7 @@
 // Le texte d'origine reste dans la console pour le support.
 
 const REGLES: Array<[RegExp, string]> = [
+  [/statement timeout|canceling statement|57014/i, "La recherche a pris trop de temps. Réessayez, ou précisez le nom."],
   [/SESSION_REMPLACEE/i, "Votre compte s'est connecté sur un autre appareil : reconnectez-vous."],
   [/session expir|jwt expired|invalid jwt|token.*expired/i, "Session expirée : reconnectez-vous."],
   [/error sending request|failed to fetch|networkerror|connection refused|dns error|timed out|tcp connect|injoignable|non joignable/i,

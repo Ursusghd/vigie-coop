@@ -304,3 +304,42 @@ pub(crate) mod cle {
         }
     }
 }
+
+/// Bases des moteurs (réseau, identités, profilage, règles) d'un poste qui a
+/// tourné en mode démonstration : elles contiennent des clients et des
+/// listes fictifs. Au démarrage, si un marqueur connu du jeu de
+/// démonstration y est trouvé, ces quatre bases sont mises de côté
+/// (renommées « .demo-retiree », rien n'est effacé) et le poste repart avec
+/// des bases propres. Comptes, journal d'audit et copie hors ligne ne sont
+/// jamais touchés.
+pub fn retirer_bases_demo(repertoire: &Path) {
+    const MARQUEURS: [(&str, &str); 3] = [
+        ("vigie-coop-identity.sqlite", "SELECT 1 FROM watchlist_entries WHERE id IN ('wl-ppe-bj-01', 'wl-onu-2253-01') LIMIT 1"),
+        ("vigie-coop-identity.sqlite", "SELECT 1 FROM client_identities WHERE id IN ('ci_kouassi_1', 'ci_koffi') LIMIT 1"),
+        ("vigie-coop-profilage.sqlite", "SELECT 1 FROM profil_clients WHERE id IN ('pc-kouassi', 'pc-adeyemi', 'pc-diallo') LIMIT 1"),
+    ];
+    let demo = MARQUEURS.iter().any(|(fichier, sql)| {
+        let chemin = repertoire.join(fichier);
+        chemin.exists()
+            && ouvrir(&chemin)
+                .ok()
+                .and_then(|c| c.query_row(sql, [], |_| Ok(())).ok())
+                .is_some()
+    });
+    if !demo {
+        return;
+    }
+    let horodatage = chrono::Utc::now().format("%Y%m%d-%H%M%S");
+    for nom in ["vigie-coop-network.sqlite", "vigie-coop-identity.sqlite", "vigie-coop-profilage.sqlite", "vigie-coop-regles.sqlite"] {
+        let chemin = repertoire.join(nom);
+        if chemin.exists() {
+            let _ = std::fs::rename(&chemin, repertoire.join(format!("{nom}.{horodatage}.demo-retiree")));
+        }
+        for suffixe in ["-wal", "-shm"] {
+            let mut annexe = chemin.as_os_str().to_owned();
+            annexe.push(suffixe);
+            let _ = std::fs::remove_file(annexe);
+        }
+    }
+    eprintln!("Bases du mode démonstration mises de côté : le poste repart avec des bases propres");
+}

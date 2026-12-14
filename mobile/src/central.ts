@@ -225,9 +225,11 @@ export async function validerSecondFacteur(c: ConnexionEnCours, code: string): P
   const o = await appel("/rest/v1/rpc/vigie_ouvrir_session", {
     methode: "POST",
     jeton: jetons.access_token,
-    corps: { p_appareil: "telephone" },
+    corps: { p_appareil: "telephone", p_appareil_id: identifiantAppareil() },
   });
-  if (!o.ok && o.statut !== 404) throw new ErreurCentrale(messageDuServeur(o.corps, "Ouverture de session refusée."), "refus");
+  if (!o.ok && o.statut !== 404) {
+    throw new ErreurCentrale(messageDuServeur(o.corps, "Ouverture de session refusée.").replace("COMPTE_DEJA_OUVERT : ", ""), "refus");
+  }
   const autreSessionFermee = o.ok && (o.corps as { remplacee?: boolean } | null)?.remplacee === true;
   const session = ouvrirSession({
     nom: profil.nom,
@@ -255,6 +257,28 @@ export async function validerSecondFacteur(c: ConnexionEnCours, code: string): P
   }
   tracerActe("connexion", "session", "double authentification");
   return session;
+}
+
+/** Connexion sans réseau : mot de passe vérifié sur le téléphone, si la
+ * dernière connexion complète y date de moins de 7 jours ET si ce téléphone
+ * détient encore la place du compte (pas de déconnexion faite en ligne
+ * depuis, pas d'éjection). La session reprend seule avec le serveur au
+ * retour du réseau. */
+export async function connexionHorsLigne(identifiant: string, motDePasse: string): Promise<Session> {
+  const id = await verifierHorsLigne(identifiant, motDePasse);
+  if (!id.rafraichissement) {
+    throw new Error("Connexion impossible sans réseau : ce compte a été fermé sur ce téléphone. La prochaine connexion demande le réseau.");
+  }
+  return ouvrirSession({
+    nom: id.profil.nom,
+    role: id.profil.role as Role,
+    agence: id.profil.agence,
+    identifiant: id.identifiant,
+    email: id.email,
+    jeton: "",
+    rafraichissement: id.rafraichissement,
+    expire: 0,
+  });
 }
 
 /** Ré-authentification : le mot de passe est revérifié par le serveur, pas
@@ -304,6 +328,8 @@ async function requete<T>(chemin: string, options: { methode?: string; corps?: u
   if (!r.ok) {
     const message = messageDuServeur(r.corps, "Action impossible. Réessayez ou contactez l'administrateur.");
     if (message.includes("SESSION_REMPLACEE")) {
+      // Éjecté : ce téléphone ne détient plus la place du compte.
+      majRafraichissement(sessionActive()?.identifiant, undefined);
       // main.ts affiche la fenêtre de déconnexion avec son décompte, où que
       // la personne se trouve dans l'application.
       window.dispatchEvent(new CustomEvent("vigie:session-remplacee"));
@@ -338,7 +364,25 @@ export const appelerFonction = (fonction: string, parametres: Record<string, unk
  * déconnexion, impression). Les autres sont inscrits par la base elle-même.
  * Le jeton est pris tout de suite : l'appel peut précéder une déconnexion.
  * Un échec d'envoi ne bloque jamais la personne. */
-/** Déconnexion volontaire : libère la place de ce téléphone dans la base. */
+/** Identifiant de cette installation : la base reconnaît le même téléphone
+ * qui se reconnecte (après un plantage, par exemple). */
+function identifiantAppareil(): string {
+  const cle = "vigiecoop.mobile.appareil";
+  try {
+    let id = localStorage.getItem(cle);
+    if (!id) {
+      id = crypto.randomUUID();
+      localStorage.setItem(cle, id);
+    }
+    return id;
+  } catch {
+    return "";
+  }
+}
+
+/** Déconnexion volontaire : libère la place de ce téléphone dans la base.
+ * Une fois la place libérée, un autre téléphone peut ouvrir ce compte : ce
+ * téléphone ne pourra donc plus le rouvrir sans réseau. */
 export function fermerSessionCentrale() {
   const session = sessionActive();
   if (!session || !session.jeton) return;
@@ -346,7 +390,11 @@ export function fermerSessionCentrale() {
     methode: "POST",
     jeton: session.jeton,
     corps: { p_appareil: "telephone" },
-  }).catch(() => undefined);
+  })
+    .then((r) => {
+      if (r.ok) majRafraichissement(session.identifiant, undefined);
+    })
+    .catch(() => undefined);
 }
 
 export function tracerActe(type: string, objet: string, detail = "") {

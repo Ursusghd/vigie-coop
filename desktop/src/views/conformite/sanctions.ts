@@ -1,3 +1,4 @@
+import { messageUtilisateur } from "../../erreurs";
 import { chercherOfficiels, type OfficielPpe } from "../../central-api";
 import { sessionActive } from "../../auth";
 import {
@@ -50,27 +51,16 @@ function libelleChemin(chemin: string): string {
   return libelles[chemin] ?? chemin;
 }
 
-function sourcesHtml(sources: WatchlistHealth[], messageImport: string): string {
-  const barre = `<div class="screening-actions" style="margin-bottom: var(--space-3);">
-      <span>${messageImport ? echapper(messageImport) : "Référentiels de criblage"}</span>
+function sourcesHtml(_sources: WatchlistHealth[], messageImport: string): string {
+  // Seulement la mise à jour de la liste ONU et son résultat : le détail
+  // des sources n'est pas affiché à l'agent.
+  return `<div class="screening-actions" style="margin-bottom: var(--space-3);">
+      <span>${messageImport ? echapper(messageImport) : ""}</span>
       <div>
         <input type="file" accept=".xml" id="fichier-onu" hidden />
         <button class="btn btn--sm" id="charger-onu">Mettre à jour la liste ONU (XML)</button>
       </div>
     </div>`;
-  if (sources.length === 0) {
-    return `${barre}<div class="source-health source-health--alerte"><strong>Aucune source enregistrée</strong><span>Le filtrage ne peut pas être considéré à jour.</span></div>`;
-  }
-  return `${barre}<div class="source-health-grid">${sources
-    .map(
-      (source) => `<div class="source-health ${source.fraiche ? "" : "source-health--alerte"}">
-        <span class="source-health__status">${source.fraiche ? "À jour" : "Mise à jour requise"}</span>
-        <strong>${echapper(source.source)}</strong>
-        <span>${echapper(source.versionListe)} · ${source.nbEntrees} entrée${source.nbEntrees > 1 ? "s" : ""}</span>
-        <small>${echapper(source.autorite)} · ${echapper(source.juridiction)}</small>
-      </div>`,
-    )
-    .join("")}</div>`;
 }
 
 function correspondanceHtml(item: SanctionsMatch | undefined, total: number): string {
@@ -199,7 +189,7 @@ function criblageHtml(
     return `<section class="surface screening-case"><div class="surface__body">${champsForm}</div></section>`;
   }
   if (recherche) {
-    return `<section class="surface screening-case"><div class="surface__body">${champsForm}<div class="empty"><div class="empty__title">Recherche en cours...</div></div></div></section>`;
+    return `<section class="surface screening-case"><div class="surface__body">${champsForm}<div class="barre-progression"></div><div class="barre-progression__texte">Recherche dans les listes du poste et dans les listes officielles de PPE, y compris les noms mal écrits…</div></div></section>`;
   }
 
   const corpsResultats =
@@ -401,14 +391,14 @@ export function renderSanctions(container: HTMLElement) {
             .then((r) => (officiels = r))
             .catch((x) => {
               officiels = [];
-              erreurOfficiels = x instanceof Error ? x.message : String(x);
+              erreurOfficiels = messageUtilisateur(x);
             })
         : Promise.resolve();
       try {
         // Listes du poste : nom et prénoms requis par le moteur local.
         resultatsCriblage = prenoms ? await criblerIdentite(saisie) : [];
       } catch (cause) {
-        erreurCriblage = String(cause);
+        erreurCriblage = messageUtilisateur(cause);
         resultatsCriblage = null;
       } finally {
         await central;

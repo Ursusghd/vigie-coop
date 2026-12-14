@@ -41,7 +41,6 @@ import { renderRapprochements } from "./views/conformite/rapprochements";
 import { renderRapports } from "./views/conformite/rapports";
 import { renderJournal } from "./views/conformite/journal";
 import { renderImports } from "./views/conformite/imports";
-import { statutOnu } from "./views/etat";
 import { renderProfilage } from "./views/conformite/profilage";
 import { renderRegles } from "./views/conformite/regles";
 import { renderCatalogue } from "./views/conformite/catalogue";
@@ -53,7 +52,6 @@ import { renderLogin } from "./views/login";
 import { seDeconnecter, sessionActive, synchroniserSession, type Role, type Session } from "./auth";
 import { surveillerInactivite, arreterSurveillance } from "./verrouillage";
 import logoUrl from "./assets/icon-source.svg";
-import { etatSources } from "./identity-api";
 import { changerHorsLigne } from "./mode";
 import { installerProtections } from "./erreurs";
 
@@ -188,7 +186,6 @@ function buildShell(session: Session): HTMLElement {
         <span class="statusbar__item statusbar__agence">VIGIE-Coop${session.agence ? ` · ${echapperHtml(session.agence)}` : ""}</span>
         <span class="statusbar__spacer"></span>
         <span class="statusbar__item" id="statut-reseau"></span>
-        <span class="statusbar__item" id="statut-listes"></span>
         <span class="statusbar__item" id="statut-sync"></span>
       </div>
       <div class="body">
@@ -289,23 +286,8 @@ function suivreBaseCentrale(racine: HTMLElement) {
 }
 
 async function majBarreEtat(racine: HTMLElement) {
+  // Barre d'état : seulement la connexion et la synchronisation.
   suivreBaseCentrale(racine);
-
-  const listes = racine.querySelector("#statut-listes");
-  if (!listes) return;
-  const actualiser = async () => {
-    try {
-      const sources = await etatSources();
-      const onu = statutOnu(sources);
-      listes.textContent = onu.texte;
-      listes.classList.toggle("statusbar__item--alerte", onu.alerte);
-    } catch {
-      listes.innerHTML = `<span class="statusbar__dot statusbar__dot--warn"></span> État des listes indisponible`;
-      listes.classList.add("statusbar__item--alerte");
-    }
-    if (listes.isConnected) window.setTimeout(actualiser, 60000);
-  };
-  await actualiser();
 }
 
 const routesLocalesIndisponibles = new Set(["/conformite/tableau-bord", "/rapports", "/alertes", "/alerte", "/clients", "/client", "/validation", "/validation/dossier",

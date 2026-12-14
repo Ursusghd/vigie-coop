@@ -27,6 +27,7 @@ import {
   chargerClient,
   compterDossiersTransmis,
   connexionCentrale,
+  connexionHorsLigne,
   ErreurCentrale,
   chargerReseau,
   ouvrirAlerteCentrale,
@@ -202,7 +203,19 @@ function ecranConnexion(message = "") {
         }
         afficherErreur("Identifiant ou mot de passe incorrect.");
       })
-      .catch((e: unknown) => {
+      .catch(async (e: unknown) => {
+        // Sans réseau : mot de passe vérifié sur le téléphone, si celui-ci
+        // détient encore la place du compte.
+        if (e instanceof ErreurCentrale && e.nature === "reseau") {
+          try {
+            const session = await connexionHorsLigne(identifiant, mdp);
+            tracerActe("connexion", "session", "sans réseau, mot de passe vérifié sur le téléphone");
+            accueil(session);
+          } catch (h) {
+            afficherErreur(h instanceof Error ? h.message : "Connexion impossible sans réseau.");
+          }
+          return;
+        }
         afficherErreur(e instanceof ErreurCentrale ? e.message : "Connexion impossible.");
       })
       .finally(() => {

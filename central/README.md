@@ -24,6 +24,8 @@ A01 et A04).
 | `personnes-morales.sql` | Dossier d'ouverture d'une personne morale (raison sociale, forme juridique, RCCM, représentant légal, statuts vus) et de ses bénéficiaires effectifs (loi 2024-01, art. 2) ; à la validation, le client est créé avec ses bénéficiaires, comparés ensuite aux listes PPE. À jouer après `ppe.sql`. Rejouable. |
 | `reseaux.sql` | Séparation des données entre réseaux : chaque client, alerte et dossier est rattaché à un réseau ; règles d'accès restrictives, garde-fous d'écriture par déclencheur, fonctions de lecture filtrées, réglages (seuils, délais) par réseau. **À jouer en dernier**, et à rejouer après tout nouveau passage de `liaison.sql`, `ppe.sql` ou `ppe-listes.sql`. Rejouable. |
 | `agences.sql` | Rattachement des comptes à une agence de la table bancaire `branches` : le superadmin choisit l'agence à la création (ou la change), un agent de conformité ne voit et ne traite que les dossiers des front officers de son agence ; alertes, profilage et PPE restent visibles par toute la conformité. **À jouer après `reseaux.sql`.** Rejouable. |
+| `ppe-recherche.sql` | Recherche PPE rapide et tolérante aux fautes (formes phonétiques précalculées, comparaison native) : 1 à 2 s sur plus de 5 000 noms, sans coupure du serveur. À jouer après `ppe-listes.sql`. Rejouable. |
+| `sessions.sql` | Un compte ne peut être ouvert que sur un seul poste et un seul téléphone, même hors ligne : connexion refusée ailleurs tant que la session n'est pas fermée, libérée par le superadmin (`vigie_sa_liberer`) ou sans nouvelles depuis 12 h. À jouer après `administration.sql` (en fin de liste). Rejouable. |
 | `evaluation-ppe.sql` | Mesure de la comparaison des noms (précision, rappel, F1) sur 30 cas fictifs étiquetés, règle exacte contre règle actuelle. Lecture seule. |
 | `donnees-demo.sql` | Remise à zéro avant une séance de test : alertes non lues, 5 dossiers membres, pièces. |
 | `tests-roles.sql` | Vérifie les règles d'accès sous chaque rôle, puis annule tout (`rollback`). |
@@ -31,8 +33,9 @@ A01 et A04).
 ## Ordre de passage
 
 `schema.sql` → `liaison.sql` → `ppe.sql` → `administration.sql` →
-`ppe-listes.sql` → `conflits.sql` → `personnes-morales.sql` → `reseaux.sql`
-→ `agences.sql` (ces deux-là toujours en dernier), puis au besoin `donnees-enrichies.sql` et `donnees-demo.sql`.
+`ppe-listes.sql` → `ppe-recherche.sql` → `conflits.sql` → `personnes-morales.sql`
+→ `reseaux.sql` → `agences.sql` → `sessions.sql` (ces trois-là toujours en
+dernier), puis au besoin `donnees-enrichies.sql` et `donnees-demo.sql`.
 Chaque script est rejouable ; `tests-roles.sql` se joue à part.
 
 ## D'où viennent les données

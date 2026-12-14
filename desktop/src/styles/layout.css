@@ -222,7 +222,10 @@
   flex-shrink: 0;
 }
 
-@media (max-width: 1320px) {
+/* Menu en barre horizontale seulement sur un écran étroit : la fenêtre du
+   poste (1 280 px, souvent moins sous Windows avec la mise à l'échelle)
+   garde le menu à gauche, comme sous Linux. */
+@media (max-width: 900px) {
   .shell {
     grid-template-rows: var(--statusbar-height) 1fr;
   }

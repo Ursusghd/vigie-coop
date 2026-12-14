@@ -213,10 +213,15 @@ export function renderPpeCentral(container: HTMLElement) {
         texte: (f.elements.namedItem("texte") as HTMLInputElement).value.trim(),
         pays: (f.elements.namedItem("pays") as HTMLSelectElement).value,
       };
+      // Barre de progression pendant la recherche (plus de 5 000 personnes).
+      const zone = racine.querySelector<HTMLElement>("[data-recherche]");
+      zone?.querySelectorAll<HTMLButtonElement | HTMLInputElement | HTMLSelectElement>("button, input, select").forEach((c) => (c.disabled = true));
+      zone?.insertAdjacentHTML("afterend", `<div id="progression-ppe"><div class="barre-progression"></div><div class="barre-progression__texte">Recherche dans les listes officielles, y compris les noms mal écrits…</div></div>`);
       try {
         resultats = await chercherOfficiels(recherche.pays || null, recherche.texte);
         dessiner();
       } catch (x) {
+        resultats = null;
         dessiner("", texteErreur(x));
       }
     });

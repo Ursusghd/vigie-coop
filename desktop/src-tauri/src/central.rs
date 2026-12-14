@@ -30,6 +30,24 @@ const DELAI_RESEAU: Duration = Duration::from_secs(12);
 const DUREE_ATTENTE_CODE: Duration = Duration::from_secs(5 * 60);
 
 pub const ERREUR_IDENTIFIANTS: &str = "Identifiant ou mot de passe incorrect";
+/// Identifiant de cette installation du poste (créé une fois, lib.rs) :
+/// permet à la base de reconnaître le même poste qui se reconnecte.
+static APPAREIL_ID: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
+pub fn definir_appareil(repertoire: &std::path::Path) {
+    let chemin = repertoire.join("appareil-id.txt");
+    let id = std::fs::read_to_string(&chemin)
+        .ok()
+        .map(|t| t.trim().to_string())
+        .filter(|t| !t.is_empty())
+        .unwrap_or_else(|| {
+            let nouveau = uuid::Uuid::new_v4().to_string();
+            let _ = std::fs::write(&chemin, &nouveau);
+            nouveau
+        });
+    let _ = APPAREIL_ID.set(id);
+}
+
 pub const ERREUR_RESEAU: &str = "Base centrale non joignable pour le moment.";
 /// Session de connexion ouverte sans réseau (mot de passe vérifié sur le
 /// poste) : pas encore de jetons du serveur. Traité comme une absence de
@@ -474,13 +492,16 @@ impl CentralState {
                 reqwest::Method::POST,
                 "/rest/v1/rpc/vigie_ouvrir_session",
                 Some(&jeton2),
-                Some(serde_json::json!({ "p_appareil": "poste" })),
+                Some(serde_json::json!({ "p_appareil": "poste", "p_appareil_id": APPAREIL_ID.get() })),
             )
             .await?;
         match statut {
             200 => profil.autre_session_fermee = corps["remplacee"].as_bool().unwrap_or(false),
             404 => {}
-            _ => return Err(message(&corps, "Ouverture de session refusée par la base centrale")),
+            _ => {
+                return Err(message(&corps, "Ouverture de session refusée par la base centrale")
+                    .replace("COMPTE_DEJA_OUVERT : ", ""))
+            }
         }
         if let Ok(mut garde) = self.attente.lock() {
             *garde = None;
@@ -548,20 +569,26 @@ impl CentralState {
 
     /// Déconnexion : laisse partir les actes en attente (3 secondes au plus,
     /// pour ne pas bloquer un poste sans réseau), puis oublie les jetons.
-    pub async fn fermer_apres_envoi(&self) {
+    /// Renvoie vrai si la place du poste a bien été libérée dans la base.
+    pub async fn fermer_apres_envoi(&self) -> bool {
         let limite = Instant::now() + Duration::from_secs(3);
         while self.actes.load(Ordering::SeqCst) > 0 && Instant::now() < limite {
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
         // Libère la place du poste dans la base (sans attendre plus de 3 s).
+        let mut liberee = false;
         if self.session_ouverte() {
-            let _ = tokio::time::timeout(
-                Duration::from_secs(3),
-                self.fonction("vigie_fermer_session", serde_json::json!({ "p_appareil": "poste" })),
-            )
-            .await;
+            liberee = matches!(
+                tokio::time::timeout(
+                    Duration::from_secs(3),
+                    self.fonction("vigie_fermer_session", serde_json::json!({ "p_appareil": "poste" })),
+                )
+                .await,
+                Ok(Ok(_))
+            );
         }
         self.fermer();
+        liberee
     }
 
     /// Oublie les jetons : déconnexion de l'agent.

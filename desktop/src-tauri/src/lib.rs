@@ -731,15 +731,22 @@ async fn se_deconnecter(
     auth: State<'_, AuthState>,
     central: State<'_, CentralState>,
     journal: State<'_, JournalState>,
+    cache: State<'_, CacheCentral>,
 ) -> Result<(), String> {
     let trace = match auth.exiger_connecte() {
         Ok(acteur) => journal.tracer(&acteur, "deconnexion", "session", ""),
         Err(_) => Ok(()),
     };
+    let email = auth.email_session_centrale().ok().flatten();
     auth.se_deconnecter()?;
     // Les jetons sont oubliés quoi qu'il arrive, après un court délai laissé
     // aux derniers actes pour atteindre le journal central.
-    central.fermer_apres_envoi().await;
+    let liberee = central.fermer_apres_envoi().await;
+    // Place libérée dans la base : un autre poste peut maintenant ouvrir ce
+    // compte, donc ce poste ne doit plus pouvoir le rouvrir sans réseau.
+    if let (true, Some(email)) = (liberee, email) {
+        let _ = cache.changer_rafraichissement(&email, None);
+    }
     trace
 }
 
@@ -830,6 +837,12 @@ async fn se_connecter_central(
                     .unwrap_or(false);
                 if !recente {
                     return Err(CONNEXION_HORS_LIGNE_IMPOSSIBLE.to_string());
+                }
+                // Le poste ne détient plus la place du compte (déconnexion
+                // faite en ligne, ou session remplacée) : un autre appareil
+                // peut l'occuper, la connexion demande donc le réseau.
+                if identite.rafraichissement.is_none() {
+                    return Err("Connexion impossible sans réseau : ce compte a été fermé sur ce poste (déconnexion). La prochaine connexion demande le réseau.".to_string());
                 }
                 let vue = vue_depuis_profil(&identite.profil)?;
                 let session = auth.ouvrir_session_centrale(vue, identite.email.clone())?;
@@ -1315,7 +1328,11 @@ async fn exporter_rapport_activite(
 /// alors la session locale) ; l'écran affiche le décompte de 30 secondes.
 /// Ne compte pas comme une activité de l'agent.
 #[tauri::command]
-async fn central_verifier_session(auth: State<'_, AuthState>, central: State<'_, CentralState>) -> Result<bool, String> {
+async fn central_verifier_session(
+    auth: State<'_, AuthState>,
+    central: State<'_, CentralState>,
+    cache: State<'_, CacheCentral>,
+) -> Result<bool, String> {
     if !central.session_ouverte() {
         // Session ouverte sans réseau : rien à vérifier tant que le serveur
         // n'est pas joignable ; pas de décompte de déconnexion.
@@ -1324,7 +1341,13 @@ async fn central_verifier_session(auth: State<'_, AuthState>, central: State<'_,
     match central.fonction("vigie_session_valide", serde_json::json!({})).await {
         Ok(valeur) => Ok(valeur.as_bool().unwrap_or(false)),
         // Base d'une version antérieure, sans cette fonction : rien à signaler.
-        Err(erreur) if erreur.contains(central::SESSION_REMPLACEE) => Err(erreur),
+        Err(erreur) if erreur.contains(central::SESSION_REMPLACEE) => {
+            // Éjecté : ce poste ne détient plus la place du compte.
+            if let Ok(Some(email)) = auth.email_session_centrale() {
+                let _ = cache.changer_rafraichissement(&email, None);
+            }
+            Err(erreur)
+        }
         Err(_) => Ok(true),
     }
 }
@@ -1573,6 +1596,9 @@ async fn suivre_centrale(app: AppHandle) {
                             let _ = journal.tracer(&acteur, "acte_envoye", "base centrale", &libelle);
                         }
                         Err(erreur) if erreur_de_reseau(&erreur) => break,
+                        // Session remplacée : la file reste sur le poste et
+                        // partira à la prochaine connexion complète.
+                        Err(erreur) if erreur.contains(central::SESSION_REMPLACEE) => break,
                         Err(erreur) => {
                             let _ = cache.retirer(id);
                             let _ = journal.tracer(&acteur, "acte_refuse", "base centrale", &format!("{libelle} : {erreur}"));
@@ -1826,6 +1852,8 @@ pub fn run() {
             // ou créée avant la première ouverture de base.
             base::preparer_cle(&app_data_dir)
                 .map_err(|error| format!("Clé des bases indisponible : {error}"))?;
+            // Bases d'un ancien mode démonstration : mises de côté.
+            base::retirer_bases_demo(&app_data_dir);
             let auth_state = AuthState::open(&app_data_dir.join("vigie-coop-auth.sqlite"), donnees_demo)
                 .map_err(|error| format!("Initialisation des comptes impossible : {error}"))?;
             app.manage(auth_state);
@@ -1834,6 +1862,7 @@ pub fn run() {
                 .map_err(|error| format!("Copie locale de la base centrale impossible : {error}"))?;
             app.manage(cache_central);
             app.manage(Mutex::new(EtatHorsLigne::default()));
+            central::definir_appareil(&app_data_dir);
             let config_centrale = ConfigCentrale::charger(&app_data_dir);
             if let Some(config) = &config_centrale {
                 let _ = config;
