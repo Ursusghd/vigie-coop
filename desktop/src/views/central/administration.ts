@@ -173,7 +173,7 @@ export function renderComptes(container: HTMLElement) {
     const bouton = (id: typeof filtre, libelle: string, n: number) =>
       `<button class="filter${filtre === id ? " is-active" : ""}" data-filtre="${id}">${libelle}<span class="filter__compte">${n}</span></button>`;
     racine.innerHTML = `
-      ${entete("Superadmin · base centrale", "Comptes", "Les comptes des agents, sur le poste comme sur le téléphone. Chaque acte est inscrit au journal.",
+      ${entete("Superadmin · données partagées", "Comptes", "Les comptes des agents, sur le poste comme sur le téléphone. Chaque acte est inscrit au journal.",
         `<button class="btn btn--primary" id="nouveau">Nouveau compte</button>`)}
       ${bandeau(info, erreur)}
       ${formulaire()}
@@ -319,7 +319,7 @@ export function renderRapportActivite(container: HTMLElement) {
       const r = rapport;
       const fichier = await exporterRapportActivite({
         titre: "Rapport d'activité des agences - VIGIE-Coop",
-        sousTitre: `${r.coopec} · période du ${jour(r.du)} au ${jour(r.au)} · lu dans la base centrale le ${instant(r.genereLe)}`,
+        sousTitre: `${r.coopec} · période du ${jour(r.du)} au ${jour(r.au)} · actualisé le ${instant(r.genereLe)}`,
         sections: sections(r).map((s) => ({
           titre: s.titre,
           lignes: s.lignes.length
@@ -346,7 +346,7 @@ export function renderRapportActivite(container: HTMLElement) {
   function dessiner() {
     if (!racine.isConnected) return;
     racine.innerHTML = `
-      ${entete("Superadmin · base centrale", "Rapport d'activité", "Ce que chaque agence a fait sur la période, d'après le journal commun. Aucun nom de client n'y figure.",
+      ${entete("Superadmin · données partagées", "Rapport d'activité", "Ce que chaque agence a fait sur la période, d'après le journal commun. Aucun nom de client n'y figure.",
         `<button class="btn" id="exporter" ${rapport ? "" : "disabled"}>Exporter en PDF</button>`)}
       ${bandeau(info, erreur)}
       <form id="periode" class="queue-toolbar" style="align-items:flex-end;gap:var(--space-3);">

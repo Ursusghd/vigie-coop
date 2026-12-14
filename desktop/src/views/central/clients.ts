@@ -50,7 +50,7 @@ export function blocsClient(c: FicheClient): string {
 export function renderClientsCentraux(container: HTMLElement) {
   const racine = nouvelleRacine(container);
   let clients: ClientResume[] = [];
-  racine.innerHTML = `${entete("Base centrale", "Clients", "Entreprises et membres particuliers.")}
+  racine.innerHTML = `${entete("Répertoire", "Clients", "Entreprises et membres particuliers.")}
     <div class="queue-toolbar"><label class="search-field"><span>Recherche</span><input id="recherche" placeholder="Nom, numéro, ville ou activité" /></label></div>
     <section class="surface"><div class="surface__body surface__body--flush table-scroll" id="liste">${vide("Chargement…")}</div></section>`;
   const liste = racine.querySelector<HTMLElement>("#liste")!;

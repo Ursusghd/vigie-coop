@@ -36,7 +36,7 @@ export function renderDossiersCentraux(container: HTMLElement) {
           <div class="dossier-card__actions">${badge(d.statut)}<button class="btn btn--sm" data-dossier="${e(d.id)}">Ouvrir</button></div>
         </div>`).join("")
       : vide("Rien ici"), true);
-    racine.innerHTML = `${entete("Base centrale · partagée avec les téléphones", front ? "Dossiers membres" : "Validation des dossiers",
+    racine.innerHTML = `${entete("Données partagées", front ? "Dossiers membres" : "Validation des dossiers",
       front ? "Complétez les dossiers, puis transmettez-les à la conformité." : "Dossiers transmis par les front officers. Un dossier validé devient un client, avec un compte.")}
       ${bandeau("", erreur)}
       ${dossiers === null ? (erreur ? "" : vide("Chargement…")) : groupe("À traiter", dossiers.filter(aTraiter)) + groupe(front ? "Transmis à la conformité" : "Déjà décidés", dossiers.filter((d) => !aTraiter(d)))}`;
@@ -301,7 +301,7 @@ export function renderPiecesCentrales(container: HTMLElement) {
   const dessiner = (info = "", erreur = "") => {
     if (!racine.isConnected) return;
     const vues = pieces.filter((p) => toutes || p.statut !== "valid");
-    racine.innerHTML = `${entete("Base centrale", "Pièces des clients", "Renouvelez une pièce expirée ou manquante après avoir vu l'original.",
+    racine.innerHTML = `${entete("Dossiers membres", "Pièces des clients", "Renouvelez une pièce expirée ou manquante après avoir vu l'original.",
       `<button class="btn" id="bascule">${toutes ? "Seulement à renouveler" : `Voir toutes (${pieces.length})`}</button>`)}
       ${bandeau(info, erreur)}
       ${surface(toutes ? "Toutes les pièces" : `À renouveler (${vues.length})`, vues.length ? `<table class="table"><thead><tr><th>Client</th><th>Pièce</th><th>Statut</th><th>Expire le</th><th>Nouvelle pièce</th></tr></thead><tbody>${vues

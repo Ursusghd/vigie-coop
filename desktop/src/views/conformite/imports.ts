@@ -10,8 +10,7 @@ import {
   type CoreImportResult,
   type FichierLu,
 } from "../../import-api";
-import { lireEtatApi, lireEtatDepot, renouvelerJetonApi, renouvelerJetonIntegration, type EtatApi, type ResultatDepot } from "../../appairage-api";
-import { openUrl } from "@tauri-apps/plugin-opener";
+import { lireEtatDepot, type ResultatDepot } from "../../appairage-api";
 
 // Import en trois temps : choisir le fichier, dire quelle colonne contient
 // quelle information, vérifier le résultat de la conversion. Rien n'est
@@ -213,10 +212,6 @@ function echapper(texte: string): string {
 }
 
 export function renderImports(container: HTMLElement) {
-  // Résultat du dernier renouvellement du jeton mobile : le chemin du
-  // fichier (jamais la valeur du jeton), ou l'erreur.
-  let etatJeton = "";
-  let etatApi: EtatApi | null = null;
   let depot: { dossier: string; derniers: ResultatDepot[] } | null = null;
   let preparation: Preparation | null = null;
   const states: Record<CoreImportKind, string> = {
@@ -229,8 +224,8 @@ export function renderImports(container: HTMLElement) {
       <div class="content__header">
         <div class="content__title">
           <span class="content__eyebrow">Alimentation locale</span>
-          <h1>Import core banking</h1>
-          <p class="content__subtitle">Pour les structures sans API, Vigie Coop accepte des fichiers batch. Après chaque import, le graphe réseau est recalculé, les opérations sont versées au profilage comportemental, dont la détection est relancée, puis les règles locales sont réévaluées.</p>
+          <h1>Import des opérations</h1>
+          <p class="content__subtitle">Importez les fichiers d'activité. Après chaque import, le graphe réseau est recalculé, le profilage comportemental est actualisé et les règles locales sont réévaluées.</p>
         </div>
       </div>
 
@@ -256,7 +251,7 @@ export function renderImports(container: HTMLElement) {
             <div><strong>Conversion</strong><span>Un montant écrit en texte (« 1 500 000 FCFA ») devient un nombre, les dates sont mises au même format. Une valeur incomprise fait rejeter sa ligne, avec le motif.</span></div>
             <div><strong>Réseau</strong><span>Les transactions importées alimentent les liens E1, E2 et E3.</span></div>
             <div><strong>Profilage</strong><span>Un dossier par compte. Dépôt rattaché au compte crédité, retrait et virement au compte débité ; sans type_operation, l'opération est lue comme un virement. Les alertes apparaissent dans Profilage et Alertes.</span></div>
-            <div><strong>Temps réel</strong><span>Sans API core banking, les traitements démarrent dès que le fichier est reçu.</span></div>
+            <div><strong>Traitement</strong><span>Les traitements démarrent dès que le fichier est reçu.</span></div>
           </div>
         </div>
       </section>
@@ -264,59 +259,18 @@ export function renderImports(container: HTMLElement) {
       <section class="surface import-guide">
         <div class="surface__header">
           <div>
-            <div class="surface__title">Import automatique depuis le core banking</div>
-            <div class="surface__meta">Les fichiers déposés dans ce dossier sont importés tout seuls (toutes les 30 secondes) ; la lecture directe de la base du core banking se règle dans connecteur.json.</div>
+            <div class="surface__title">Réception automatique des fichiers</div>
+            <div class="surface__meta">Les fichiers reçus sont traités automatiquement.</div>
           </div>
         </div>
         <div class="surface__body">
-          ${depot ? `<p>Dossier de dépôt : <code style="word-break:break-all;">${echapper(depot.dossier)}</code><br><span class="surface__meta">Sous-dossiers <code>comptes</code> et <code>transactions</code> ; les fichiers traités passent dans <code>traites</code>, les illisibles dans <code>rejetes</code> avec un rapport.</span></p>
+          ${depot ? `<p><span class="surface__meta">Les fichiers traités sont archivés ; les fichiers illisibles sont signalés avec un rapport.</span></p>
           ${depot.derniers.length ? `<table class="table"><thead><tr><th>Fichier</th><th>Nature</th><th>Résultat</th><th>Reçu</th></tr></thead><tbody>${depot.derniers.map((r) => `<tr><td>${echapper(r.fichier)}</td><td>${echapper(r.nature)}</td><td>${r.reussi ? "" : "❌ "}${echapper(r.message)}</td><td>${echapper(new Date(r.le).toLocaleString("fr-FR"))}</td></tr>`).join("")}</tbody></table>` : `<p class="surface__meta">Aucun fichier reçu depuis le démarrage.</p>`}` : "Lecture de l'état…"}
         </div>
       </section>
 
-      <section class="surface import-guide">
-        <div class="surface__header">
-          <div>
-            <div class="surface__title">API du poste : téléphone et système d'information</div>
-            <div class="surface__meta">${etatApi ? `${etatApi.https ? "HTTPS (ouverte au réseau)" : "HTTP, boucle locale seulement"} · port ${etatApi.port}` : "État de l'API en cours de lecture…"}</div>
-          </div>
-          <div>
-            <button class="btn" id="doc-api">Documentation (Swagger)</button>
-            <button class="btn" id="renouveler-jeton-api">Renouveler le jeton du téléphone</button>
-            <button class="btn" id="renouveler-jeton-integration">Renouveler le jeton d'intégration</button>
-          </div>
-        </div>
-        <div class="surface__body">
-          ${etatApi?.empreinteCertificat ? `<p><strong>Empreinte du certificat (SHA-256)</strong>, à comparer sur le téléphone avant d'accepter le certificat :<br><code style="word-break:break-all;">${echapper(etatApi.empreinteCertificat)}</code></p>` : ""}
-          ${etatApi ? `<p class="surface__meta">Jeton du téléphone (lecture seule) : ${echapper(etatApi.fichierJetonAppairage)}<br>Jeton d'intégration du système d'information (filtrage d'identité, dépôt d'opérations) : ${echapper(etatApi.fichierJetonIntegration)}</p>` : ""}
-          <p class="surface__meta">À renouveler après la perte d'un téléphone appairé, le départ d'un agent ou un changement de prestataire : l'ancien jeton est refusé immédiatement.</p>
-          ${etatJeton}
-        </div>
-      </section>
     `;
 
-    container.querySelector("#doc-api")?.addEventListener("click", () => {
-      const schema = etatApi?.https ? "https" : "http";
-      void openUrl(`${schema}://127.0.0.1:${etatApi?.port ?? 4737}/api/docs`).catch(() => undefined);
-    });
-    container.querySelector("#renouveler-jeton-integration")?.addEventListener("click", async () => {
-      try {
-        const chemin = await renouvelerJetonIntegration();
-        etatJeton = `<div class="feedback-bar">Nouveau jeton d'intégration écrit dans ${echapper(chemin)}.</div>`;
-      } catch (error) {
-        etatJeton = `<div class="form-error">${echapper(error instanceof Error ? error.message : String(error))}</div>`;
-      }
-      repeindre();
-    });
-    container.querySelector("#renouveler-jeton-api")?.addEventListener("click", async () => {
-      try {
-        const chemin = await renouvelerJetonApi();
-        etatJeton = `<div class="feedback-bar">Nouveau jeton écrit dans ${echapper(chemin)}.</div>`;
-      } catch (error) {
-        etatJeton = `<div class="form-error">${echapper(error instanceof Error ? error.message : String(error))}</div>`;
-      }
-      repeindre();
-    });
 
     container.querySelectorAll<HTMLInputElement>(".import-input").forEach((input) => {
       input.addEventListener("change", async () => {
@@ -396,12 +350,6 @@ export function renderImports(container: HTMLElement) {
   }
 
   repeindre();
-  void lireEtatApi()
-    .then((etat) => {
-      etatApi = etat;
-      if (container.isConnected) repeindre();
-    })
-    .catch(() => undefined);
   const suivreDepot = () =>
     void lireEtatDepot()
       .then((etat) => {

@@ -19,8 +19,6 @@ import { suivi } from "./connectivite";
 import { ouvrirSession, sessionActive, type Role, type Session } from "./auth";
 import type { Action, Alerte, CodeAction } from "./data";
 
-const CLE_URL = "vigiecoop.mobile.central_url";
-const CLE_CLE = "vigiecoop.mobile.central_cle";
 const DOMAINE_IDENTIFIANT = "vigiecoop.test";
 const DELAI_MS = 12_000;
 
@@ -29,36 +27,11 @@ export interface ConfigCentrale {
   cle: string;
 }
 
-function lire(cle: string): string {
-  try {
-    return localStorage.getItem(cle) ?? "";
-  } catch {
-    return "";
-  }
-}
-
-/** Réglage saisi sur le téléphone, sinon valeurs fournies à la construction
- * (VITE_CENTRAL_URL et VITE_CENTRAL_CLE, voir mobile/.env.example). */
+/** Configuration intégrée à la construction de l'application. */
 export function configCentrale(): ConfigCentrale | null {
-  const url = (lire(CLE_URL) || (import.meta.env.VITE_CENTRAL_URL as string | undefined) || "").trim().replace(/\/+$/, "");
-  const cle = (lire(CLE_CLE) || (import.meta.env.VITE_CENTRAL_CLE as string | undefined) || "").trim();
+  const url = ((import.meta.env.VITE_CENTRAL_URL as string | undefined) || "").trim().replace(/\/+$/, "");
+  const cle = ((import.meta.env.VITE_CENTRAL_CLE as string | undefined) || "").trim();
   return url && cle ? { url, cle } : null;
-}
-
-export function reglagesCentraleSaisis(): ConfigCentrale {
-  return {
-    url: lire(CLE_URL) || ((import.meta.env.VITE_CENTRAL_URL as string | undefined) ?? ""),
-    cle: lire(CLE_CLE) || ((import.meta.env.VITE_CENTRAL_CLE as string | undefined) ?? ""),
-  };
-}
-
-export function enregistrerConfigCentrale(url: string, cle: string) {
-  try {
-    localStorage.setItem(CLE_URL, url.trim());
-    localStorage.setItem(CLE_CLE, cle.trim());
-  } catch {
-    /* stockage indisponible */
-  }
 }
 
 /** `reseau` : serveur injoignable. `session` : il faut se reconnecter.
@@ -80,7 +53,7 @@ interface Reponse {
 
 async function appel(chemin: string, options: { methode?: string; corps?: unknown; jeton?: string } = {}): Promise<Reponse> {
   const config = configCentrale();
-  if (!config) throw new ErreurCentrale("La base centrale n'est pas configurée.", "config");
+  if (!config) throw new ErreurCentrale("Connexion indisponible. Contactez l'administrateur.", "config");
 
   const signaler = suivi("central");
   const controleur = new AbortController();
@@ -107,7 +80,7 @@ async function appel(chemin: string, options: { methode?: string; corps?: unknow
     return { ok: reponse.ok, statut: reponse.status, corps };
   } catch {
     signaler(false);
-    throw new ErreurCentrale("Base centrale injoignable. Vérifiez la connexion du téléphone.", "reseau");
+    throw new ErreurCentrale("Connexion indisponible. Vérifiez le réseau du téléphone.", "reseau");
   } finally {
     clearTimeout(delai);
   }
@@ -117,7 +90,7 @@ function messageDuServeur(corps: unknown, defaut: string): string {
   if (corps && typeof corps === "object") {
     const c = corps as Record<string, unknown>;
     const m = c.message ?? c.msg ?? c.error_description;
-    if (typeof m === "string" && m) return m;
+    if (typeof m === "string" && /SESSION_REMPLACEE/i.test(m)) return "SESSION_REMPLACEE";
   }
   return defaut;
 }
@@ -144,7 +117,7 @@ async function demanderJetons(email: string, motDePasse: string): Promise<Jetons
   // 400 : identifiant ou mot de passe faux. Tout autre refus (clé publique
   // invalide, projet en pause…) est un problème de réglage, pas de saisie.
   if (r.statut === 400) return null;
-  throw new ErreurCentrale(messageDuServeur(r.corps, `La base centrale a refusé la connexion (${r.statut}).`), "config");
+  throw new ErreurCentrale(messageDuServeur(r.corps, "Connexion refusée. Vérifiez votre accès ou contactez l'administrateur."), "config");
 }
 
 interface LigneProfil {
@@ -191,7 +164,7 @@ export async function connexionCentrale(identifiant: string, motDePasse: string)
   const jeton = jetons.access_token;
 
   const u = await appel("/auth/v1/user", { jeton });
-  if (!u.ok) throw new ErreurCentrale(messageDuServeur(u.corps, "Compte illisible sur la base centrale."), "config");
+  if (!u.ok) throw new ErreurCentrale(messageDuServeur(u.corps, "Compte indisponible."), "config");
   const facteurs = ((u.corps as { factors?: Facteur[] }).factors ?? []).filter((f) => f.factor_type === "totp");
 
   const empreinte = await preparerEmpreinte(motDePasse);
@@ -241,7 +214,7 @@ export async function validerSecondFacteur(c: ConnexionEnCours, code: string): P
   const jetons = v.corps as Jetons;
 
   const r = await appel("/rest/v1/vigie_profils?select=identifiant,nom,role,agence,actif", { jeton: jetons.access_token });
-  if (!r.ok) throw new ErreurCentrale(messageDuServeur(r.corps, "Profil illisible sur la base centrale."), "config");
+  if (!r.ok) throw new ErreurCentrale(messageDuServeur(r.corps, "Profil indisponible."), "config");
   const profil = (r.corps as LigneProfil[])[0];
   if (!profil || !profil.actif) {
     throw new ErreurCentrale("Ce compte n'a pas de profil VIGIE-Coop actif.", "refus");
@@ -348,7 +321,7 @@ async function requete<T>(chemin: string, options: { methode?: string; corps?: u
   if (r.statut === 401) r = await appel(chemin, { ...options, jeton: await jetonCourant(true) });
   if (r.statut === 401) throw new ErreurCentrale("Session expirée. Reconnectez-vous.", "session");
   if (!r.ok) {
-    const message = messageDuServeur(r.corps, `Refus de la base centrale (${r.statut}).`);
+    const message = messageDuServeur(r.corps, "Action impossible. Réessayez ou contactez l'administrateur.");
     if (message.includes("SESSION_REMPLACEE")) {
       // main.ts affiche la fenêtre de déconnexion avec son décompte, où que
       // la personne se trouve dans l'application.

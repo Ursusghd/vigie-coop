@@ -267,8 +267,8 @@ function suivreBaseCentrale(racine: HTMLElement) {
     changerHorsLigne(etat.configuree && sansReseau);
     const enAttente = hl.enAttente + (etat.actesEnAttente ?? 0);
     const morceaux: string[] = [];
-    if (!etat.configuree) morceaux.push("Poste autonome");
-    else if (!sansReseau && etat.enLigne) morceaux.push(`<span class="statusbar__dot statusbar__dot--ok"></span> Base centrale : en ligne`);
+    if (!etat.configuree) morceaux.push("Disponible hors ligne");
+    else if (!sansReseau && etat.enLigne) morceaux.push(`<span class="statusbar__dot statusbar__dot--ok"></span> Synchronisé`);
     if (enAttente > 0) morceaux.push(`${enAttente} action${enAttente > 1 ? "s" : ""} en attente d'envoi`);
     if (sansReseau && hl.copieDu) morceaux.push(`<span style="color:var(--gray-500, #6b7280);">${dateCopie(hl.copieDu)}</span>`);
     if (hl.refuses > refusesVus) {
@@ -395,7 +395,7 @@ function afficherApplication(session: Session) {
   if (!session.centrale && !demoActive) {
     for (const route of routesDemo) {
       registerRoute(route, (conteneur) => {
-        conteneur.innerHTML = '<div class="empty">Ce parcours nécessite un compte de la base centrale. Les exemples locaux sont désactivés.</div>';
+        conteneur.innerHTML = '<div class="empty">Ce parcours nécessite un compte agent.</div>';
       });
     }
   }

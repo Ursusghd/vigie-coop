@@ -146,16 +146,16 @@ export function ecranDossiers({ session, sortie }: OptionsListe) {
       if (s === signature) return;
       signature = s;
       const copieDu = copieServie();
-      dessiner(dossiers, copieDu ? `Base centrale · ${libelleCopie(copieDu)}` : `Base centrale · à jour à ${new Date().toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" })}`);
+      dessiner(dossiers, copieDu ? `Hors ligne · ${libelleCopie(copieDu)}` : `À jour à ${new Date().toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" })}`);
     } catch (e) {
       const message = messageErreur(e);
       if (!estEcranCourant(numero)) return;
       signature = "";
-      dessiner(dernier, "Base centrale", message);
+      dessiner(dernier, "Synchronisation", message);
     }
   };
 
-  dessiner(null, "Connexion à la base centrale…");
+  dessiner(null, "Chargement des dossiers…");
   void actualiser();
   actualiserRegulierement(numero, () => void actualiser());
 }

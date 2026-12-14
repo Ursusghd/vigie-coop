@@ -88,7 +88,7 @@ export function renderAlertesCentrales(container: HTMLElement) {
   const analyser = async () => {
     if (analyse) return;
     analyse = true;
-    info = "Analyse des opérations de la base centrale en cours…";
+    info = "Analyse des opérations en cours…";
     dessiner();
     try {
       const b = await synchroniser();
@@ -120,7 +120,7 @@ export function renderAlertesCentrales(container: HTMLElement) {
     const boutonFamille = (id: string, libelle: string, n: number, aide = "") =>
       `<button class="filter${famille === id ? " is-active" : ""}" data-famille="${id}" title="${e(aide)}">${libelle} <span class="filter__compte">${n}</span></button>`;
     racine.innerHTML = `
-      ${entete("Base centrale · partagée avec les téléphones", "File des alertes", "Chaque disposition prise ici est visible des autres agents, et inversement.",
+      ${entete("Données partagées", "File des alertes", "Chaque disposition prise ici est visible des autres agents, et inversement.",
         `<button class="btn btn--primary" id="analyser" ${analyse ? "disabled" : ""}>${analyse ? "Analyse en cours…" : "Analyser les opérations"}</button>`)}
       ${bandeau(info, erreur)}
       <div class="queue-toolbar"><div class="filters">
@@ -189,7 +189,7 @@ export function renderAccueilCentral(container: HTMLElement) {
     }
     if (!racine.isConnected) return;
     const date = new Date().toLocaleDateString("fr-FR", { day: "numeric", month: "long", year: "numeric" });
-    racine.innerHTML = entete(`Poste conformité · ${date}`, `Bonjour, ${sessionActive()?.nom ?? ""}`, "Base centrale · actualisation toutes les 20 secondes.",
+    racine.innerHTML = entete(`Poste conformité · ${date}`, `Bonjour, ${sessionActive()?.nom ?? ""}`, "Actualisation toutes les 20 secondes.",
       '<button class="btn" id="actualiser">Actualiser</button>') + corps;
     racine.querySelector("#actualiser")!.addEventListener("click", () => void dessiner());
     racine.querySelectorAll<HTMLElement>("[data-route]").forEach((b) => b.addEventListener("click", () => navigate(b.dataset.route!)));
