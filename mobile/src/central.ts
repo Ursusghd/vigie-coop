@@ -37,28 +37,22 @@ function lire(cle: string): string {
   }
 }
 
-/** Réglage saisi sur le téléphone, sinon valeurs fournies à la construction
- * (VITE_CENTRAL_URL et VITE_CENTRAL_CLE, voir mobile/.env.example). */
+/** Adresse et clé publique de la base centrale, fixées à la construction de
+ * l'application (VITE_CENTRAL_URL et VITE_CENTRAL_CLE) : elles ne
+ * s'affichent ni ne se saisissent nulle part dans l'application. Un ancien
+ * réglage saisi sur le téléphone est effacé. */
 export function configCentrale(): ConfigCentrale | null {
-  const url = (lire(CLE_URL) || (import.meta.env.VITE_CENTRAL_URL as string | undefined) || "").trim().replace(/\/+$/, "");
-  const cle = (lire(CLE_CLE) || (import.meta.env.VITE_CENTRAL_CLE as string | undefined) || "").trim();
-  return url && cle ? { url, cle } : null;
-}
-
-export function reglagesCentraleSaisis(): ConfigCentrale {
-  return {
-    url: lire(CLE_URL) || ((import.meta.env.VITE_CENTRAL_URL as string | undefined) ?? ""),
-    cle: lire(CLE_CLE) || ((import.meta.env.VITE_CENTRAL_CLE as string | undefined) ?? ""),
-  };
-}
-
-export function enregistrerConfigCentrale(url: string, cle: string) {
-  try {
-    localStorage.setItem(CLE_URL, url.trim());
-    localStorage.setItem(CLE_CLE, cle.trim());
-  } catch {
-    /* stockage indisponible */
+  if (lire(CLE_URL) || lire(CLE_CLE)) {
+    try {
+      localStorage.removeItem(CLE_URL);
+      localStorage.removeItem(CLE_CLE);
+    } catch {
+      /* rien à effacer */
+    }
   }
+  const url = ((import.meta.env.VITE_CENTRAL_URL as string | undefined) || "").trim().replace(/\/+$/, "");
+  const cle = ((import.meta.env.VITE_CENTRAL_CLE as string | undefined) || "").trim();
+  return url && cle ? { url, cle } : null;
 }
 
 /** `reseau` : serveur injoignable. `session` : il faut se reconnecter.

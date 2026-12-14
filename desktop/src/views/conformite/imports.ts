@@ -10,8 +10,7 @@ import {
   type CoreImportResult,
   type FichierLu,
 } from "../../import-api";
-import { lireEtatApi, lireEtatDepot, renouvelerJetonApi, renouvelerJetonIntegration, type EtatApi, type ResultatDepot } from "../../appairage-api";
-import { openUrl } from "@tauri-apps/plugin-opener";
+import { lireEtatDepot, type ResultatDepot } from "../../appairage-api";
 
 // Import en trois temps : choisir le fichier, dire quelle colonne contient
 // quelle information, vérifier le résultat de la conversion. Rien n'est
@@ -213,10 +212,6 @@ function echapper(texte: string): string {
 }
 
 export function renderImports(container: HTMLElement) {
-  // Résultat du dernier renouvellement du jeton mobile : le chemin du
-  // fichier (jamais la valeur du jeton), ou l'erreur.
-  let etatJeton = "";
-  let etatApi: EtatApi | null = null;
   let depot: { dossier: string; derniers: ResultatDepot[] } | null = null;
   let preparation: Preparation | null = null;
   const states: Record<CoreImportKind, string> = {
@@ -274,49 +269,9 @@ export function renderImports(container: HTMLElement) {
         </div>
       </section>
 
-      <section class="surface import-guide">
-        <div class="surface__header">
-          <div>
-            <div class="surface__title">API du poste : téléphone et système d'information</div>
-            <div class="surface__meta">${etatApi ? `${etatApi.https ? "HTTPS (ouverte au réseau)" : "HTTP, boucle locale seulement"} · port ${etatApi.port}` : "État de l'API en cours de lecture…"}</div>
-          </div>
-          <div>
-            <button class="btn" id="doc-api">Documentation (Swagger)</button>
-            <button class="btn" id="renouveler-jeton-api">Renouveler le jeton du téléphone</button>
-            <button class="btn" id="renouveler-jeton-integration">Renouveler le jeton d'intégration</button>
-          </div>
-        </div>
-        <div class="surface__body">
-          ${etatApi?.empreinteCertificat ? `<p><strong>Empreinte du certificat (SHA-256)</strong>, à comparer sur le téléphone avant d'accepter le certificat :<br><code style="word-break:break-all;">${echapper(etatApi.empreinteCertificat)}</code></p>` : ""}
-          ${etatApi ? `<p class="surface__meta">Jeton du téléphone (lecture seule) : ${echapper(etatApi.fichierJetonAppairage)}<br>Jeton d'intégration du système d'information (filtrage d'identité, dépôt d'opérations) : ${echapper(etatApi.fichierJetonIntegration)}</p>` : ""}
-          <p class="surface__meta">À renouveler après la perte d'un téléphone appairé, le départ d'un agent ou un changement de prestataire : l'ancien jeton est refusé immédiatement.</p>
-          ${etatJeton}
-        </div>
-      </section>
+
     `;
 
-    container.querySelector("#doc-api")?.addEventListener("click", () => {
-      const schema = etatApi?.https ? "https" : "http";
-      void openUrl(`${schema}://127.0.0.1:${etatApi?.port ?? 4737}/api/docs`).catch(() => undefined);
-    });
-    container.querySelector("#renouveler-jeton-integration")?.addEventListener("click", async () => {
-      try {
-        const chemin = await renouvelerJetonIntegration();
-        etatJeton = `<div class="feedback-bar">Nouveau jeton d'intégration écrit dans ${echapper(chemin)}.</div>`;
-      } catch (error) {
-        etatJeton = `<div class="form-error">${echapper(error instanceof Error ? error.message : String(error))}</div>`;
-      }
-      repeindre();
-    });
-    container.querySelector("#renouveler-jeton-api")?.addEventListener("click", async () => {
-      try {
-        const chemin = await renouvelerJetonApi();
-        etatJeton = `<div class="feedback-bar">Nouveau jeton écrit dans ${echapper(chemin)}.</div>`;
-      } catch (error) {
-        etatJeton = `<div class="form-error">${echapper(error instanceof Error ? error.message : String(error))}</div>`;
-      }
-      repeindre();
-    });
 
     container.querySelectorAll<HTMLInputElement>(".import-input").forEach((input) => {
       input.addEventListener("change", async () => {
@@ -396,12 +351,7 @@ export function renderImports(container: HTMLElement) {
   }
 
   repeindre();
-  void lireEtatApi()
-    .then((etat) => {
-      etatApi = etat;
-      if (container.isConnected) repeindre();
-    })
-    .catch(() => undefined);
+
   const suivreDepot = () =>
     void lireEtatDepot()
       .then((etat) => {

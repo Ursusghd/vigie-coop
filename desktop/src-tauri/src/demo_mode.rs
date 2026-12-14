@@ -24,11 +24,11 @@ pub const CONSTRUCTION_PRODUCTION: bool = match option_env!("VIGIE_PRODUCTION") 
 /// espaces ignorés). Absente : la valeur de la construction (démo active,
 /// sauf installateur de production). Toute autre valeur : `true`.
 pub fn donnees_demo_actives() -> bool {
-    // Mode démonstration retiré : aucune donnée ni aucun compte fictif par
-    // défaut. `VIGIE_DONNEES_DEMO=1` les réamorce seulement pour un essai
-    // de développement.
-    let _ = CONSTRUCTION_PRODUCTION;
-    matches!(std::env::var(VARIABLE_DONNEES_DEMO).ok().as_deref().map(normaliser).as_deref(), Some("1" | "true" | "oui"))
+    // Mode démonstration retiré définitivement : jamais de données ni de
+    // comptes fictifs sur un poste, quelle que soit la configuration. Les
+    // tests passent leurs propres jeux de données explicitement.
+    let _ = (CONSTRUCTION_PRODUCTION, VARIABLE_DONNEES_DEMO);
+    false
 }
 
 #[cfg(test)]

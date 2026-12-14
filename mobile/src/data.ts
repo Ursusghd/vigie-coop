@@ -1,3 +1,5 @@
+// Plus aucune donnée fictive (mode démonstration retiré le 14/12/2026) :
+// ces tableaux ne servent que de mémoire de travail pour les données réelles.
 // Données factices alignées sur le poste de travail. Elles proviendront de la
 // même interface serveur une fois celle-ci en place.
 
@@ -98,78 +100,7 @@ export interface Alerte {
   actionsPrises: { code: CodeAction; libelle: string; horodatage: string; motif: string }[];
 }
 
-export const alertes: Alerte[] = [
-  {
-    id: "al-010",
-    gravite: "critique",
-    categorie: "compte mule",
-    echeanceMinutes: 214,
-    recueIlYaMinutes: 26,
-    client: "AGBODJAN Firmin",
-    comptes: "CP-12044 · CP-12088",
-    motifs: [
-      "Huit comptes alimentent un mandataire unique en 36 heures",
-      "Reversement global de 23 180 000 FCFA vers le titulaire",
-      "Aucun lien familial déclaré sur le mandataire pivot",
-    ],
-    montant: 23_180_000,
-    fondement: "Concentration de flux par mandataire commun et reversement au dessus du seuil déclaratif.",
-    luePar: null,
-    priseEnChargePar: null,
-    actionsPrises: [],
-  },
-  {
-    id: "al-001",
-    gravite: "critique",
-    categorie: "sanctions",
-    echeanceMinutes: 47,
-    recueIlYaMinutes: 193,
-    client: "KOFFI Jean",
-    comptes: "CP-10245 · CP-10389 · CP-10502",
-    motifs: [
-      "Correspondance probable sur liste de sanctions (jeu de démonstration fictif)",
-      "Cumul journalier de 14 850 000 FCFA sur trois comptes",
-    ],
-    montant: 14_850_000,
-    fondement: "Correspondance de liste à trancher et cumul proche du seuil déclaratif.",
-    luePar: null,
-    priseEnChargePar: null,
-    actionsPrises: [],
-  },
-  {
-    id: "al-011",
-    gravite: "elevee",
-    categorie: "compte mule",
-    echeanceMinutes: 540,
-    recueIlYaMinutes: 58,
-    client: "MEDJI Constant",
-    comptes: "CP-14900",
-    motifs: [
-      "Sept dépôts de mandataires distincts en moins de 4 heures",
-      "Aucun montant unitaire au dessus de 300 000 FCFA",
-    ],
-    montant: 1_530_000,
-    fondement: "Fractionnement de versements sous les seuils et mandataires récemment ajoutés.",
-    luePar: null,
-    priseEnChargePar: null,
-    actionsPrises: [],
-  },
-  {
-    id: "al-003",
-    gravite: "moderee",
-    categorie: "profil",
-    echeanceMinutes: null,
-    recueIlYaMinutes: 320,
-    client: "SOGLO Bernard",
-    comptes: "CP-11002",
-    motifs: ["Activité 23 fois supérieure au revenu déclaré"],
-    montant: 4_100_000,
-    fondement: "Écart entre le profil déclaré et l'activité constatée.",
-    luePar: "ZINSOU M. à 09:40",
-    priseEnChargePar: "ZINSOU M.",
-    actionsPrises: [],
-  },
-];
+export const alertes: Alerte[] = [];
 
 export function formaterFCFA(montant: number): string {
   return `${montant.toLocaleString("fr-FR")} FCFA`;

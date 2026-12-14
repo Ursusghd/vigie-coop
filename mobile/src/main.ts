@@ -4,7 +4,7 @@ import "./styles/app.css";
 import { installerProtections } from "./protections";
 import { ecrireSecret, lireSecret, ouvrirCoffre } from "./coffre";
 import { CLE_COPIES, CLE_IDENTITES, copieServie, libelleCopie } from "./horsligne";
-import { CLE_SESSION, ouvrirSession, sessionActive, seConnecterDemo, seDeconnecter, verifierCode, type Session } from "./auth";
+import { CLE_SESSION, ouvrirSession, sessionActive, seDeconnecter, type Session } from "./auth";
 import {
   alertes,
   ACTIONS,
@@ -18,12 +18,8 @@ import { ecranFicheAnalyse, ficheRetientDeclarationCentif } from "./fiche-analys
 import { ecranDeclaration } from "./declaration";
 import { brancherBoutonRetour, estNatif } from "./natif";
 import {
-  adressePosteEnregistree,
   arreterSynchronisationContinue,
   demarrerSynchronisationContinue,
-  enregistrerAdressePoste,
-  enregistrerJetonPoste,
-  jetonPosteEnregistre,
   CLE_JETON_POSTE,
 } from "./network-api";
 import {
@@ -34,11 +30,9 @@ import {
   configCentrale,
   connexionCentrale,
   connexionHorsLigne,
-  enregistrerConfigCentrale,
   ErreurCentrale,
   chargerReseau,
   ouvrirAlerteCentrale,
-  reglagesCentraleSaisis,
   tracerActe,
   fermerSessionCentrale,
   validerSecondFacteur,
@@ -177,42 +171,22 @@ function accueil(session: Session) {
   }
 }
 
-// Mode démonstration retiré : la connexion se fait toujours par la base
-// centrale (une session de démonstration encore ouverte est fermée).
-function demoPermise(): boolean {
-  return false;
-}
 
-function ecranConnexion(message = "", mode: "central" | "demo" = demoPermise() ? "demo" : "central") {
+function ecranConnexion(message = "") {
   nouvelEcran();
-  if (mode === "demo" && !demoPermise()) mode = "central";
-  const central = mode === "central";
   app.innerHTML = `
     <form class="centre" id="form">
       <img src="/icone.svg" alt="" class="logo" />
       <h1 style="text-align:center;font-size:19px;margin-bottom:4px;">VIGIE-Coop</h1>
-      <p style="text-align:center;font-size:13px;color:var(--gray-500);margin-bottom:22px;">
-        ${central ? "Base centrale · un compte par personne" : "Mode démonstration · données locales"}
-      </p>
+      <p style="text-align:center;font-size:13px;color:var(--gray-500);margin-bottom:22px;">Un compte par personne</p>
       ${message ? `<div class="erreur">${echapper(message)}</div>` : ""}
-      ${
-        central
-          ? `<label class="champ" for="identifiant">Identifiant</label>
-             <input class="saisie" id="identifiant" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" />`
-          : ""
-      }
+      ${configCentrale() ? "" : `<div class="erreur">Application mal construite : la base centrale n'y est pas configurée. Prévenez l'équipe.</div>`}
+      <label class="champ" for="identifiant">Identifiant</label>
+      <input class="saisie" id="identifiant" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" />
       <label class="champ" for="mdp">Mot de passe</label>
       <input class="saisie" id="mdp" ${SAISIE_SECRETE} />
       <div class="erreur" id="err" hidden></div>
       <button class="btn btn--primaire" type="submit" id="entrer">Continuer</button>
-      ${
-        central
-          ? ""
-          : configCentrale()
-            ? `<button class="lien" type="button" id="vers-central">Se connecter à la base centrale</button>`
-            : ""
-      }
-      <button class="lien" type="button" id="reglages">Réglages de la base centrale</button>
     </form>
   `;
 
@@ -221,21 +195,10 @@ function ecranConnexion(message = "", mode: "central" | "demo" = demoPermise() ?
     erreur.textContent = texte;
     erreur.hidden = false;
   };
-  app.querySelector("#vers-demo")?.addEventListener("click", () => ecranConnexion("", "demo"));
-  app.querySelector("#vers-central")?.addEventListener("click", () => ecranConnexion("", "central"));
-  app.querySelector("#reglages")!.addEventListener("click", ecranReglagesCentrale);
 
   app.querySelector<HTMLFormElement>("#form")!.addEventListener("submit", (e) => {
     e.preventDefault();
     const mdp = (app.querySelector("#mdp") as HTMLInputElement).value;
-
-    if (!central) {
-      if (!demoPermise()) return ecranConnexion("", "central");
-      if (verifierCode(mdp)) accueil(seConnecterDemo());
-      else afficherErreur("Mot de passe incorrect.");
-      return;
-    }
-
     const identifiant = (app.querySelector("#identifiant") as HTMLInputElement).value;
     if (!identifiant.trim() || !mdp) {
       afficherErreur("Saisissez votre identifiant et votre mot de passe.");
@@ -349,69 +312,11 @@ function ecranSecondFacteur(enCours: ConnexionEnCours) {
   });
 }
 
-// Adresse du projet et clé PUBLIQUE de la base centrale. Ce ne sont pas des
-// secrets (la clé publique est faite pour être distribuée) ; le mot de passe
-// de la base et les clés d'administration, eux, ne se saisissent jamais ici.
-function ecranReglagesCentrale() {
-  const actuels = reglagesCentraleSaisis();
-  const voile = document.createElement("div");
-  voile.className = "voile";
-  voile.innerHTML = `
-    <form class="feuille" id="f">
-      <div class="feuille__titre">Base centrale</div>
-      <p class="feuille__texte">
-        Adresse du projet et clé publique (« anon » ou « publishable »), fournies par l'administrateur de la base. Ne saisissez jamais ici le mot de passe de la base ni une clé « service_role » ou « secret ».
-      </p>
-      <label class="champ" for="url">Adresse du projet</label>
-      <input class="saisie" id="url" inputmode="url" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="https://xxxxxxxx.supabase.co" value="${echapper(actuels.url)}" />
-      <label class="champ" for="cle">Clé publique</label>
-      <input class="saisie" id="cle" autocapitalize="none" autocorrect="off" spellcheck="false" value="${echapper(actuels.cle)}" />
-      <div class="erreur" id="e" hidden></div>
-      <div class="feuille__boutons">
-        <button class="btn btn--primaire" type="submit">Enregistrer</button>
-        <button class="btn" type="button" id="annuler">Fermer</button>
-      </div>
-    </form>
-  `;
-  document.body.appendChild(voile);
-  voile.querySelector("#annuler")!.addEventListener("click", () => voile.remove());
-  voile.querySelector<HTMLFormElement>("#f")!.addEventListener("submit", (e) => {
-    e.preventDefault();
-    const url = (voile.querySelector("#url") as HTMLInputElement).value.trim();
-    const cle = (voile.querySelector("#cle") as HTMLInputElement).value.trim();
-    const erreur = voile.querySelector<HTMLElement>("#e")!;
-    if (url && !/^https:\/\//i.test(url)) {
-      erreur.textContent = "L'adresse doit commencer par https://";
-      erreur.hidden = false;
-      return;
-    }
-    if (/service_role|sb_secret_/i.test(cle) || cleEstServiceRole(cle)) {
-      erreur.textContent = "Ceci est une clé d'administration. Utilisez la clé publique (anon ou publishable).";
-      erreur.hidden = false;
-      return;
-    }
-    enregistrerConfigCentrale(url, cle);
-    voile.remove();
-    ecranConnexion();
-  });
-}
 
-/** Une clé au format JWT porte son rôle en clair dans sa partie centrale. */
-function cleEstServiceRole(cle: string): boolean {
-  try {
-    const charge = cle.split(".")[1];
-    if (!charge) return false;
-    return (JSON.parse(atob(charge.replace(/-/g, "+").replace(/_/g, "/"))) as { role?: string }).role === "service_role";
-  } catch {
-    return false;
-  }
-}
-
-/** Ré-authentification. Mode démonstration : code local. Base centrale : le
- * mot de passe de la personne, revérifié par le serveur. */
+/** Ré-authentification : le mot de passe de la personne, revérifié par le
+ * serveur (ou sur le téléphone sans réseau). */
 async function confirmerIdentite(session: Session, saisie: string): Promise<boolean> {
-  if (session.mode === "central") return verifierMotDePasseCentral(session, saisie);
-  return verifierCode(saisie);
+  return verifierMotDePasseCentral(session, saisie);
 }
 
 function texteErreur(e: unknown): string {
@@ -461,7 +366,6 @@ function dessinerFile(session: Session, options: OptionsFile) {
           <div class="barre__sous">${echapper(session.nom)}${central ? ` · conformité · ${echapper(session.agence)}` : ""}</div>
         </div>
         <div style="display:flex; gap:6px;">
-          ${central ? "" : `<button class="barre__retour" id="poste" aria-label="Poste de conformité">⚙</button>`}
           <button class="barre__retour" id="quitter" aria-label="Se déconnecter">Quitter</button>
         </div>
       </div>
@@ -486,7 +390,6 @@ function dessinerFile(session: Session, options: OptionsFile) {
     </div>
   `;
 
-  app.querySelector("#poste")?.addEventListener("click", () => ecranReglagesPoste(session));
   app.querySelector("#quitter")!.addEventListener("click", quitter);
   app.querySelector("#dossiers")?.addEventListener("click", () => {
     ecranDossiers({ session, sortie: { libelle: "Alertes", action: () => ecranFile(session) } });
@@ -616,54 +519,6 @@ function ecranFileCentrale(session: Session) {
   actualiserRegulierement(numero, () => void actualiser());
 }
 
-// --- Réglages du poste de conformité ------------------------------------------
-// Adresse et jeton d'appairage (stocké dans <répertoire de données>/api-token.txt ;
-// le desktop journalise seulement le chemin de ce fichier au démarrage) : sans les deux, aucune donnée en
-// direct, et c'est volontaire, voir desktop/src-tauri/src/api.rs.
-
-function ecranReglagesPoste(session: Session) {
-  const voile = document.createElement("div");
-  voile.className = "voile";
-  voile.innerHTML = `
-    <form class="feuille" id="f">
-      <div class="feuille__titre">Poste de conformité</div>
-      <p class="feuille__texte">
-        Reçoit en direct les correspondances de sanctions détectées sur le poste, tant que l'adresse saisie reste joignable (Wi-Fi de l'agence, ou toute exposition mise en place par l'institution). Le jeton se trouve dans le fichier api-token.txt du répertoire de données du desktop, dont le chemin est indiqué dans les journaux au démarrage.
-      </p>
-      <p class="feuille__texte">
-        Sur le réseau, le poste répond en <strong>HTTPS</strong> avec son propre certificat. Avant d'enregistrer, ouvrez une fois l'adresse du poste suivie de <code>/api/sante</code> dans le navigateur du téléphone, vérifiez que l'empreinte du certificat est celle affichée sur le poste (écran « À propos »), puis acceptez-le.
-      </p>
-      <label class="champ" for="adresse">Adresse du poste</label>
-      <input class="saisie" id="adresse" placeholder="https://192.168.1.x:4737" value="${echapper(adressePosteEnregistree())}" />
-      <div class="erreur" id="err-poste" hidden></div>
-      <label class="champ" for="jeton">Jeton d'appairage</label>
-      <input class="saisie" id="jeton" value="${echapper(jetonPosteEnregistre())}" />
-      <div class="feuille__boutons">
-        <button class="btn btn--primaire" type="submit">Enregistrer</button>
-        <button class="btn" type="button" id="annuler">Fermer</button>
-      </div>
-    </form>
-  `;
-  document.body.appendChild(voile);
-
-  voile.querySelector("#annuler")!.addEventListener("click", () => voile.remove());
-  voile.querySelector<HTMLFormElement>("#f")!.addEventListener("submit", (e) => {
-    e.preventDefault();
-    const adresse = (voile.querySelector("#adresse") as HTMLInputElement).value.trim();
-    // En clair, le jeton et les noms sous sanction traverseraient le Wi-Fi :
-    // seule la boucle locale (démonstration sur le même appareil) l'accepte.
-    if (adresse && !/^https:\/\//i.test(adresse) && !/^http:\/\/(localhost|127\.0\.0\.1)(:|\/|$)/i.test(adresse)) {
-      const err = voile.querySelector<HTMLElement>("#err-poste")!;
-      err.textContent = "L'adresse du poste doit commencer par https:// (le poste chiffre ses réponses sur le réseau).";
-      err.hidden = false;
-      return;
-    }
-    enregistrerAdressePoste(adresse);
-    enregistrerJetonPoste((voile.querySelector("#jeton") as HTMLInputElement).value);
-    voile.remove();
-    ecranFile(session);
-  });
-}
 
 // --- Ré-authentification avant ouverture -------------------------------------
 
@@ -1095,7 +950,7 @@ void ouvrirCoffre([CLE_JETON_POSTE, CLE_ATTENTE, CLE_COPIES, CLE_IDENTITES], [CL
   // dans un navigateur).
   utiliserStockage({ getItem: (cle) => lireSecret(cle) || null, setItem: (cle, valeur) => ecrireSecret(cle, valeur) });
   const session = sessionActive();
-  if (session && session.mode === "demo" && !demoPermise()) {
+  if (session && session.mode !== "central") {
     seDeconnecter();
     ecranConnexion();
   } else if (session) accueil(session);

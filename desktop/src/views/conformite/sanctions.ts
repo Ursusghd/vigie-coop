@@ -1,3 +1,4 @@
+import { chercherOfficiels, type OfficielPpe } from "../../central-api";
 import { sessionActive } from "../../auth";
 import {
   approuverPpe,
@@ -186,7 +187,7 @@ function criblageHtml(
       ${champ("nationalite", "Nationalité", "Nationalité")}
       ${champ("telephone", "Téléphone", "Téléphone")}
     </div>
-    <div class="screening-note">Seuls nom et prénoms sont obligatoires. Numéro de pièce, NPI et téléphone sont conservés pour la trace de la recherche mais ne figurent quasiment jamais sur une liste réglementaire : ils n'affinent pas ce criblage précis (voir date de naissance, lieu de naissance et nationalité pour ça). Utile pour toute personne qui n'a pas encore de dossier client : visiteur, bénéficiaire d'un virement.</div>
+    <div class="screening-note">Seul le nom est obligatoire ; avec un compte de la base centrale, la recherche porte aussi sur les listes officielles de PPE (tolérante aux fautes). Numéro de pièce, NPI et téléphone sont conservés pour la trace de la recherche mais ne figurent quasiment jamais sur une liste réglementaire : ils n'affinent pas ce criblage précis (voir date de naissance, lieu de naissance et nationalité pour ça). Utile pour toute personne qui n'a pas encore de dossier client : visiteur, bénéficiaire d'un virement.</div>
     <div class="screening-actions">
       <span></span>
       <div><button class="btn btn--primary" id="lancer-criblage">Rechercher</button></div>
@@ -238,6 +239,22 @@ function criblageHtml(
   return `<section class="surface screening-case"><div class="surface__body">${champsForm}</div></section>${corpsResultats}`;
 }
 
+const PROXIMITE: Record<string, string> = { exact: "nom exact", approchant: "nom approchant", partiel: "un mot non retrouvé" };
+
+/** Résultats des listes officielles de PPE (base centrale). */
+function blocOfficiels(liste: OfficielPpe[] | null, erreur: string): string {
+  if (liste === null && !erreur) return "";
+  const corps = erreur
+    ? `<div class="form-error">${echapper(erreur)}</div>`
+    : !liste || liste.length === 0
+      ? `<div class="empty"><div class="empty__title">Aucune personne politiquement exposée trouvée, même en tolérant des fautes</div></div>`
+      : `<div class="surface__body surface__body--flush table-scroll"><table class="table"><thead><tr><th>Nom</th><th>Fonction</th><th>Pays</th><th>Source</th><th>Proximité</th></tr></thead><tbody>${liste
+          .slice(0, 50)
+          .map((o) => `<tr><td>${echapper(o.nom)}${o.retireLe ? `<br><small>ancienne PPE</small>` : ""}</td><td>${echapper(o.fonction)}</td><td>${echapper(o.pays)}</td><td>${echapper(o.source)}</td><td>${echapper(PROXIMITE[o.proximite ?? "exact"] ?? "")}</td></tr>`)
+          .join("")}</tbody></table></div>`;
+  return `<section class="surface screening-case"><div class="surface__header"><div><div class="surface__title">Listes officielles de PPE (base centrale)</div><div class="surface__meta">Pays de l'UEMOA et institutions régionales, lues chaque jour ; recherche tolérante aux fautes d'orthographe</div></div><span class="severity severity--moderee">PPE</span></div>${corps}</section>`;
+}
+
 export function renderSanctions(container: HTMLElement) {
   let mode: Mode = "correspondances";
   let correspondances: SanctionsMatch[] = [];
@@ -247,6 +264,10 @@ export function renderSanctions(container: HTMLElement) {
   let erreur = "";
   let panneauRechercheOuvert = false;
   let resultatsCriblage: SanctionsMatch[] | null = null;
+  // Listes officielles de PPE de la base centrale (5 000 personnes et plus),
+  // cherchées en même temps, avec tolérance aux fautes d'orthographe.
+  let officiels: OfficielPpe[] | null = null;
+  let erreurOfficiels = "";
   let rechercheCriblageEnCours = false;
   let erreurCriblage = "";
   let messageImport = "";
@@ -281,7 +302,7 @@ export function renderSanctions(container: HTMLElement) {
     <div id="screening-content">
       ${
         mode === "correspondances" && panneauRechercheOuvert
-          ? criblageHtml(resultatsCriblage, rechercheCriblageEnCours, erreurCriblage, saisieCriblage)
+          ? criblageHtml(resultatsCriblage, rechercheCriblageEnCours, erreurCriblage, saisieCriblage) + blocOfficiels(officiels, erreurOfficiels)
           : chargement
             ? `<div class="empty"><div class="empty__title">Analyse des référentiels...</div></div>`
             : erreur
@@ -354,8 +375,8 @@ export function renderSanctions(container: HTMLElement) {
     container.querySelector("#lancer-criblage")?.addEventListener("click", async () => {
       const nom = (saisieCriblage.nom ?? "").trim();
       const prenoms = (saisieCriblage.prenoms ?? "").trim();
-      if (!nom || !prenoms) {
-        erreurCriblage = "Nom et prénoms sont obligatoires pour lancer une recherche.";
+      if (!nom) {
+        erreurCriblage = "Le nom est obligatoire pour lancer une recherche.";
         dessiner();
         return;
       }
@@ -373,12 +394,24 @@ export function renderSanctions(container: HTMLElement) {
       erreurCriblage = "";
       rechercheCriblageEnCours = true;
       dessiner();
+      officiels = null;
+      erreurOfficiels = "";
+      const central = sessionActive()?.centrale
+        ? chercherOfficiels(null, `${nom} ${prenoms}`.trim())
+            .then((r) => (officiels = r))
+            .catch((x) => {
+              officiels = [];
+              erreurOfficiels = x instanceof Error ? x.message : String(x);
+            })
+        : Promise.resolve();
       try {
-        resultatsCriblage = await criblerIdentite(saisie);
+        // Listes du poste : nom et prénoms requis par le moteur local.
+        resultatsCriblage = prenoms ? await criblerIdentite(saisie) : [];
       } catch (cause) {
         erreurCriblage = String(cause);
         resultatsCriblage = null;
       } finally {
+        await central;
         rechercheCriblageEnCours = false;
         dessiner();
       }

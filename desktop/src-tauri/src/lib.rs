@@ -1873,7 +1873,8 @@ pub fn run() {
             app.manage(Mutex::new(EtatHorsLigne::default()));
             let config_centrale = ConfigCentrale::charger(&app_data_dir);
             if let Some(config) = &config_centrale {
-                eprintln!("Connexion par la base centrale disponible : {}", config.url);
+                let _ = config;
+                eprintln!("Connexion par la base centrale disponible");
             }
             app.manage(CentralState::new(config_centrale));
 
