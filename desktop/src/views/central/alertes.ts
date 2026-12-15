@@ -15,6 +15,27 @@ import { FAMILLES, familleDe, pastilleFamille } from "../../familles";
 // File d'alertes de la base centrale : la même que sur les téléphones.
 
 const RANG = { critique: 0, elevee: 1, moderee: 2 };
+
+// Étape de traitement d'une alerte, d'après les dispositions déjà prises :
+// une alerte instruite quitte la file « À instruire ».
+//   - à instruire : aucune disposition ;
+//   - en cours : prise en charge, escalade, complément demandé, instruction
+//     consignée, sans mesure à effet réel ;
+//   - traitée : au moins une mesure à effet réel (surveillance renforcée,
+//     suspension, gel des avoirs).
+type Etape = "a_instruire" | "en_cours" | "traitee";
+const EFFET_REEL = new Set(DISPOSITIONS.filter((d) => d.effetReel).map((d) => d.code));
+export function etapeAlerte(a: AlerteCentrale): Etape {
+  const actions = a.vigie_actions ?? [];
+  if (actions.some((x) => EFFET_REEL.has(x.code))) return "traitee";
+  if (actions.length || a.prise_en_charge_nom) return "en_cours";
+  return "a_instruire";
+}
+const ETAPES: { id: Etape; libelle: string; vide: string }[] = [
+  { id: "a_instruire", libelle: "À instruire", vide: "Aucune alerte à instruire" },
+  { id: "en_cours", libelle: "Traitement en cours", vide: "Aucune alerte en cours de traitement" },
+  { id: "traitee", libelle: "Traitées", vide: "Aucune alerte traitée" },
+];
 const SOURCE = { base: "Système central", moteur: "Moteur de détection" };
 
 function trier(alertes: AlerteCentrale[]): AlerteCentrale[] {
@@ -44,7 +65,7 @@ function ligne(a: AlerteCentrale): string {
         </div>
       </div>
       <div class="queue-row__deadline"><strong>${a.montant ? montant(a.montant) : ""}</strong><span>Reçue le ${instant(a.recue_le)}</span>${a.echeance ? `<span>Échéance · ${instant(a.echeance)}</span>` : ""}</div>
-      <button class="btn btn--sm">Instruire</button>
+      <button class="btn btn--sm">${etapeAlerte(a) === "a_instruire" ? "Instruire" : "Consulter"}</button>
     </article>`;
 }
 
@@ -72,6 +93,7 @@ export function renderAlertesCentrales(container: HTMLElement) {
   let analyse = false;
   let filtre = "toutes";
   let famille = "toutes";
+  let etape: Etape = "a_instruire";
 
   const charger = async (fond = false) => {
     try {
@@ -110,12 +132,17 @@ export function renderAlertesCentrales(container: HTMLElement) {
 
   function dessiner() {
     if (!racine.isConnected) return;
-    const toutes = trier(alertes ?? []);
+    const tout = trier(alertes ?? []);
+    const toutes = tout.filter((a) => etapeAlerte(a) === etape);
     const visibles = toutes.filter(
       (a) =>
-        (filtre === "toutes" || (filtre === "a_traiter" ? !a.prise_en_charge_nom : filtre === "critique" ? a.gravite === "critique" : a.source === filtre)) &&
+        (filtre === "toutes" || (filtre === "critique" ? a.gravite === "critique" : a.source === filtre)) &&
         (famille === "toutes" || familleDe(a.categorie) === famille),
     );
+    const ongletEtape = (o: (typeof ETAPES)[number]) => {
+      const n = tout.filter((a) => etapeAlerte(a) === o.id).length;
+      return `<button class="filter${etape === o.id ? " is-active" : ""}" data-etape="${o.id}">${o.libelle} <span class="filter__compte">${n}</span></button>`;
+    };
     const bouton = (id: string, libelle: string) => `<button class="filter${filtre === id ? " is-active" : ""}" data-filtre="${id}">${libelle}</button>`;
     const parFamille = (id: string) => toutes.filter((a) => familleDe(a.categorie) === id).length;
     const boutonFamille = (id: string, libelle: string, n: number, aide = "") =>
@@ -124,18 +151,28 @@ export function renderAlertesCentrales(container: HTMLElement) {
       ${entete("Données partagées", "File des alertes", "Chaque disposition prise ici est visible des autres agents, et inversement.",
         `<button class="btn btn--primary" id="analyser" ${analyse ? "disabled" : ""}>${analyse ? "Analyse en cours…" : "Analyser les opérations"}</button>`)}
       ${bandeau(info, erreur)}
+      <div class="queue-toolbar"><div class="filters filters--etapes" aria-label="Étape de traitement">
+        ${ETAPES.map(ongletEtape).join("")}
+      </div></div>
       <div class="queue-toolbar"><div class="filters">
-        ${bouton("toutes", "Toutes")}${bouton("a_traiter", "Non prises en charge")}${bouton("critique", "Critiques")}${bouton("moteur", "Moteur")}${bouton("base", "Système central")}
+        ${bouton("toutes", "Toutes")}${bouton("critique", "Critiques")}${bouton("moteur", "Moteur")}${bouton("base", "Système central")}
       </div></div>
       <div class="queue-toolbar"><div class="filters filters--familles" aria-label="Familles d'alertes">
         ${boutonFamille("toutes", "Toutes les familles", toutes.length)}${FAMILLES.filter((f) => parFamille(f.id)).map((f) => boutonFamille(f.id, f.libelle, parFamille(f.id), f.aide)).join("")}
       </div></div>
       <div class="queue-head"><span>${visibles.length} alerte${visibles.length > 1 ? "s" : ""}</span><span>Actualisation automatique toutes les 20 secondes</span></div>
-      <div class="alert-queue">${alertes === null ? vide(erreur ? "Alertes indisponibles" : "Chargement…") : visibles.length ? visibles.map(ligne).join("") : vide("Aucune alerte dans cette vue")}</div>`;
+      <div class="alert-queue">${alertes === null ? vide(erreur ? "Alertes indisponibles" : "Chargement…") : visibles.length ? visibles.map(ligne).join("") : vide(toutes.length ? "Aucune alerte dans cette vue" : ETAPES.find((o) => o.id === etape)!.vide)}</div>`;
     racine.querySelector("#analyser")!.addEventListener("click", () => void analyser());
     racine.querySelectorAll<HTMLElement>("[data-filtre]").forEach((b) =>
       b.addEventListener("click", () => {
         filtre = b.dataset.filtre!;
+        dessiner();
+      }),
+    );
+    racine.querySelectorAll<HTMLElement>("[data-etape]").forEach((b) =>
+      b.addEventListener("click", () => {
+        etape = b.dataset.etape as Etape;
+        famille = "toutes";
         dessiner();
       }),
     );
@@ -170,19 +207,19 @@ export function renderAccueilCentral(container: HTMLElement) {
     let corps: string;
     try {
       const [alertes, dossiers] = await Promise.all([lireAlertes(fond), lireDossiers(fond)]);
-      const attente = alertes.filter((a) => !a.prise_en_charge_nom);
+      const attente = alertes.filter((a) => etapeAlerte(a) === "a_instruire");
       const tuile = (libelle: string, valeur: number, detail: string, route: string, urgent = false) => `
         <button class="metric-panel${urgent ? " metric-panel--urgent" : ""}" data-route="${route}">
           <span class="metric-panel__label">${libelle}</span><strong>${valeur}</strong><small>${detail}</small></button>`;
       corps = `
         <div class="compliance-metrics">
-          ${tuile("Alertes à prendre en charge", attente.length, `${attente.filter((a) => a.gravite === "critique").length} critiques`, "/alertes", true)}
+          ${tuile("Alertes à instruire", attente.length, `${attente.filter((a) => a.gravite === "critique").length} critiques`, "/alertes", true)}
           ${tuile("Alertes non lues", alertes.filter((a) => !a.lue_par_nom).length, `sur ${alertes.length} au total`, "/alertes")}
           ${tuile("Dossiers à valider", dossiers.filter((d) => d.statut === "transmis").length, "transmis par les front officers", "/validation")}
           ${tuile("Dispositions prises", alertes.reduce((n, a) => n + a.vigie_actions.length, 0), "tous agents confondus", "/alertes")}
         </div>
         <div class="queue-head"><span>Prioritaires</span></div>
-        <div class="alert-queue">${attente.length ? trier(attente).slice(0, 5).map(ligne).join("") : vide("Aucune alerte en attente")}</div>`;
+        <div class="alert-queue">${attente.length ? trier(attente).slice(0, 5).map(ligne).join("") : vide("Aucune alerte à instruire")}</div>`;
     } catch (x) {
       corps = bandeau("", texteErreur(x));
     } finally {

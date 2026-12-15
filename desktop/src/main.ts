@@ -46,7 +46,7 @@ import { renderImports } from "./views/conformite/imports";
 import { renderProfilage } from "./views/conformite/profilage";
 import { renderRegles } from "./views/conformite/regles";
 import { renderCatalogue } from "./views/conformite/catalogue";
-import { oublierAnalyse, renderAccueilCentral, renderAlerteCentrale, renderAlertesCentrales } from "./views/central/alertes";
+import { etapeAlerte, oublierAnalyse, renderAccueilCentral, renderAlerteCentrale, renderAlertesCentrales } from "./views/central/alertes";
 import { renderClientCentral, renderClientsCentraux } from "./views/central/clients";
 import { renderDossierCentral, renderDossiersCentraux, renderPiecesCentrales } from "./views/central/dossiers";
 import { renderChangementMotDePasse, renderLogin } from "./views/login";
@@ -128,9 +128,9 @@ async function actualiserCompteurs(session: Session, cheminCourant: () => string
     } catch { /* moteur indisponible : pastille inchangée */ }
     if (session.centrale) {
       try {
-        // File commune : alertes ni lues ni prises en charge.
+        // File commune : alertes à instruire pas encore lues.
         const file = await lireAlertes(true);
-        compteurs.alertes = file.filter((a) => !a.lue_par_nom && !a.prise_en_charge_nom).length;
+        compteurs.alertes = file.filter((a) => !a.lue_par_nom && etapeAlerte(a) === "a_instruire").length;
       } catch { /* sans réseau ni copie */ }
     }
     renderNav(session, cheminCourant());
